@@ -1,6 +1,6 @@
-import React, { useState, useMemo } from "react"
-import { Calculator, Zap, Info, Sliders } from "lucide-react"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
+import React, { useState, useMemo, useEffect } from "react"
+import { Zap, Info, Sliders } from "lucide-react"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
@@ -17,18 +17,28 @@ import { Machine, MasterTable, computeBearingDefectsLocally } from "@/services/a
 interface DefectCalculatorViewProps {
   machines: Machine[]
   masterTables: MasterTable[]
+  initialSensorId?: number
 }
 
 export const DefectCalculatorView: React.FC<DefectCalculatorViewProps> = ({
   machines,
   masterTables,
+  initialSensorId,
 }) => {
-  const [selectedSensorId, setSelectedSensorId] = useState<string>("custom")
+  const [selectedSensorId, setSelectedSensorId] = useState<string>(() =>
+    initialSensorId ? String(initialSensorId) : "custom"
+  )
   const [noOfBalls, setNoOfBalls] = useState<number>(12)
   const [ballDiameter, setBallDiameter] = useState<number>(8.5)
   const [pitchDiameter, setPitchDiameter] = useState<number>(55.0)
   const [angle, setAngle] = useState<number>(15.0)
   const [rpm, setRpm] = useState<number>(1500)
+
+  useEffect(() => {
+    if (initialSensorId) {
+      handleSelectPreset(String(initialSensorId))
+    }
+  }, [initialSensorId])
 
   const handleSelectPreset = (sensorIdStr: string) => {
     setSelectedSensorId(sensorIdStr)
@@ -58,22 +68,22 @@ export const DefectCalculatorView: React.FC<DefectCalculatorViewProps> = ({
   }, [noOfBalls, ballDiameter, pitchDiameter, angle, rpm])
 
   return (
-    <div className="space-y-4">
-      {/* Preset Selector Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-md border bg-card">
-        <div>
-          <span className="text-xs font-bold text-foreground">
-            Bearing Kinematic Defect Calculator
+    <div className="space-y-3.5">
+      {/* Header Banner Space with solid Background Accent - No gradients */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-md border bg-muted/60">
+        <div className="flex items-center gap-2">
+          <div className="h-6 w-6 rounded bg-background border flex items-center justify-center font-bold text-xs text-foreground">
+            ISO
+          </div>
+          <span className="text-xs font-bold tracking-wide text-foreground uppercase">
+            Bearing Kinematic Defect Order Calculator
           </span>
-          <p className="text-[11px] text-muted-foreground">
-            Compute BPFO, BPFI, BSF, and FTF fault frequencies for spectral analysis.
-          </p>
         </div>
 
         <div className="flex items-center gap-2 min-w-[260px]">
-          <Label className="text-xs text-muted-foreground shrink-0">Preset:</Label>
+          <Label className="text-xs text-muted-foreground shrink-0 font-medium">Preset:</Label>
           <Select value={selectedSensorId} onValueChange={handleSelectPreset}>
-            <SelectTrigger className="h-7 text-xs rounded-[3px]">
+            <SelectTrigger className="h-7 text-xs rounded-[3px] bg-background">
               <SelectValue placeholder="Custom Parameters" />
             </SelectTrigger>
             <SelectContent>
@@ -91,23 +101,22 @@ export const DefectCalculatorView: React.FC<DefectCalculatorViewProps> = ({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Left Form: Kinematic Parameters */}
-        <Card className="lg:col-span-5 shadow-xs rounded-md">
-          <CardHeader className="p-3 pb-2 border-b">
-            <CardTitle className="text-xs font-bold flex items-center gap-1.5">
-              <Sliders className="h-3.5 w-3.5" />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+        {/* Left Card: Kinematic Parameters */}
+        <Card className="lg:col-span-5 shadow-xs rounded-md border bg-card overflow-hidden">
+          <CardHeader className="p-3 pb-2 border-b bg-muted/50 flex flex-row items-center justify-between space-y-0">
+            <CardTitle className="text-xs font-bold flex items-center gap-1.5 text-foreground">
+              <Sliders className="h-3.5 w-3.5 text-muted-foreground" />
               <span>Bearing Parameters &amp; Speed</span>
             </CardTitle>
-            <CardDescription className="text-[11px]">
-              Kinematic geometry according to Harris &amp; ISO formula
-            </CardDescription>
+            <span className="text-[10px] font-mono text-muted-foreground">Harris &amp; ISO 15243</span>
           </CardHeader>
+          
           <CardContent className="p-3 space-y-2.5">
             <div className="space-y-1">
-              <div className="flex justify-between">
-                <Label className="text-xs font-medium">Rolling Elements ($N$)</Label>
-                <span className="text-xs font-mono text-muted-foreground">{noOfBalls} balls</span>
+              <div className="flex justify-between items-center">
+                <Label className="text-xs font-semibold">Rolling Elements (N)</Label>
+                <span className="text-xs font-mono text-foreground font-bold">{noOfBalls} balls</span>
               </div>
               <Input
                 type="number"
@@ -115,61 +124,61 @@ export const DefectCalculatorView: React.FC<DefectCalculatorViewProps> = ({
                 max="60"
                 value={noOfBalls}
                 onChange={(e) => setNoOfBalls(parseInt(e.target.value) || 0)}
-                className="h-8 text-xs font-mono rounded-[3px]"
+                className="h-7 text-xs font-mono rounded-[3px]"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
-                <Label className="text-xs font-medium">Ball Diam. $d$ (mm)</Label>
+                <Label className="text-xs font-semibold">Ball Dia. d (mm)</Label>
                 <Input
                   type="number"
                   step="0.01"
                   value={ballDiameter}
                   onChange={(e) => setBallDiameter(parseFloat(e.target.value) || 0)}
-                  className="h-8 text-xs font-mono rounded-[3px]"
+                  className="h-7 text-xs font-mono rounded-[3px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <Label className="text-xs font-medium">Pitch Diam. $D$ (mm)</Label>
+                <Label className="text-xs font-semibold">Pitch Dia. D (mm)</Label>
                 <Input
                   type="number"
                   step="0.01"
                   value={pitchDiameter}
                   onChange={(e) => setPitchDiameter(parseFloat(e.target.value) || 0)}
-                  className="h-8 text-xs font-mono rounded-[3px]"
+                  className="h-7 text-xs font-mono rounded-[3px]"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
-                <Label className="text-xs font-medium">Contact Angle $\theta$ (°)</Label>
+                <Label className="text-xs font-semibold">Contact Angle θ (°)</Label>
                 <Input
                   type="number"
                   step="0.1"
                   value={angle}
                   onChange={(e) => setAngle(parseFloat(e.target.value) || 0)}
-                  className="h-8 text-xs font-mono rounded-[3px]"
+                  className="h-7 text-xs font-mono rounded-[3px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <Label className="text-xs font-medium">Speed (RPM)</Label>
+                <Label className="text-xs font-semibold">Speed (RPM)</Label>
                 <Input
                   type="number"
                   step="10"
                   value={rpm}
                   onChange={(e) => setRpm(parseFloat(e.target.value) || 0)}
-                  className="h-8 text-xs font-mono rounded-[3px]"
+                  className="h-7 text-xs font-mono rounded-[3px]"
                 />
               </div>
             </div>
 
             {/* Quick RPM Presets */}
             <div className="pt-2 border-t">
-              <span className="text-[10px] text-muted-foreground block mb-1">Standard Speeds:</span>
+              <span className="text-[10px] text-muted-foreground block mb-1 font-semibold">Standard Machine Speeds:</span>
               <div className="flex flex-wrap gap-1">
                 {[750, 1500, 1800, 3000, 3600].map((presetRpm) => (
                   <Button
@@ -179,7 +188,7 @@ export const DefectCalculatorView: React.FC<DefectCalculatorViewProps> = ({
                     onClick={() => setRpm(presetRpm)}
                     className="h-5 px-2 text-[10px] font-mono rounded-[2px]"
                   >
-                    {presetRpm}
+                    {presetRpm} RPM
                   </Button>
                 ))}
               </div>
@@ -187,103 +196,106 @@ export const DefectCalculatorView: React.FC<DefectCalculatorViewProps> = ({
           </CardContent>
         </Card>
 
-        {/* Right: Calculated Defect Orders and Frequencies */}
-        <div className="lg:col-span-7 space-y-3">
+        {/* Right Section: Calculated Defect Orders and Frequencies */}
+        <div className="lg:col-span-7 space-y-2.5">
           {results ? (
             <>
-              <div className="flex items-center justify-between p-2.5 rounded-md border bg-card">
+              {/* Fundamental Shaft Speed Ribbon */}
+              <div className="flex items-center justify-between p-2.5 rounded-md border bg-card shadow-xs">
                 <div className="flex items-center gap-1.5">
-                  <Zap className="h-3.5 w-3.5 text-amber-500" />
+                  <Zap className="h-3.5 w-3.5 text-muted-foreground" />
                   <span className="text-xs font-semibold">Fundamental Shaft Speed (1X):</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-xs font-bold text-foreground">
                     {results.shaft_speed_hz.toFixed(2)} Hz
                   </span>
-                  <Badge variant="outline" className="text-[10px] font-mono rounded-[2px] px-1.5 py-0">
+                  <Badge variant="outline" className="text-[10px] font-mono rounded-[2px] px-1.5 py-0 text-foreground">
                     {rpm} RPM
                   </Badge>
                 </div>
               </div>
 
+              {/* 4 Characteristic Defect Cards - Solid clean design */}
               <div className="grid grid-cols-2 gap-2.5">
                 {/* BPFO */}
-                <Card className="shadow-xs rounded-md">
+                <Card className="shadow-xs rounded-md border bg-card overflow-hidden">
                   <CardContent className="p-3 space-y-1">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-foreground">BPFO</span>
-                      <Badge variant="secondary" className="font-mono text-[9px] rounded-[2px] px-1 py-0">
+                      <Badge variant="outline" className="font-mono text-[9px] rounded-[2px] px-1 py-0 text-muted-foreground bg-muted/50">
                         Outer Race
                       </Badge>
                     </div>
-                    <div className="text-xl font-bold font-mono text-foreground">
+                    <div className="text-lg font-bold font-mono text-foreground">
                       {results.bpfo_hz.toFixed(2)} <span className="text-[11px] font-normal text-muted-foreground">Hz</span>
                     </div>
                     <div className="text-[11px] font-mono text-muted-foreground">
-                      Order: <strong className="text-foreground">{results.bpfo_orders.toFixed(3)}X</strong>
+                      Order: <strong className="text-foreground font-bold">{results.bpfo_orders.toFixed(3)}X</strong>
                     </div>
                   </CardContent>
                 </Card>
 
                 {/* BPFI */}
-                <Card className="shadow-xs rounded-md">
+                <Card className="shadow-xs rounded-md border bg-card overflow-hidden">
                   <CardContent className="p-3 space-y-1">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-foreground">BPFI</span>
-                      <Badge variant="secondary" className="font-mono text-[9px] rounded-[2px] px-1 py-0">
+                      <Badge variant="outline" className="font-mono text-[9px] rounded-[2px] px-1 py-0 text-muted-foreground bg-muted/50">
                         Inner Race
                       </Badge>
                     </div>
-                    <div className="text-xl font-bold font-mono text-foreground">
+                    <div className="text-lg font-bold font-mono text-foreground">
                       {results.bpfi_hz.toFixed(2)} <span className="text-[11px] font-normal text-muted-foreground">Hz</span>
                     </div>
                     <div className="text-[11px] font-mono text-muted-foreground">
-                      Order: <strong className="text-foreground">{results.bpfi_orders.toFixed(3)}X</strong>
+                      Order: <strong className="text-foreground font-bold">{results.bpfi_orders.toFixed(3)}X</strong>
                     </div>
                   </CardContent>
                 </Card>
 
                 {/* BSF */}
-                <Card className="shadow-xs rounded-md">
+                <Card className="shadow-xs rounded-md border bg-card overflow-hidden">
                   <CardContent className="p-3 space-y-1">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-foreground">BSF</span>
-                      <Badge variant="secondary" className="font-mono text-[9px] rounded-[2px] px-1 py-0">
+                      <Badge variant="outline" className="font-mono text-[9px] rounded-[2px] px-1 py-0 text-muted-foreground bg-muted/50">
                         Ball Spin
                       </Badge>
                     </div>
-                    <div className="text-xl font-bold font-mono text-foreground">
+                    <div className="text-lg font-bold font-mono text-foreground">
                       {results.bsf_hz.toFixed(2)} <span className="text-[11px] font-normal text-muted-foreground">Hz</span>
                     </div>
                     <div className="text-[11px] font-mono text-muted-foreground">
-                      Order: <strong className="text-foreground">{results.bsf_orders.toFixed(3)}X</strong>
+                      Order: <strong className="text-foreground font-bold">{results.bsf_orders.toFixed(3)}X</strong>
                     </div>
                   </CardContent>
                 </Card>
 
                 {/* FTF */}
-                <Card className="shadow-xs rounded-md">
+                <Card className="shadow-xs rounded-md border bg-card overflow-hidden">
                   <CardContent className="p-3 space-y-1">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-foreground">FTF</span>
-                      <Badge variant="secondary" className="font-mono text-[9px] rounded-[2px] px-1 py-0">
+                      <Badge variant="outline" className="font-mono text-[9px] rounded-[2px] px-1 py-0 text-muted-foreground bg-muted/50">
                         Cage / Train
                       </Badge>
                     </div>
-                    <div className="text-xl font-bold font-mono text-foreground">
+                    <div className="text-lg font-bold font-mono text-foreground">
                       {results.ftf_hz.toFixed(2)} <span className="text-[11px] font-normal text-muted-foreground">Hz</span>
                     </div>
                     <div className="text-[11px] font-mono text-muted-foreground">
-                      Order: <strong className="text-foreground">{results.ftf_orders.toFixed(3)}X</strong>
+                      Order: <strong className="text-foreground font-bold">{results.ftf_orders.toFixed(3)}X</strong>
                     </div>
                   </CardContent>
                 </Card>
               </div>
 
-              <div className="p-2.5 rounded-md border bg-muted/20 text-xs space-y-1">
-                <div className="flex items-center gap-1.5 font-medium text-foreground text-[11px]">
+              {/* ISO Kinematic Formulation Box */}
+              <div className="p-2.5 rounded-md border bg-muted/40 text-xs space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold text-foreground text-[11px]">
                   <Info className="h-3 w-3 text-muted-foreground" />
-                  <span>ISO Defect Formulation: γ = (d / D) · cos θ</span>
+                  <span>ISO 15243 Kinematic Formulas: γ = (d / D) · cos θ</span>
                 </div>
                 <div className="font-mono text-[10px] text-muted-foreground grid grid-cols-2 gap-1.5">
                   <div>BPFO = (N/2)·(1 - γ)·fr</div>

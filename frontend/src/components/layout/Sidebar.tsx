@@ -3,7 +3,6 @@ import {
   Sliders,
   LayoutGrid,
   Activity,
-  Radio,
   ChevronLeft,
   ChevronRight,
   Sun,
@@ -11,7 +10,6 @@ import {
   Cpu,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useTheme } from "@/context/ThemeContext"
 
@@ -35,33 +33,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: "config",
       label: "Configuration Studio",
       icon: Sliders,
-      badge: "Active",
-      badgeVariant: "default" as const,
       description: "Machines & Sensor Mapping",
     },
     {
       id: "fleet",
       label: "Fleet Overview",
       icon: LayoutGrid,
-      badge: "Cards",
-      badgeVariant: "secondary" as const,
       description: "Card View for Machines & Sensors",
     },
     {
       id: "vibration",
       label: "Vibration Diagnostics",
       icon: Activity,
-      badge: "Roadmap",
-      badgeVariant: "secondary" as const,
       description: "FFT & Bearing Defect Spectral Overlays",
-    },
-    {
-      id: "devices",
-      label: "Sensor Hardware Nodes",
-      icon: Radio,
-      badge: "Roadmap",
-      badgeVariant: "secondary" as const,
-      description: "Edge Hardware Telemetry",
     },
   ]
 
@@ -72,22 +56,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <TooltipProvider delayDuration={150}>
       <aside
-        className={`flex flex-col border-r bg-card transition-all duration-200 ease-in-out select-none relative z-30 ${
+        className={`flex flex-col border-r border-zinc-800 bg-[#09090b] text-zinc-200 transition-all duration-200 ease-in-out select-none relative z-30 ${
           collapsed ? "w-14" : "w-60"
         } h-screen`}
       >
         {/* Brand Header */}
-        <div className="flex h-12 items-center px-3 border-b justify-between">
+        <div className="flex h-12 items-center px-3 border-b border-zinc-800/80 justify-between">
           <div className="flex items-center gap-2 overflow-hidden">
-            <div className="h-7 w-7 min-w-[1.75rem] rounded-[3px] bg-primary flex items-center justify-center text-primary-foreground shadow-xs">
+            <div className="h-7 w-7 min-w-[1.75rem] rounded-[3px] bg-sky-600 flex items-center justify-center text-white shadow-xs">
               <Cpu className="h-3.5 w-3.5" />
             </div>
             {!collapsed && (
               <div className="flex flex-col truncate">
-                <span className="text-xs font-bold tracking-tight leading-none">
+                <span className="text-xs font-bold tracking-tight leading-none text-zinc-100">
                   WVM Platform
                 </span>
-                <span className="text-[9px] text-muted-foreground font-mono mt-0.5">
+                <span className="text-[9px] text-zinc-400 font-mono mt-0.5">
                   Condition Monitoring
                 </span>
               </div>
@@ -98,7 +82,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             variant="ghost"
             size="icon"
             onClick={onToggle}
-            className="h-6 w-6 text-muted-foreground hover:text-foreground shrink-0 rounded-[2px]"
+            className="h-6 w-6 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/60 shrink-0 rounded-[2px]"
             title={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
           >
             {collapsed ? (
@@ -121,23 +105,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => onSelectNav(item.id)}
                 className={`w-full flex items-center gap-2.5 rounded-[3px] px-2 py-1.5 text-xs font-medium transition-colors text-left ${
                   isActive
-                    ? "bg-accent text-accent-foreground font-semibold shadow-xs"
-                    : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                    ? "bg-sky-500/15 text-sky-400 font-semibold border border-sky-500/25"
+                    : "text-zinc-400 hover:bg-zinc-900/90 hover:text-zinc-100"
                 } ${collapsed ? "justify-center px-0" : ""}`}
               >
-                <Icon className={`h-3.5 w-3.5 shrink-0 ${isActive ? "text-primary" : ""}`} />
+                <Icon className={`h-3.5 w-3.5 shrink-0 ${isActive ? "text-sky-400" : "text-zinc-400"}`} />
                 {!collapsed && (
-                  <div className="flex-1 flex items-center justify-between overflow-hidden">
-                    <span className="truncate">{item.label}</span>
-                    {item.badge && (
-                      <Badge
-                        variant={item.badgeVariant}
-                        className="text-[9px] px-1 py-0 h-3.5 uppercase font-mono rounded-[2px]"
-                      >
-                        {item.badge}
-                      </Badge>
-                    )}
-                  </div>
+                  <span className="truncate flex-1">{item.label}</span>
                 )}
               </button>
             )
@@ -146,9 +120,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               return (
                 <Tooltip key={item.id}>
                   <TooltipTrigger asChild>{navBtn}</TooltipTrigger>
-                  <TooltipContent side="right" className="flex flex-col gap-0.5 rounded-[3px] p-2 text-xs">
+                  <TooltipContent side="right" className="flex flex-col gap-0.5 rounded-[3px] p-2 text-xs bg-zinc-900 text-zinc-100 border border-zinc-800 shadow-md">
                     <p className="font-semibold text-xs">{item.label}</p>
-                    <p className="text-[10px] text-muted-foreground">{item.description}</p>
+                    <p className="text-[10px] text-zinc-400">{item.description}</p>
                   </TooltipContent>
                 </Tooltip>
               )
@@ -159,19 +133,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </nav>
 
         {/* Footer Area: Theme Toggle */}
-        <div className="border-t p-2">
+        <div className="border-t border-zinc-800/80 p-2">
           <Button
             variant="ghost"
             size={collapsed ? "icon" : "default"}
             onClick={toggleTheme}
-            className={`w-full h-7 text-xs font-normal rounded-[3px] ${
+            className={`w-full h-7 text-xs font-normal rounded-[3px] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/60 ${
               collapsed ? "px-0" : "justify-start gap-2"
             }`}
           >
             {theme === "dark" ? (
               <Sun className="h-3.5 w-3.5 text-amber-400" />
             ) : (
-              <Moon className="h-3.5 w-3.5 text-slate-700" />
+              <Moon className="h-3.5 w-3.5 text-sky-400" />
             )}
             {!collapsed && (
               <span>{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>

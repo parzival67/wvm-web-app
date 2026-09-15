@@ -1,10 +1,9 @@
-import React, { useState, useMemo } from "react"
-import { Server, Radio, Calculator, CheckCircle2, AlertCircle } from "lucide-react"
+import React, { useState } from "react"
+import { Sliders, Calculator, Plus, Search } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
-import { Card, CardContent } from "@/components/ui/card"
-import { Badge } from "@/components/ui/badge"
-import { MachineList } from "@/components/config/MachineList"
-import { SensorList } from "@/components/config/SensorList"
+import { UnifiedConfigurationTable } from "@/components/config/UnifiedConfigurationTable"
 import { DefectCalculatorView } from "@/components/config/DefectCalculatorView"
 import { Machine, MasterTable } from "@/services/api"
 
@@ -12,187 +11,130 @@ interface ConfigurationPageProps {
   machines: Machine[]
   masterTables: MasterTable[]
   searchQuery: string
+  onSearchChange: (q: string) => void
   onEditMachine: (m: Machine) => void
   onDeleteMachine: (id: number) => void
   onAddSensorForMachine: (machineId: number) => void
-  onAddNewMachine: () => void
+  onAddSensor: () => void
   onEditSensor: (s: MasterTable) => void
   onDeleteSensor: (id: number) => void
-  onAddNewSensor: () => void
+  onOpenAddMachine: () => void
 }
 
 export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
   machines,
   masterTables,
   searchQuery,
+  onSearchChange,
   onEditMachine,
   onDeleteMachine,
   onAddSensorForMachine,
-  onAddNewMachine,
+  onAddSensor,
   onEditSensor,
   onDeleteSensor,
-  onAddNewSensor,
+  onOpenAddMachine,
 }) => {
-  const [activeTab, setActiveTab] = useState("machines")
+  const [activeTab, setActiveTab] = useState<string>("mapping")
+  const [calculatorSensorId, setCalculatorSensorId] = useState<number | undefined>(undefined)
 
-  // Re-imagined summary calculations
-  const machineStats = useMemo(() => {
-    const total = machines.length
-    const machineIdsWithSensors = new Set(masterTables.map((t) => t.machine_id))
-    const monitored = machines.filter((m) => machineIdsWithSensors.has(m.id)).length
-    const unmonitored = total - monitored
-    const withCnc = machines.filter((m) => m.cnc_controller).length
-
-    return { total, monitored, unmonitored, withCnc }
-  }, [machines, masterTables])
-
-  const sensorStats = useMemo(() => {
-    const total = masterTables.length
-    const withKinematics = masterTables.filter(
-      (t) => t.no_of_balls && t.pitch_circle_diameter && t.ball_circle_diameter && t.angle !== null
-    ).length
-    const avgRpm =
-      total > 0
-        ? Math.round(masterTables.reduce((acc, t) => acc + (t.rpm || 1500), 0) / total)
-        : 1500
-
-    return { total, withKinematics, avgRpm }
-  }, [masterTables])
+  const handleOpenCalculatorForSensor = (sensor: MasterTable) => {
+    setCalculatorSensorId(sensor.id)
+    setActiveTab("defects")
+  }
 
   return (
-    <div className="space-y-3 pb-8">
-      {/* Reimagined Dual Summary Cards for Machines & Sensors */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {/* Card 1: Machines Fleet */}
-        <Card className="shadow-xs rounded-md border bg-card/70">
-          <CardContent className="p-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="h-7 w-7 rounded-[3px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                  <Server className="h-3.5 w-3.5" />
-                </div>
-                <div>
-                  <span className="text-xs font-bold text-foreground block leading-tight">
-                    Machine Assets
-                  </span>
-                  <span className="text-[11px] text-muted-foreground">
-                    Physical equipment registered in system
-                  </span>
-                </div>
-              </div>
-              <div className="text-right">
-                <span className="text-xl font-extrabold font-mono text-foreground leading-none">
-                  {machineStats.total}
-                </span>
-                <span className="text-[10px] text-muted-foreground block font-mono">Units</span>
-              </div>
-            </div>
-
-            <div className="mt-2.5 pt-2 border-t flex items-center justify-between text-[11px]">
-              <div className="flex items-center gap-1.5 text-muted-foreground">
-                <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                <span>
-                  <strong className="text-foreground">{machineStats.monitored}</strong> Monitored with Sensors
-                </span>
-              </div>
-              {machineStats.unmonitored > 0 ? (
-                <Badge variant="outline" className="text-[10px] font-mono rounded-[2px] px-1.5 py-0 text-amber-500 border-amber-500/30">
-                  {machineStats.unmonitored} Standby
-                </Badge>
-              ) : (
-                <Badge variant="outline" className="text-[10px] font-mono rounded-[2px] px-1.5 py-0 text-emerald-500 border-emerald-500/30">
-                  100% Monitored
-                </Badge>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Card 2: Sensors & Kinematics */}
-        <Card className="shadow-xs rounded-md border bg-card/70">
-          <CardContent className="p-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="h-7 w-7 rounded-[3px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                  <Radio className="h-3.5 w-3.5" />
-                </div>
-                <div>
-                  <span className="text-xs font-bold text-foreground block leading-tight">
-                    Sensor Nodes &amp; Checkpoints
-                  </span>
-                  <span className="text-[11px] text-muted-foreground">
-                    Telemetry checkpoints with bearing parameters
-                  </span>
-                </div>
-              </div>
-              <div className="text-right">
-                <span className="text-xl font-extrabold font-mono text-foreground leading-none">
-                  {sensorStats.total}
-                </span>
-                <span className="text-[10px] text-muted-foreground block font-mono">Nodes</span>
-              </div>
-            </div>
-
-            <div className="mt-2.5 pt-2 border-t flex items-center justify-between text-[11px]">
-              <div className="flex items-center gap-1.5 text-muted-foreground">
-                <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                <span>
-                  <strong className="text-foreground">{sensorStats.withKinematics}</strong> Bearing Kinematic Models Ready
-                </span>
-              </div>
-              <span className="font-mono text-[10px] text-muted-foreground">
-                Avg {sensorStats.avgRpm} RPM
-              </span>
-            </div>
-          </CardContent>
-        </Card>
+    <div className="space-y-3 max-w-[1600px] mx-auto pt-3 px-1 pb-6">
+      {/* Title Heading */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-lg sm:text-xl font-bold text-foreground tracking-tight">
+            Configuration Studio
+          </h1>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Machinery fleet asset registry, telemetry sensor checkpoints, and bearing kinematics
+          </p>
+        </div>
       </div>
 
-      {/* Main Studio Tabs */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-3">
-        <TabsList className="h-8 p-0.5 rounded-[3px] bg-muted inline-flex">
-          <TabsTrigger value="machines" className="h-7 px-3 text-xs gap-1.5 rounded-[2px]">
-            <Server className="h-3 w-3" />
-            <span>Machines ({machines.length})</span>
-          </TabsTrigger>
-          <TabsTrigger value="sensors" className="h-7 px-3 text-xs gap-1.5 rounded-[2px]">
-            <Radio className="h-3 w-3" />
-            <span>Sensors ({masterTables.length})</span>
-          </TabsTrigger>
-          <TabsTrigger value="defects" className="h-7 px-3 text-xs gap-1.5 rounded-[2px]">
-            <Calculator className="h-3 w-3" />
-            <span>Defect Orders</span>
-          </TabsTrigger>
-        </TabsList>
+      {/* Studio Navigation Tabs & Actions in a strictly SINGLE ROW */}
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Left: Studio Navigation Tabs */}
+          <TabsList className="h-8 p-0.5 rounded bg-muted/80 border border-border inline-flex shrink-0">
+            <TabsTrigger
+              value="mapping"
+              className="h-7 px-3 text-xs gap-1.5 rounded-[2px] data-[state=active]:text-primary data-[state=active]:bg-background data-[state=active]:font-semibold data-[state=active]:shadow-xs transition-colors"
+            >
+              <Sliders className="h-3.5 w-3.5" />
+              <span>Asset Configuration</span>
+            </TabsTrigger>
+            <TabsTrigger
+              value="defects"
+              className="h-7 px-3 text-xs gap-1.5 rounded-[2px] data-[state=active]:text-primary data-[state=active]:bg-background data-[state=active]:font-semibold data-[state=active]:shadow-xs transition-colors"
+            >
+              <Calculator className="h-3.5 w-3.5" />
+              <span>Bearing Defect Calculator</span>
+            </TabsTrigger>
+          </TabsList>
 
-        {/* Tab 1: Machine Catalog */}
-        <TabsContent value="machines" className="space-y-3 pt-0">
-          <MachineList
+          {/* Right: Search & Action Buttons on the exact same row */}
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="relative w-44 sm:w-56">
+              <Search className="absolute left-2 top-2 h-3.5 w-3.5 text-muted-foreground" />
+              <Input
+                type="text"
+                placeholder="Search machines, sensors..."
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                className="pl-7 h-7 text-xs rounded-[3px]"
+              />
+            </div>
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onAddSensor}
+              className="h-7 px-2.5 gap-1 text-xs font-medium rounded-[3px] border-border hover:border-primary/50 hover:bg-primary/5 hover:text-primary transition-colors whitespace-nowrap"
+            >
+              <Plus className="h-3 w-3" />
+              <span>Add Sensor</span>
+            </Button>
+
+            <Button
+              variant="default"
+              size="sm"
+              onClick={onOpenAddMachine}
+              className="h-7 px-2.5 gap-1 text-xs font-semibold rounded-[3px] shadow-xs bg-primary hover:bg-primary/90 text-primary-foreground transition-colors whitespace-nowrap"
+            >
+              <Plus className="h-3 w-3" />
+              <span>Add Machine</span>
+            </Button>
+          </div>
+        </div>
+
+        {/* Tab 1: Unified Configuration Table (Machine & Sensor Mapped Together) */}
+        <TabsContent value="mapping" className="space-y-2 pt-0.5">
+          <UnifiedConfigurationTable
             machines={machines}
             masterTables={masterTables}
             searchQuery={searchQuery}
-            onEdit={onEditMachine}
-            onDelete={onDeleteMachine}
+            onEditMachine={onEditMachine}
+            onDeleteMachine={onDeleteMachine}
             onAddSensorForMachine={onAddSensorForMachine}
-            onAddNewMachine={onAddNewMachine}
+            onEditSensor={onEditSensor}
+            onDeleteSensor={onDeleteSensor}
+            onOpenAddMachine={onOpenAddMachine}
+            onOpenCalculatorForSensor={handleOpenCalculatorForSensor}
           />
         </TabsContent>
 
-        {/* Tab 2: Sensor Checkpoint Mapping */}
-        <TabsContent value="sensors" className="space-y-3 pt-0">
-          <SensorList
-            masterTables={masterTables}
+        {/* Tab 2: Bearing Defect Diagnostic Calculator */}
+        <TabsContent value="defects" className="space-y-3 pt-1">
+          <DefectCalculatorView
             machines={machines}
-            searchQuery={searchQuery}
-            onEdit={onEditSensor}
-            onDelete={onDeleteSensor}
-            onAddNewSensor={onAddNewSensor}
+            masterTables={masterTables}
+            initialSensorId={calculatorSensorId}
           />
-        </TabsContent>
-
-        {/* Tab 3: Bearing Defect Diagnostic Calculator */}
-        <TabsContent value="defects" className="space-y-3 pt-0">
-          <DefectCalculatorView machines={machines} masterTables={masterTables} />
         </TabsContent>
       </Tabs>
     </div>

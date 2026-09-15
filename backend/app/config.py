@@ -20,7 +20,7 @@ PORT = int(os.getenv("PORT", "8000"))
 DEBUG = os.getenv("DEBUG", "true").lower() in ("true", "1", "yes")
 
 # MQTT Settings for hardware trigger & status
-MQTT_BROKER = os.getenv("MQTT_BROKER", "127.0.0.1")
+MQTT_BROKER = os.getenv("MQTT_BROKER", "172.18.101.64")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_USER = os.getenv("MQTT_USER", "wvm_monitor")
 MQTT_PASSKEY = os.getenv("MQTT_PASSKEY", "SMPM")

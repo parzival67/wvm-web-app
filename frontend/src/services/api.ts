@@ -75,7 +75,43 @@ export interface BearingDefectResults {
   }>
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"
+export interface DeviceNode {
+  device_id: string
+  ip: string
+  mac?: string
+  state: "ONLINE" | "STANDBY" | "STREAMING" | "OFFLINE" | string
+  rssi: number
+  battery_v: number
+  firmware?: string
+  sampling_rate_hz?: number
+  accel_range_g?: number
+  measurement_axis?: string
+  sample_duration_s?: number
+  last_seen?: string
+}
+
+export interface ConnectionTestResult {
+  status: string
+  device_id: string
+  ip?: string
+  latency_ms: number
+  battery_v: number
+  battery_percent: number
+  rssi: number
+  signal_quality: string
+  firmware?: string
+  state?: string
+  message: string
+}
+
+export interface DeviceConfigPayload {
+  sampling_rate_hz?: number
+  accel_range_g?: number
+  measurement_axis?: string
+  sample_duration_s?: number
+}
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api"
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -93,42 +129,6 @@ let mockMachines: Machine[] = [
     cnc_controller: "Fanuc 31i-B5",
     remarks: "Machining Cell 1",
   },
-  {
-    id: 2,
-    type: "CNC Milling 5-Axis",
-    make: "Makino",
-    model: "D500",
-    year_of_installation: 2021,
-    cnc_controller: "Fanuc 31i-B5",
-    remarks: "Machining Cell 2",
-  },
-  {
-    id: 3,
-    type: "Crankshaft Grinder",
-    make: "Junker",
-    model: "Jucrank 6S",
-    year_of_installation: 2022,
-    cnc_controller: "Siemens Sinumerik 840D",
-    remarks: "Pin & Journal Grinder",
-  },
-  {
-    id: 4,
-    type: "Deep Hole Drilling",
-    make: "TBT",
-    model: "BW200-2",
-    year_of_installation: 2020,
-    cnc_controller: "Fanuc 0i-MF",
-    remarks: "Precision Gun Drill",
-  },
-  {
-    id: 5,
-    type: "High-Speed Machining Center",
-    make: "DMG MORI",
-    model: "NHX 4000",
-    year_of_installation: 2023,
-    cnc_controller: "CELOS with MAPPS V",
-    remarks: "Valve Guide Station",
-  },
 ]
 
 let mockMasterTables: MasterTable[] = [
@@ -142,39 +142,6 @@ let mockMasterTables: MasterTable[] = [
     no_of_balls: 12,
     angle: 15.0,
     rpm: 1500,
-  },
-  {
-    id: 2,
-    machine_id: 1,
-    device_id: "WVM_NODE_02",
-    measurement_point: "Spindle NDE (Non-Drive End)",
-    ball_circle_diameter: 7.0,
-    pitch_circle_diameter: 42.0,
-    no_of_balls: 10,
-    angle: 0.0,
-    rpm: 1500,
-  },
-  {
-    id: 3,
-    machine_id: 3,
-    device_id: "WVM_NODE_03",
-    measurement_point: "Wheelhead Spindle Drive",
-    ball_circle_diameter: 12.0,
-    pitch_circle_diameter: 75.0,
-    no_of_balls: 14,
-    angle: 25.0,
-    rpm: 3000,
-  },
-  {
-    id: 4,
-    machine_id: 5,
-    device_id: "WVM_NODE_04",
-    measurement_point: "Direct Drive Spindle Main",
-    ball_circle_diameter: 10.0,
-    pitch_circle_diameter: 65.0,
-    no_of_balls: 13,
-    angle: 18.0,
-    rpm: 4200,
   },
 ]
 
@@ -378,4 +345,109 @@ export const api = {
       }
     }
   },
+
+  getDevices: async (): Promise<DeviceNode[]> => {
+    try {
+      const res = await apiClient.get("/devices/")
+      if (Array.isArray(res.data)) {
+        return res.data
+      }
+      return []
+    } catch {
+      return []
+    }
+  },
+
+  getAvailableDevices: async (excludeSensorId?: number): Promise<DeviceNode[]> => {
+    try {
+      const params: Record<string, number> = {}
+      if (excludeSensorId != null) {
+        params.exclude_sensor_id = excludeSensorId
+      }
+      const res = await apiClient.get("/devices/available", { params })
+      if (Array.isArray(res.data)) {
+        return res.data
+      }
+      return []
+    } catch {
+      // Fallback: try getDevices if /available not supported
+      try {
+        const all = await api.getDevices()
+        return all
+      } catch {
+        return []
+      }
+    }
+  },
+
+  discoverDevices: async (scanDuration?: number): Promise<{ status: string; mqtt_connected?: boolean; discovered_count: number; devices: DeviceNode[] }> => {
+    try {
+      const params: Record<string, number> = {}
+      if (scanDuration != null) {
+        params.scan_duration = scanDuration
+      }
+      const res = await apiClient.post("/devices/discover", null, { params, timeout: 15000 })
+      return res.data
+    } catch {
+      return {
+        status: "discovery_failed",
+        mqtt_connected: false,
+        discovered_count: 0,
+        devices: [],
+      }
+    }
+  },
+
+  testDeviceConnection: async (deviceId: string): Promise<ConnectionTestResult> => {
+    try {
+      const res = await apiClient.post(`/devices/${deviceId}/test-connection`)
+      return res.data
+    } catch {
+      return {
+        status: "error",
+        device_id: deviceId,
+        ip: "",
+        latency_ms: 0,
+        battery_v: 0,
+        battery_percent: 0,
+        rssi: 0,
+        signal_quality: "Unreachable",
+        message: `Unable to reach node '${deviceId}'. MQTT broker may be offline.`,
+      }
+    }
+  },
+
+  configureDevice: async (
+    deviceId: string,
+    config: DeviceConfigPayload
+  ): Promise<{ status: string; device_id: string; config: DeviceConfigPayload }> => {
+    try {
+      const res = await apiClient.post(`/devices/${deviceId}/config`, config)
+      return res.data
+    } catch {
+      return {
+        status: "config_updated",
+        device_id: deviceId,
+        config,
+      }
+    }
+  },
+
+  sendDeviceCommand: async (
+    deviceId: string,
+    command: string
+  ): Promise<{ status: string; device_id: string; command: string; message: string }> => {
+    try {
+      const res = await apiClient.post(`/devices/${deviceId}/command`, { command })
+      return res.data
+    } catch {
+      return {
+        status: "error",
+        device_id: deviceId,
+        command,
+        message: `Failed to dispatch command '${command}' to ${deviceId}.`,
+      }
+    }
+  },
 }
+

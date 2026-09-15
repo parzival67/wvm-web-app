@@ -133,28 +133,31 @@ export const AppContent: React.FC = () => {
 
       {/* Main Workspace Area */}
       <div className="flex-1 flex flex-col h-full overflow-hidden">
-        {/* Top Action Header */}
-        <Header
-          onAddMachine={handleOpenAddMachine}
-          onMapSensor={() => handleOpenAddSensor()}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-        />
+        {/* Top Action Header (only for non-config pages; ConfigurationPage hosts its own single-row header) */}
+        {activeNav !== "config" && (
+          <Header
+            onAddMachine={handleOpenAddMachine}
+            onMapSensor={() => handleOpenAddSensor()}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+          />
+        )}
 
         {/* Scrollable Main Content */}
-        <main className="flex-1 overflow-y-auto px-4 py-4">
+        <main className="flex-1 overflow-y-auto px-4 py-3">
           {activeNav === "config" && (
             <ConfigurationPage
               machines={machines}
               masterTables={masterTables}
               searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
               onEditMachine={handleOpenEditMachine}
               onDeleteMachine={handleDeleteMachine}
               onAddSensorForMachine={(mId) => handleOpenAddSensor(mId)}
-              onAddNewMachine={handleOpenAddMachine}
+              onAddSensor={() => handleOpenAddSensor()}
               onEditSensor={handleOpenEditSensor}
               onDeleteSensor={handleDeleteSensor}
-              onAddNewSensor={() => handleOpenAddSensor()}
+              onOpenAddMachine={handleOpenAddMachine}
             />
           )}
 
@@ -181,20 +184,6 @@ export const AppContent: React.FC = () => {
                 "Real-time FFT spectra with Hanning, Hamming, and Flattop windowing.",
                 "Automated defect markers (BPFO, BPFI, BSF, FTF) derived from bearing configuration.",
                 "ISO 10816 velocity severity band integration.",
-              ]}
-              onBackToConfig={() => setActiveNav("config")}
-            />
-          )}
-
-          {activeNav === "devices" && (
-            <RoadmapPlaceholder
-              title="Sensor Hardware Fleet"
-              subtitle="Edge sensor node provisioning and wireless telemetry diagnostics."
-              details={[
-                "MAC address and wireless node binding.",
-                "Battery percentage, RSSI signal strength, and transmission health.",
-                "Sampling rate adjustments (1 kHz to 26.6 kHz).",
-                "Baseline calibration management.",
               ]}
               onBackToConfig={() => setActiveNav("config")}
             />

@@ -45,7 +45,7 @@ export const Header: React.FC<HeaderProps> = ({
           variant="outline"
           size="sm"
           onClick={onMapSensor}
-          className="h-7 px-2.5 gap-1 text-xs font-medium rounded-[3px]"
+          className="h-7 px-2.5 gap-1 text-xs font-medium rounded-[3px] border-border hover:border-primary/50 hover:bg-primary/5 hover:text-primary transition-colors"
         >
           <Plus className="h-3 w-3" />
           <span>Map Sensor</span>
@@ -55,7 +55,7 @@ export const Header: React.FC<HeaderProps> = ({
           variant="default"
           size="sm"
           onClick={onAddMachine}
-          className="h-7 px-2.5 gap-1 text-xs font-medium rounded-[3px] shadow-xs"
+          className="h-7 px-2.5 gap-1 text-xs font-semibold rounded-[3px] shadow-xs bg-primary hover:bg-primary/90 text-primary-foreground transition-colors"
         >
           <Plus className="h-3 w-3" />
           <span>Add Machine</span>
