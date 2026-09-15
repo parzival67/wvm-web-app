@@ -25,7 +25,6 @@ export const AppContent: React.FC = () => {
   // Data states
   const [machines, setMachines] = useState<Machine[]>([])
   const [masterTables, setMasterTables] = useState<MasterTable[]>([])
-  const [loading, setLoading] = useState<boolean>(true)
 
   // Modal states
   const [machineModalOpen, setMachineModalOpen] = useState<boolean>(false)
@@ -44,7 +43,6 @@ export const AppContent: React.FC = () => {
 
   // Fetch initial data & check health
   const refreshData = useCallback(async () => {
-    setLoading(true)
     try {
       const isHealthy = await api.checkHealth()
       setBackendOnline(isHealthy)
@@ -57,8 +55,6 @@ export const AppContent: React.FC = () => {
       setMasterTables(tablesData)
     } catch (err) {
       console.warn("Using local state / fallback:", err)
-    } finally {
-      setLoading(false)
     }
   }, [])
 
@@ -88,7 +84,7 @@ export const AppContent: React.FC = () => {
   }
 
   const handleDeleteMachine = async (id: number) => {
-    if (window.confirm("Are you sure you want to delete this machine asset and its mapped sensors?")) {
+    if (window.confirm("Delete this machine asset and its mapped sensors?")) {
       await api.deleteMachine(id)
       setMachines((prev) => prev.filter((m) => m.id !== id))
       setMasterTables((prev) => prev.filter((t) => t.machine_id !== id))
@@ -125,30 +121,6 @@ export const AppContent: React.FC = () => {
     }
   }
 
-  // Layout updates
-  const handleUpdateLayout = async (
-    id: number,
-    grid_u: number,
-    grid_v: number,
-    line_name?: string
-  ) => {
-    await api.updateMachineLayout(id, { grid_u, grid_v, line_name })
-    setMachines((prev) =>
-      prev.map((m) =>
-        m.id === id
-          ? {
-              ...m,
-              grid_u,
-              grid_v,
-              work_center_id: line_name || m.work_center_id,
-            }
-          : m
-      )
-    )
-  }
-
-  const uniqueLinesCount = new Set(machines.map((m) => m.work_center_id).filter(Boolean)).size
-
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground font-sans">
       {/* Collapsible Left Sidebar */}
@@ -157,8 +129,6 @@ export const AppContent: React.FC = () => {
         onToggle={toggleSidebar}
         activeNav={activeNav}
         onSelectNav={setActiveNav}
-        backendOnline={backendOnline}
-        onRefreshData={refreshData}
       />
 
       {/* Main Workspace Area */}
@@ -169,13 +139,10 @@ export const AppContent: React.FC = () => {
           onMapSensor={() => handleOpenAddSensor()}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          totalMachines={machines.length}
-          totalSensors={masterTables.length}
-          totalLines={uniqueLinesCount}
         />
 
         {/* Scrollable Main Content */}
-        <main className="flex-1 overflow-y-auto px-6 py-6">
+        <main className="flex-1 overflow-y-auto px-4 py-4">
           {activeNav === "config" && (
             <ConfigurationPage
               machines={machines}
@@ -188,19 +155,18 @@ export const AppContent: React.FC = () => {
               onEditSensor={handleOpenEditSensor}
               onDeleteSensor={handleDeleteSensor}
               onAddNewSensor={() => handleOpenAddSensor()}
-              onUpdateLayout={handleUpdateLayout}
             />
           )}
 
           {activeNav === "fleet" && (
             <RoadmapPlaceholder
-              title="3D Isometric Live Fleet Overview"
-              subtitle="Real-time 3D isometric shopfloor view with animated halos and ISO 10816 severity."
+              title="Fleet Overview (Card View)"
+              subtitle="Card grid layout for all machines with integrated sensor telemetry feeds."
               details={[
-                "SVG isometric projection engine driven by grid coordinates (U, V) configured in the Studio.",
-                "Live alert halos (Green = OK, Amber = Warning, Red = Critical, Gray = Offline).",
-                "Continuous telemetry feeds (Velocity RMS, Accel Peak, Crest Factor, Kurtosis).",
-                "Zoom, pan, auto-fit and detailed machine inspection HUD.",
+                "Individual machine cards displaying status badges, model, and controllers.",
+                "Live sensor readings embedded directly inside each machine card (Velocity RMS, Peak Accel, Crest Factor).",
+                "ISO 10816 severity indicator ribbons on card borders.",
+                "Quick action to expand into deep vibration diagnostics.",
               ]}
               onBackToConfig={() => setActiveNav("config")}
             />
@@ -208,13 +174,13 @@ export const AppContent: React.FC = () => {
 
           {activeNav === "vibration" && (
             <RoadmapPlaceholder
-              title="Scientific Vibration & FFT Workstation"
-              subtitle="Raw waveform diagnostics, spectral integration, harmonic cursors and defect markers."
+              title="Scientific Vibration Diagnostics"
+              subtitle="Time-waveform and FFT spectrum workstation with harmonic cursors."
               details={[
-                "High-speed Canvas plotting for raw 26.6 kHz time waveforms.",
-                "Real-time FFT spectrum with Hanning, Hamming, Blackman-Harris windowing.",
-                "Automatic defect frequency overlays (BPFO, BPFI, BSF, FTF) calculated from bearing parameters.",
-                "Sideband cursors (Δf) and ISO 10816 velocity severity integration.",
+                "Raw 26.6 kHz accelerometer waveform plotting.",
+                "Real-time FFT spectra with Hanning, Hamming, and Flattop windowing.",
+                "Automated defect markers (BPFO, BPFI, BSF, FTF) derived from bearing configuration.",
+                "ISO 10816 velocity severity band integration.",
               ]}
               onBackToConfig={() => setActiveNav("config")}
             />
@@ -222,13 +188,13 @@ export const AppContent: React.FC = () => {
 
           {activeNav === "devices" && (
             <RoadmapPlaceholder
-              title="Edge Sensor Hardware Fleet"
-              subtitle="Wireless vibration nodes, battery telemetry, sampling schedules and calibration."
+              title="Sensor Hardware Fleet"
+              subtitle="Edge sensor node provisioning and wireless telemetry diagnostics."
               details={[
-                "Provisioning and MAC address management for edge WVM hardware nodes.",
-                "Over-the-air (OTA) firmware and sampling rate configuration (1 kHz to 26.6 kHz).",
-                "Battery health, wireless RSSI signal strength, and transmission diagnostics.",
-                "Measurement calibration signatures and baseline archiving.",
+                "MAC address and wireless node binding.",
+                "Battery percentage, RSSI signal strength, and transmission health.",
+                "Sampling rate adjustments (1 kHz to 26.6 kHz).",
+                "Baseline calibration management.",
               ]}
               onBackToConfig={() => setActiveNav("config")}
             />

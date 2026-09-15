@@ -71,15 +71,6 @@ def seed_database():
     """Populate database with sample machines, lines, sensors, checkpoints, and waveforms."""
     Base.metadata.create_all(bind=engine)
     
-    # Auto-migrate columns if missing
-    try:
-        from sqlalchemy import text
-        with engine.begin() as conn:
-            conn.execute(text("ALTER TABLE machine ADD COLUMN IF NOT EXISTS grid_u FLOAT;"))
-            conn.execute(text("ALTER TABLE machine ADD COLUMN IF NOT EXISTS grid_v FLOAT;"))
-    except Exception as e:
-        logger.warning(f"Column migration notice: {e}")
-        
     db = SessionLocal()
     
     try:
@@ -139,14 +130,13 @@ def seed_database():
                     sim_condition = "NORMAL"
                     
                 machine = Machine(
-                    work_center_id=line["name"],
                     type=line["types"][m_idx % len(line["types"])],
                     make=line["makes"][m_idx % len(line["makes"])],
                     model=machine_name,
                     year_of_installation=2021 + (m_idx % 4),
                     cnc_controller="FANUC 31i-B5",
                     cnc_controller_service="Ethernet/IP",
-                    remarks=f"Production Line {line['name']} - Operation {op_num}",
+                    remarks=f"Operation {op_num}",
                     calibration_date=now - timedelta(days=60),
                     calibration_due_date=now + timedelta(days=305)
                 )

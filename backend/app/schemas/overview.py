@@ -18,8 +18,6 @@ class OverviewMachine(BaseModel):
     machine_id: int
     machine_name: str
     machine_state: str  # "OK", "WARNING", "CRITICAL", "DISCONNECTED"
-    grid_u: Optional[float] = None
-    grid_v: Optional[float] = None
     make: Optional[str] = None
     model: Optional[str] = None
     type: Optional[str] = None

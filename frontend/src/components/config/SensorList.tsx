@@ -1,5 +1,5 @@
 import React, { useMemo } from "react"
-import { Edit2, Trash2, Radio, Activity, Cpu } from "lucide-react"
+import { Edit2, Trash2, Radio, Activity } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -36,56 +36,60 @@ export const SensorList: React.FC<SensorListProps> = ({
   }, [machines])
 
   const filteredSensors = useMemo(() => {
+    if (!searchQuery) return masterTables
+    const q = searchQuery.toLowerCase()
     return masterTables.filter((t) => {
       const machine = machineMap.get(t.machine_id)
-      const q = searchQuery.toLowerCase()
-      if (!searchQuery) return true
-
       const matchesPoint = t.measurement_point && t.measurement_point.toLowerCase().includes(q)
       const matchesDevice = t.device_id && t.device_id.toLowerCase().includes(q)
       const matchesMachine =
         machine &&
         ((machine.type && machine.type.toLowerCase().includes(q)) ||
-          (machine.work_center_id && machine.work_center_id.toLowerCase().includes(q)))
+          (machine.make && machine.make.toLowerCase().includes(q)) ||
+          (machine.model && machine.model.toLowerCase().includes(q)))
 
       return matchesPoint || matchesDevice || matchesMachine
     })
   }, [masterTables, machineMap, searchQuery])
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between bg-card p-3 rounded-lg border">
+    <div className="space-y-3">
+      <div className="flex items-center justify-between bg-card p-2.5 rounded-md border">
         <div className="flex items-center gap-2">
           <Radio className="h-4 w-4 text-muted-foreground" />
-          <span className="text-xs font-medium text-muted-foreground">
-            Total Checkpoint Sessions: <strong className="text-foreground">{masterTables.length}</strong>
+          <span className="text-xs font-semibold text-foreground">
+            Sensor-to-Checkpoint Mappings ({masterTables.length})
           </span>
         </div>
 
-        <Button size="sm" onClick={onAddNewSensor} className="h-8 gap-1.5 text-xs shadow-xs">
+        <Button
+          size="sm"
+          onClick={onAddNewSensor}
+          className="h-7 px-3 text-xs gap-1.5 rounded-[3px] shadow-xs"
+        >
           <Activity className="h-3.5 w-3.5" />
-          <span>Map New Sensor Node</span>
+          <span>Map Sensor Node</span>
         </Button>
       </div>
 
-      <div className="rounded-lg border bg-card overflow-hidden">
+      <div className="rounded-md border bg-card overflow-hidden">
         <Table>
           <TableHeader>
-            <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead className="w-[80px] text-xs font-semibold">Sensor ID</TableHead>
-              <TableHead className="text-xs font-semibold">Assigned Machine</TableHead>
-              <TableHead className="text-xs font-semibold">Measurement Point</TableHead>
-              <TableHead className="text-xs font-semibold">Bearing Geometry (N, d, D, θ)</TableHead>
-              <TableHead className="text-xs font-semibold">RPM / 1X</TableHead>
-              <TableHead className="text-xs font-semibold">Fault Frequency Orders</TableHead>
-              <TableHead className="text-right text-xs font-semibold w-[100px]">Actions</TableHead>
+            <TableRow className="bg-muted/40 hover:bg-muted/40 border-b">
+              <TableHead className="w-[120px] text-xs font-semibold py-2 px-3">Device Node</TableHead>
+              <TableHead className="text-xs font-semibold py-2 px-3">Target Machine</TableHead>
+              <TableHead className="text-xs font-semibold py-2 px-3">Measurement Point</TableHead>
+              <TableHead className="text-xs font-semibold py-2 px-3">Kinematics ($N, d, D, \theta$)</TableHead>
+              <TableHead className="text-xs font-semibold py-2 px-3">RPM / 1X</TableHead>
+              <TableHead className="text-xs font-semibold py-2 px-3">Defect Orders</TableHead>
+              <TableHead className="text-right text-xs font-semibold w-[80px] py-2 px-3">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filteredSensors.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="h-32 text-center text-xs text-muted-foreground">
-                  <Radio className="h-8 w-8 mx-auto mb-2 opacity-30" />
+                <TableCell colSpan={7} className="h-28 text-center text-xs text-muted-foreground">
+                  <Radio className="h-6 w-6 mx-auto mb-1.5 opacity-30" />
                   No sensor node mappings found.
                 </TableCell>
               </TableRow>
@@ -108,25 +112,23 @@ export const SensorList: React.FC<SensorListProps> = ({
                     : null
 
                 return (
-                  <TableRow key={sensor.id} className="text-xs group">
-                    <TableCell>
+                  <TableRow key={sensor.id} className="text-xs group hover:bg-muted/30">
+                    <TableCell className="py-2 px-3">
                       <div className="flex items-center gap-1.5">
-                        <Radio className="h-3.5 w-3.5 text-emerald-500" />
-                        <span className="font-mono font-semibold text-foreground">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                        <span className="font-mono font-bold text-foreground">
                           {sensor.device_id || `NODE_${sensor.id}`}
                         </span>
                       </div>
                     </TableCell>
 
-                    <TableCell>
+                    <TableCell className="py-2 px-3">
                       {machine ? (
-                        <div className="space-y-0.5">
-                          <div className="font-medium text-foreground">
-                            [{machine.work_center_id || "LINE"}] {machine.type}
-                          </div>
-                          <div className="text-[10px] text-muted-foreground font-mono">
+                        <div>
+                          <span className="font-semibold text-foreground">{machine.type}</span>
+                          <span className="text-[10px] text-muted-foreground block font-mono">
                             {machine.make} {machine.model} (ID: #{machine.id})
-                          </div>
+                          </span>
                         </div>
                       ) : (
                         <span className="text-muted-foreground font-mono">
@@ -135,77 +137,61 @@ export const SensorList: React.FC<SensorListProps> = ({
                       )}
                     </TableCell>
 
-                    <TableCell>
-                      <div className="font-medium text-foreground">
-                        {sensor.measurement_point || "Drive End"}
-                      </div>
+                    <TableCell className="py-2 px-3 font-medium text-foreground">
+                      {sensor.measurement_point || "Drive End"}
                     </TableCell>
 
-                    <TableCell>
-                      <div className="font-mono text-muted-foreground text-[11px] space-y-0.5">
-                        <div>
-                          N: <span className="text-foreground">{sensor.no_of_balls ?? "—"}</span> balls, d:{" "}
-                          <span className="text-foreground">{sensor.ball_circle_diameter ?? "—"}</span>mm
-                        </div>
-                        <div>
-                          D: <span className="text-foreground">{sensor.pitch_circle_diameter ?? "—"}</span>mm, θ:{" "}
-                          <span className="text-foreground">{sensor.angle ?? "—"}</span>°
-                        </div>
-                      </div>
+                    <TableCell className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
+                      <span>N:{sensor.no_of_balls ?? "—"}</span>,{" "}
+                      <span>d:{sensor.ball_circle_diameter ?? "—"}mm</span>,{" "}
+                      <span>D:{sensor.pitch_circle_diameter ?? "—"}mm</span>,{" "}
+                      <span>θ:{sensor.angle ?? "—"}°</span>
                     </TableCell>
 
-                    <TableCell>
-                      <div className="font-mono">
-                        <span className="font-semibold text-foreground">{sensor.rpm || 1500}</span>{" "}
-                        <span className="text-[10px] text-muted-foreground">RPM</span>
-                      </div>
-                      {defects && (
-                        <div className="text-[10px] text-muted-foreground font-mono">
-                          {(defects.shaft_speed_hz).toFixed(1)} Hz
-                        </div>
-                      )}
+                    <TableCell className="py-2 px-3 font-mono">
+                      <span className="font-bold text-foreground">{sensor.rpm || 1500}</span>{" "}
+                      <span className="text-[10px] text-muted-foreground">
+                        ({((sensor.rpm || 1500) / 60).toFixed(1)} Hz)
+                      </span>
                     </TableCell>
 
-                    <TableCell>
+                    <TableCell className="py-2 px-3">
                       {defects ? (
                         <div className="flex items-center gap-1 font-mono text-[10px] flex-wrap">
-                          <Badge variant="outline" className="px-1 py-0 text-[10px]">
+                          <Badge variant="outline" className="px-1 py-0 text-[9px] rounded-[2px]">
                             BPFO: {defects.bpfo_orders.toFixed(2)}X
                           </Badge>
-                          <Badge variant="outline" className="px-1 py-0 text-[10px]">
+                          <Badge variant="outline" className="px-1 py-0 text-[9px] rounded-[2px]">
                             BPFI: {defects.bpfi_orders.toFixed(2)}X
                           </Badge>
-                          <Badge variant="outline" className="px-1 py-0 text-[10px]">
+                          <Badge variant="outline" className="px-1 py-0 text-[9px] rounded-[2px]">
                             BSF: {defects.bsf_orders.toFixed(2)}X
-                          </Badge>
-                          <Badge variant="outline" className="px-1 py-0 text-[10px]">
-                            FTF: {defects.ftf_orders.toFixed(2)}X
                           </Badge>
                         </div>
                       ) : (
-                        <span className="text-muted-foreground text-[10px]">Incomplete geometry</span>
+                        <span className="text-muted-foreground text-[10px]">Pending params</span>
                       )}
                     </TableCell>
 
-                    <TableCell className="text-right">
+                    <TableCell className="text-right py-2 px-3">
                       <div className="flex items-center justify-end gap-1">
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                          className="h-6 w-6 text-muted-foreground hover:text-foreground rounded-[2px]"
                           onClick={() => onEdit(sensor)}
-                          title="Edit Mapping"
+                          title="Edit"
                         >
-                          <Edit2 className="h-3.5 w-3.5" />
+                          <Edit2 className="h-3 w-3" />
                         </Button>
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                          className="h-6 w-6 text-muted-foreground hover:text-destructive rounded-[2px]"
                           onClick={() => onDelete(sensor.id)}
-                          title="Remove Sensor"
+                          title="Delete"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-3 w-3" />
                         </Button>
                       </div>
                     </TableCell>

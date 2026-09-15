@@ -2,7 +2,6 @@ import axios from "axios"
 
 export interface Machine {
   id: number
-  work_center_id?: string | null
   type?: string | null
   make?: string | null
   model?: string | null
@@ -12,12 +11,9 @@ export interface Machine {
   remarks?: string | null
   calibration_date?: string | null
   calibration_due_date?: string | null
-  grid_u?: number | null
-  grid_v?: number | null
 }
 
 export interface MachineCreate {
-  work_center_id?: string
   type?: string
   make?: string
   model?: string
@@ -25,8 +21,6 @@ export interface MachineCreate {
   cnc_controller?: string
   cnc_controller_service?: string
   remarks?: string
-  grid_u?: number
-  grid_v?: number
 }
 
 export interface MasterTable {
@@ -88,67 +82,52 @@ const apiClient = axios.create({
   timeout: 5000,
 })
 
-// Initial Seed / Fallback state for seamless preview & offline testing
+// Initial Seed / Fallback state for offline testing
 let mockMachines: Machine[] = [
   {
     id: 1,
-    work_center_id: "BLOCK",
     type: "CNC Milling 5-Axis",
     make: "Makino",
     model: "D500",
     year_of_installation: 2021,
     cnc_controller: "Fanuc 31i-B5",
-    grid_u: 0,
-    grid_v: 0,
-    remarks: "Cylinder Block Machining Cell 1",
+    remarks: "Machining Cell 1",
   },
   {
     id: 2,
-    work_center_id: "BLOCK",
     type: "CNC Milling 5-Axis",
     make: "Makino",
     model: "D500",
     year_of_installation: 2021,
     cnc_controller: "Fanuc 31i-B5",
-    grid_u: 1,
-    grid_v: 0,
-    remarks: "Cylinder Block Machining Cell 2",
+    remarks: "Machining Cell 2",
   },
   {
     id: 3,
-    work_center_id: "CRANK",
     type: "Crankshaft Grinder",
     make: "Junker",
     model: "Jucrank 6S",
     year_of_installation: 2022,
     cnc_controller: "Siemens Sinumerik 840D",
-    grid_u: 0,
-    grid_v: 1,
-    remarks: "Rough & Finish Pin Grinder",
+    remarks: "Pin & Journal Grinder",
   },
   {
     id: 4,
-    work_center_id: "CRANK",
     type: "Deep Hole Drilling",
     make: "TBT",
     model: "BW200-2",
     year_of_installation: 2020,
     cnc_controller: "Fanuc 0i-MF",
-    grid_u: 1,
-    grid_v: 1,
-    remarks: "Oil Duct Precision Gun Drill",
+    remarks: "Precision Gun Drill",
   },
   {
     id: 5,
-    work_center_id: "HEAD",
     type: "High-Speed Machining Center",
     make: "DMG MORI",
     model: "NHX 4000",
     year_of_installation: 2023,
     cnc_controller: "CELOS with MAPPS V",
-    grid_u: 0,
-    grid_v: 2,
-    remarks: "Cylinder Head Valve Guide Line",
+    remarks: "Valve Guide Station",
   },
 ]
 
@@ -287,24 +266,6 @@ export const api = {
     } catch {
       mockMachines = mockMachines.filter((m) => m.id !== id)
       mockMasterTables = mockMasterTables.filter((m) => m.machine_id !== id)
-    }
-  },
-
-  updateMachineLayout: async (
-    id: number,
-    layout: { grid_u?: number; grid_v?: number; line_name?: string }
-  ) => {
-    try {
-      const res = await apiClient.patch(`/machine/${id}/layout`, null, { params: layout })
-      return res.data
-    } catch {
-      const m = mockMachines.find((x) => x.id === id)
-      if (m) {
-        if (layout.grid_u !== undefined) m.grid_u = layout.grid_u
-        if (layout.grid_v !== undefined) m.grid_v = layout.grid_v
-        if (layout.line_name !== undefined) m.work_center_id = layout.line_name
-      }
-      return { status: "success", machine_id: id }
     }
   },
 

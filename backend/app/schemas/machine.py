@@ -4,7 +4,6 @@ from pydantic import BaseModel, ConfigDict
 
 
 class MachineBase(BaseModel):
-    work_center_id: Optional[str] = None
     type: Optional[str] = None
     make: Optional[str] = None
     model: Optional[str] = None
@@ -16,8 +15,6 @@ class MachineBase(BaseModel):
     calibration_due_date: Optional[datetime] = None
     password: Optional[str] = None
     user_id: Optional[int] = None
-    grid_u: Optional[float] = None
-    grid_v: Optional[float] = None
 
 
 class MachineCreate(MachineBase):

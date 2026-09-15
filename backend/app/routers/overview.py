@@ -130,16 +130,10 @@ def get_factory_overview(db: Session = Depends(get_db)):
             
         m_name = machine.model or machine.type or f"Machine #{machine.id}"
         
-        # Grid coordinates
-        grid_u = machine.grid_u if machine.grid_u is not None else (idx % 4) * 2.0
-        grid_v = machine.grid_v if machine.grid_v is not None else (idx // 4) * 2.0
-        
         machine_list.append({
             "machine_id": machine.id,
             "machine_name": m_name,
             "machine_state": machine_state,
-            "grid_u": grid_u,
-            "grid_v": grid_v,
             "make": machine.make,
             "model": machine.model,
             "type": machine.type,

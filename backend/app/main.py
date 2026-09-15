@@ -30,12 +30,6 @@ def startup_event():
         # Create tables on startup if they don't exist
         Base.metadata.create_all(bind=engine)
         
-        # Auto-migrate columns if missing
-        from sqlalchemy import text
-        with engine.begin() as conn:
-            conn.execute(text("ALTER TABLE machine ADD COLUMN IF NOT EXISTS grid_u FLOAT;"))
-            conn.execute(text("ALTER TABLE machine ADD COLUMN IF NOT EXISTS grid_v FLOAT;"))
-            
         logger.info("PostgreSQL Database schema initialized successfully.")
     except Exception as e:
         logger.warning(f"Database connection note: {e}")

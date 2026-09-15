@@ -82,7 +82,6 @@ export const SensorModal: React.FC<SensorModalProps> = ({
     }
   }, [initialData, preselectedMachineId, isOpen, machines])
 
-  // Live preview calculation of defect frequencies
   const liveDefects = useMemo(() => {
     if (
       !noOfBalls ||
@@ -126,78 +125,72 @@ export const SensorModal: React.FC<SensorModalProps> = ({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-[620px] max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="text-base font-semibold">
-            {initialData ? "Edit Sensor & Checkpoint Mapping" : "Map Wireless Sensor Node"}
+      <DialogContent className="sm:max-w-[540px] max-h-[90vh] overflow-y-auto p-5 rounded-md">
+        <DialogHeader className="pb-2 border-b">
+          <DialogTitle className="text-sm font-bold tracking-tight">
+            {initialData ? "Edit Sensor Mapping" : "Map Sensor Node"}
           </DialogTitle>
-          <DialogDescription className="text-xs">
-            Bind a WVM vibration sensor node to a physical machine checkpoint and configure bearing kinematics.
+          <DialogDescription className="text-xs text-muted-foreground">
+            Bind a vibration sensor node to a machine checkpoint and define bearing parameters.
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 py-2">
-          {/* Target Machine */}
-          <div className="space-y-1.5">
-            <Label className="text-xs font-medium">Assigned Machine</Label>
+        <form onSubmit={handleSubmit} className="space-y-3 pt-2">
+          <div className="space-y-1">
+            <Label className="text-xs font-semibold">Assigned Machine</Label>
             <Select
               value={String(machineId)}
               onValueChange={(val) => setMachineId(Number(val))}
             >
-              <SelectTrigger className="h-9 text-xs">
+              <SelectTrigger className="h-8 text-xs rounded-[3px]">
                 <SelectValue placeholder="Select target machine" />
               </SelectTrigger>
               <SelectContent>
                 {machines.map((m) => (
                   <SelectItem key={m.id} value={String(m.id)}>
-                    [{m.work_center_id || "LINE"}] {m.type} - {m.make} {m.model} (ID: #{m.id})
+                    {m.type} - {m.make} {m.model} (ID: #{m.id})
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label className="text-xs font-medium">Measurement Point Label</Label>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Measurement Point</Label>
               <Input
                 placeholder="e.g. Spindle DE, Motor NDE"
                 value={measurementPoint}
                 onChange={(e) => setMeasurementPoint(e.target.value)}
                 required
-                className="h-9 text-xs"
+                className="h-8 text-xs rounded-[3px]"
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs font-medium">Sensor Device ID / MAC</Label>
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Sensor Device ID / MAC</Label>
               <Input
                 placeholder="e.g. WVM_NODE_01"
                 value={deviceId}
                 onChange={(e) => setDeviceId(e.target.value.toUpperCase())}
                 required
-                className="h-9 text-xs font-mono"
+                className="h-8 text-xs font-mono rounded-[3px]"
               />
             </div>
           </div>
 
           {/* Bearing Kinematics Section */}
-          <div className="rounded-md border p-3 bg-muted/20 space-y-3">
-            <div className="flex items-center justify-between border-b pb-2">
-              <div>
-                <span className="text-xs font-semibold">Bearing Kinematic Parameters</span>
-                <p className="text-[10px] text-muted-foreground">
-                  Used for real-time calculation of BPFO, BPFI, BSF, and FTF fault frequencies
-                </p>
-              </div>
-              <Badge variant="outline" className="text-[10px] font-mono">
-                ISO Defect Formula
+          <div className="rounded-md border p-2.5 bg-muted/20 space-y-2.5">
+            <div className="flex items-center justify-between border-b pb-1.5">
+              <span className="text-xs font-semibold">Bearing Kinematic Parameters</span>
+              <Badge variant="outline" className="text-[9px] font-mono rounded-[2px] px-1 py-0">
+                ISO Formula
               </Badge>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-3 gap-2">
               <div className="space-y-1">
-                <Label className="text-[11px] text-muted-foreground">No. of Balls ($N$)</Label>
+                <Label className="text-[11px] text-muted-foreground">Balls ($N$)</Label>
                 <Input
                   type="number"
                   min="1"
@@ -205,38 +198,38 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                   value={noOfBalls}
                   onChange={(e) => setNoOfBalls(parseInt(e.target.value) || 0)}
                   required
-                  className="h-8 text-xs font-mono"
+                  className="h-7 text-xs font-mono rounded-[3px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <Label className="text-[11px] text-muted-foreground">Ball Diam. $d$ (mm)</Label>
+                <Label className="text-[11px] text-muted-foreground">Ball $d$ (mm)</Label>
                 <Input
                   type="number"
                   step="0.01"
                   value={ballDiameter}
                   onChange={(e) => setBallDiameter(parseFloat(e.target.value) || 0)}
                   required
-                  className="h-8 text-xs font-mono"
+                  className="h-7 text-xs font-mono rounded-[3px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <Label className="text-[11px] text-muted-foreground">Pitch Diam. $D$ (mm)</Label>
+                <Label className="text-[11px] text-muted-foreground">Pitch $D$ (mm)</Label>
                 <Input
                   type="number"
                   step="0.01"
                   value={pitchDiameter}
                   onChange={(e) => setPitchDiameter(parseFloat(e.target.value) || 0)}
                   required
-                  className="h-8 text-xs font-mono"
+                  className="h-7 text-xs font-mono rounded-[3px]"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
-                <Label className="text-[11px] text-muted-foreground">Contact Angle $\theta$ (°)</Label>
+                <Label className="text-[11px] text-muted-foreground">Angle $\theta$ (°)</Label>
                 <Input
                   type="number"
                   step="0.1"
@@ -245,69 +238,70 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                   value={contactAngle}
                   onChange={(e) => setContactAngle(parseFloat(e.target.value) || 0)}
                   required
-                  className="h-8 text-xs font-mono"
+                  className="h-7 text-xs font-mono rounded-[3px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <Label className="text-[11px] text-muted-foreground">Nominal Shaft Speed (RPM)</Label>
+                <Label className="text-[11px] text-muted-foreground">Nominal Speed (RPM)</Label>
                 <Input
                   type="number"
                   step="1"
                   value={rpm}
                   onChange={(e) => setRpm(parseFloat(e.target.value) || 0)}
                   required
-                  className="h-8 text-xs font-mono"
+                  className="h-7 text-xs font-mono rounded-[3px]"
                 />
               </div>
             </div>
 
             {/* Live Defect Computation Preview */}
             {liveDefects && (
-              <div className="rounded border bg-card p-2 text-xs space-y-1 mt-2">
-                <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground mb-1">
+              <div className="rounded border bg-card p-2 text-xs space-y-1 mt-1">
+                <div className="flex items-center justify-between text-[10px] font-medium text-muted-foreground">
                   <span>Computed Defect Orders:</span>
-                  <span className="font-mono">1X Shaft: {liveDefects.shaft_speed_hz.toFixed(1)} Hz</span>
+                  <span className="font-mono">1X: {liveDefects.shaft_speed_hz.toFixed(1)} Hz</span>
                 </div>
-                <div className="grid grid-cols-4 gap-2 text-center">
-                  <div className="bg-muted/40 rounded p-1.5">
-                    <span className="text-[10px] text-muted-foreground block">BPFO</span>
+                <div className="grid grid-cols-4 gap-1.5 text-center">
+                  <div className="bg-muted/40 rounded-[2px] p-1">
+                    <span className="text-[9px] text-muted-foreground block leading-none">BPFO</span>
                     <span className="font-mono font-bold text-xs">{liveDefects.bpfo_orders.toFixed(2)}X</span>
-                    <span className="text-[10px] text-muted-foreground block">{liveDefects.bpfo_hz.toFixed(1)} Hz</span>
                   </div>
-                  <div className="bg-muted/40 rounded p-1.5">
-                    <span className="text-[10px] text-muted-foreground block">BPFI</span>
+                  <div className="bg-muted/40 rounded-[2px] p-1">
+                    <span className="text-[9px] text-muted-foreground block leading-none">BPFI</span>
                     <span className="font-mono font-bold text-xs">{liveDefects.bpfi_orders.toFixed(2)}X</span>
-                    <span className="text-[10px] text-muted-foreground block">{liveDefects.bpfi_hz.toFixed(1)} Hz</span>
                   </div>
-                  <div className="bg-muted/40 rounded p-1.5">
-                    <span className="text-[10px] text-muted-foreground block">BSF</span>
+                  <div className="bg-muted/40 rounded-[2px] p-1">
+                    <span className="text-[9px] text-muted-foreground block leading-none">BSF</span>
                     <span className="font-mono font-bold text-xs">{liveDefects.bsf_orders.toFixed(2)}X</span>
-                    <span className="text-[10px] text-muted-foreground block">{liveDefects.bsf_hz.toFixed(1)} Hz</span>
                   </div>
-                  <div className="bg-muted/40 rounded p-1.5">
-                    <span className="text-[10px] text-muted-foreground block">FTF</span>
+                  <div className="bg-muted/40 rounded-[2px] p-1">
+                    <span className="text-[9px] text-muted-foreground block leading-none">FTF</span>
                     <span className="font-mono font-bold text-xs">{liveDefects.ftf_orders.toFixed(2)}X</span>
-                    <span className="text-[10px] text-muted-foreground block">{liveDefects.ftf_hz.toFixed(1)} Hz</span>
                   </div>
                 </div>
               </div>
             )}
           </div>
 
-          <DialogFooter className="pt-2">
+          <DialogFooter className="pt-2 border-t">
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={onClose}
               disabled={submitting}
-              className="text-xs"
+              className="h-8 text-xs rounded-[3px]"
             >
               Cancel
             </Button>
-            <Button type="submit" size="sm" disabled={submitting} className="text-xs shadow-xs">
-              {submitting ? "Saving..." : initialData ? "Update Mapping" : "Save Sensor Mapping"}
+            <Button
+              type="submit"
+              size="sm"
+              disabled={submitting}
+              className="h-8 text-xs rounded-[3px] shadow-xs"
+            >
+              {submitting ? "Saving..." : initialData ? "Update Mapping" : "Save Mapping"}
             </Button>
           </DialogFooter>
         </form>
