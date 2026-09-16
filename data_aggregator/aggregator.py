@@ -493,10 +493,30 @@ class VibrationDataAggregator:
                         db.close()
 
                 # 2. Iterate each configured sensor and evaluate its timer
+                active_device_ids = set()
                 for master in registered_sensors:
                     dev_id = master.device_id.strip() if master.device_id else None
                     if not dev_id:
                         continue
+
+                    active_device_ids.add(dev_id)
+
+                    # Extract updated parameters from database row
+                    configured_interval = (
+                        master.sample_interval_sec
+                        if master.sample_interval_sec is not None and master.sample_interval_sec > 0
+                        else self.interval_sec
+                    )
+                    configured_duration = (
+                        master.sample_duration_sec
+                        if master.sample_duration_sec is not None and master.sample_duration_sec > 0
+                        else self.duration_sec
+                    )
+                    configured_axis = (
+                        master.measurement_axis.upper()
+                        if master.measurement_axis and master.measurement_axis.strip()
+                        else self.axis
+                    )
 
                     # Check online status from MQTT discovery
                     dev_info = None
@@ -505,19 +525,37 @@ class VibrationDataAggregator:
                         if info and (now - info.get("last_seen", 0)) < 30.0:
                             dev_info = info
 
-                    if not dev_info:
-                        continue  # Skip offline nodes until they heartbeat
-
-                    # Check or initialize schedule for this sensor
+                    # Always sync/update active schedule in memory for this sensor
                     with self.schedules_lock:
                         if dev_id not in self.device_schedules:
                             self.device_schedules[dev_id] = {
                                 "last_run": 0.0,
-                                "interval_sec": getattr(master, "sample_interval_sec", None) or self.interval_sec,
-                                "duration_sec": getattr(master, "sample_duration_sec", None) or self.duration_sec,
-                                "axis": getattr(master, "measurement_axis", None) or self.axis,
+                                "interval_sec": configured_interval,
+                                "duration_sec": configured_duration,
+                                "axis": configured_axis,
                             }
+                            logger.info(
+                                f"[SCHEDULER] Registered schedule for '{dev_id}': Interval={configured_interval}s, Duration={configured_duration}s, Axis={configured_axis}"
+                            )
+                        else:
+                            # Dynamic live update if configuration changed in DB
+                            prev = self.device_schedules[dev_id]
+                            if (
+                                prev["interval_sec"] != configured_interval or
+                                prev["duration_sec"] != configured_duration or
+                                prev["axis"] != configured_axis
+                            ):
+                                logger.info(
+                                    f"[SCHEDULER] Live updated schedule for '{dev_id}': Interval {prev['interval_sec']}s -> {configured_interval}s, Duration {prev['duration_sec']}s -> {configured_duration}s, Axis {prev['axis']} -> {configured_axis}"
+                                )
+                                prev["interval_sec"] = configured_interval
+                                prev["duration_sec"] = configured_duration
+                                prev["axis"] = configured_axis
+
                         sched = self.device_schedules[dev_id]
+
+                    if not dev_info:
+                        continue  # Skip offline nodes until they heartbeat
 
                     # Trigger if interval elapsed and not currently streaming
                     if now - sched["last_run"] >= sched["interval_sec"]:
@@ -540,6 +578,13 @@ class VibrationDataAggregator:
                             daemon=True,
                             name=f"burst_{dev_id}"
                         ).start()
+
+                # Clean up deleted / unmapped sensor schedules
+                with self.schedules_lock:
+                    stale = [d for d in self.device_schedules if d not in active_device_ids]
+                    for d in stale:
+                        logger.info(f"[SCHEDULER] Removed de-registered sensor schedule '{d}'")
+                        del self.device_schedules[d]
 
             time.sleep(2.0)
 

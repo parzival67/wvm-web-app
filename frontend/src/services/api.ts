@@ -613,7 +613,7 @@ export const api = {
   getTimeDomainPlot: async (
     checkpointId: number,
     axis = "z",
-    maxPoints = 2500,
+    maxPoints = 3000,
     startSec?: number,
     endSec?: number
   ): Promise<TimeDomainPlotResponse> => {
@@ -629,7 +629,7 @@ export const api = {
   getRecentBaseTimeDomainPlot: async (
     masterId: number,
     axis = "z",
-    maxPoints = 2500,
+    maxPoints = 3000,
     startSec?: number,
     endSec?: number
   ): Promise<TimeDomainPlotResponse> => {
@@ -646,6 +646,11 @@ export const api = {
     const params: Record<string, any> = {}
     if (masterId != null) params.master_id = masterId
     const res = await apiClient.get<CheckpointBrief[]>("/checkpoint/brief", { params })
+    return res.data
+  },
+
+  getCheckpoint: async (checkpointId: number): Promise<Checkpoint> => {
+    const res = await apiClient.get<Checkpoint>(`/checkpoint/${checkpointId}`)
     return res.data
   },
 

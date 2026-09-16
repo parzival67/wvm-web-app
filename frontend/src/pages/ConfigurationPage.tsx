@@ -63,14 +63,14 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
           <TabsList className="h-8 p-1 rounded bg-muted/80 border border-border inline-flex shrink-0">
             <TabsTrigger
               value="mapping"
-              className="h-7 px-3 text-xs gap-1.5 rounded-[2px] data-[state=active]:text-primary data-[state=active]:bg-background data-[state=active]:font-semibold data-[state=active]:shadow-xs transition-colors"
+              className="h-7 px-3 text-xs gap-1.5 rounded-[2px] data-[state=active]:text-primary data-[state=active]:bg-white dark:data-[state=active]:bg-card data-[state=active]:font-semibold data-[state=active]:shadow-xs transition-colors"
             >
               <Sliders className="h-3.5 w-3.5" />
               <span>Asset Configuration</span>
             </TabsTrigger>
             <TabsTrigger
               value="defects"
-              className="h-7 px-3 text-xs gap-1.5 rounded-[2px] data-[state=active]:text-primary data-[state=active]:bg-background data-[state=active]:font-semibold data-[state=active]:shadow-xs transition-colors"
+              className="h-7 px-3 text-xs gap-1.5 rounded-[2px] data-[state=active]:text-primary data-[state=active]:bg-white dark:data-[state=active]:bg-card data-[state=active]:font-semibold data-[state=active]:shadow-xs transition-colors"
             >
               <Calculator className="h-3.5 w-3.5" />
               <span>Bearing Defect Calculator</span>

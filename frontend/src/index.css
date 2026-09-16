@@ -6,67 +6,73 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    /* Minimal Sophisticated Light Grey canvas for crisp card separation */
+    --background: 220 14% 94%;
+    --foreground: 222 47% 11%;
 
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card-foreground: 222 47% 11%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
+    --popover-foreground: 222 47% 11%;
 
-    --primary: 199 89% 48%;
+    --primary: 201 96% 38%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
+    --secondary: 220 14% 90%;
+    --secondary-foreground: 222 40% 12%;
 
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
+    --muted: 220 14% 90%;
+    --muted-foreground: 215 16% 45%;
 
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
+    --accent: 220 14% 90%;
+    --accent-foreground: 222 40% 12%;
 
-    --destructive: 0 84.2% 60.2%;
+    --destructive: 0 84% 60%;
     --destructive-foreground: 210 40% 98%;
 
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 199 89% 48%;
+    --border: 220 13% 84%;
+    --input: 220 13% 84%;
+    --ring: 201 96% 38%;
 
-    --radius: 0.25rem;
+    --radius: 0.375rem;
     color-scheme: light;
   }
 
   .dark {
     color-scheme: dark;
-    --background: 224 71.4% 4.1%;
-    --foreground: 210 40% 98%;
+    /* Neutral Charcoal Black canvas (Zero blue tint) */
+    --background: 0 0% 5%;
+    --foreground: 0 0% 93%;
 
-    --card: 224 71.4% 4.1%;
-    --card-foreground: 210 40% 98%;
+    /* Clear elevation for cards & main containers */
+    --card: 0 0% 9%;
+    --card-foreground: 0 0% 93%;
 
-    --popover: 224 71.4% 4.1%;
-    --popover-foreground: 210 40% 98%;
+    /* Popovers, drawers, and menus elevated above cards */
+    --popover: 0 0% 12%;
+    --popover-foreground: 0 0% 93%;
 
-    --primary: 198.6 88.7% 48.4%;
-    --primary-foreground: 224 71.4% 4.1%;
+    --primary: 201 96% 46%;
+    --primary-foreground: 0 0% 5%;
 
-    --secondary: 217.2 32.6% 14%;
-    --secondary-foreground: 210 40% 98%;
+    --secondary: 0 0% 12%;
+    --secondary-foreground: 0 0% 93%;
 
-    --muted: 217.2 32.6% 12%;
-    --muted-foreground: 215 20.2% 65.1%;
+    /* Wells, nested cards, and input backgrounds */
+    --muted: 0 0% 12%;
+    --muted-foreground: 0 0% 64%;
 
-    --accent: 217.2 32.6% 14%;
-    --accent-foreground: 210 40% 98%;
+    --accent: 0 0% 12%;
+    --accent-foreground: 0 0% 93%;
 
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 98%;
 
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 198.6 88.7% 48.4%;
+    /* Refined neutral component separation borders */
+    --border: 0 0% 18%;
+    --input: 0 0% 18%;
+    --ring: 201 96% 46%;
   }
 }
 
@@ -102,7 +108,7 @@
 
   .dark select option,
   html.dark select option {
-    background-color: #0b0f19;
+    background-color: #171717;
     color: #f1f5f9;
   }
 
@@ -112,6 +118,31 @@
   pre,
   .font-mono {
     font-family: 'Noto Sans Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace !important;
+  }
+
+  /* uPlot Telemetry Graph Cursor & Crosshairs: Hide OS mouse pointer, sleek crosshair lines */
+  .uplot .u-over {
+    cursor: none !important;
+  }
+
+  .uplot .u-cursor-x {
+    border-right: 1px dashed rgba(2, 132, 199, 0.7) !important;
+  }
+
+  .uplot .u-cursor-y {
+    border-bottom: 1px dashed rgba(2, 132, 199, 0.7) !important;
+  }
+
+  .dark .uplot .u-cursor-x {
+    border-right: 1px dashed rgba(56, 189, 248, 0.65) !important;
+  }
+
+  .dark .uplot .u-cursor-y {
+    border-bottom: 1px dashed rgba(56, 189, 248, 0.65) !important;
+  }
+
+  .uplot .u-cursor-pt {
+    display: none !important;
   }
 }
 

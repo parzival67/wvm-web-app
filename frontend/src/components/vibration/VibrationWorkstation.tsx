@@ -6,13 +6,19 @@ import {
   AlertTriangle,
   ArrowRight,
   ArrowUpDown,
+  Calendar,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Download,
   Filter,
+  Gauge,
   GripHorizontal,
   Layers,
+  PanelLeftClose,
+  PanelLeftOpen,
   RefreshCw,
   RotateCcw,
   Search,
@@ -39,6 +45,7 @@ import {
   TimeDomainPlotResponse,
   BearingDefectResults,
 } from "@/services/api"
+import { useTheme } from "@/context/ThemeContext"
 
 interface VibrationWorkstationProps {
   machines: Machine[]
@@ -111,7 +118,7 @@ const BEARING_DEFECT_THEMES = {
 
 // Flat, Minimalist Palette for Industrial Diagnostics
 const THEME = {
-  accent: "#0ea5e9", // Technical Sky/Cyan (Current Spectrum)
+  accent: "#0284c7", // Precision Cerulean / Deep Sky Blue (High contrast, refined instrumentation feel)
   baseline: "#e11d48", // Flat Subdued Rose (Baseline Reference)
   dominant: "#38bdf8", // Subtle Sky/Cyan for dominant frequency cursor (1X)
 }
@@ -123,6 +130,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   initialCheckpointId,
   onNavigateToFleet,
 }) => {
+  const { theme } = useTheme()
+  const isDark = theme === "dark" || (theme === "system" && typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches)
+
   // Cascading Selection State
   const [selectedMachineId, setSelectedMachineId] = useState<number | null>(
     initialMachineId ?? (machines.length > 0 ? machines[0].id : null)
@@ -133,11 +143,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const [activeCheckpointId, setActiveCheckpointId] = useState<number | null>(initialCheckpointId ?? null)
 
   // Left Side Panel UI States
-  const [searchFilter, setSearchFilter] = useState<string>("")
+  const [leftPanelCollapsed, setLeftPanelCollapsed] = useState<boolean>(false)
+  const [isFilterOpen, setIsFilterOpen] = useState<boolean>(false)
   const [sortField, setSortField] = useState<"date" | "time" | "rms">("date")
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc")
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({})
-  const [isFilterOpen, setIsFilterOpen] = useState<boolean>(false)
+  const [timestampFilterPreset, setTimestampFilterPreset] = useState<"all" | "today" | "latest10" | "high_rms">("all")
+  const [selectedDateFilter, setSelectedDateFilter] = useState<string>("all")
 
   // Diagnostics Controls
   const [mode, setMode] = useState<AnalysisMode>("fft")
@@ -147,6 +159,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const [showDefects, setShowDefects] = useState<boolean>(false)
   const [showDominant, setShowDominant] = useState<boolean>(false)
   const [showTimeSeries, setShowTimeSeries] = useState<boolean>(true)
+  const [showKpiBanner, setShowKpiBanner] = useState<boolean>(true)
   const [isSettingBase, setIsSettingBase] = useState<boolean>(false)
 
   // Plot Data
@@ -174,7 +187,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const [windowFunction, setWindowFunction] = useState<string>("hann")
   const [fftLines, setFftLines] = useState<number>(2500)
   const [hpCutoffFreq, setHpCutoffFreq] = useState<number>(2.0)
-  const [amplitudeScaling, setAmplitudeScaling] = useState<"linear" | "db">("linear")
+  const [yScaleType, setYScaleType] = useState<"linear" | "log">("linear")
   const [xScaleType, setXScaleType] = useState<"linear" | "log">("linear")
   const [harmonicOrdersCount, setHarmonicOrdersCount] = useState<number>(5)
   const [faultBPFO, setFaultBPFO] = useState<boolean>(true)
@@ -210,8 +223,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   fftManualYMaxRef.current = fftManualYMax
   const fftManualYMinRef = useRef<number | null>(fftManualYMin)
   fftManualYMinRef.current = fftManualYMin
-  const amplitudeScalingRef = useRef<"linear" | "db">(amplitudeScaling)
-  amplitudeScalingRef.current = amplitudeScaling
+  const yScaleTypeRef = useRef<"linear" | "log">(yScaleType)
+  yScaleTypeRef.current = yScaleType
   const xScaleTypeRef = useRef<"linear" | "log">(xScaleType)
   xScaleTypeRef.current = xScaleType
   const timeZoomRangeRef = useRef<{ min: number; max: number } | null>(timeZoomRange)
@@ -263,7 +276,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const lastUnitRef = useRef<VibrationUnit>(selectedUnit)
   const lastBaselineRef = useRef<boolean>(showBaseline)
   const lastTimeBaselineRef = useRef<boolean>(showBaseline)
-  const lastScalingRef = useRef<"linear" | "db">(amplitudeScaling)
+  const lastYScaleRef = useRef<"linear" | "log">(yScaleType)
   const lastXScaleRef = useRef<"linear" | "log">(xScaleType)
   const lastAutoscaleYRef = useRef<boolean>(fftAutoscaleY)
   const lastManualYMaxRef = useRef<number | null>(fftManualYMax)
@@ -299,6 +312,30 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     fftData,
   })
 
+  // Synchronize initialMachineId prop changes (e.g. from Fleet overview)
+  useEffect(() => {
+    if (initialMachineId != null && initialMachineId !== selectedMachineId) {
+      setSelectedMachineId(initialMachineId)
+    }
+  }, [initialMachineId])
+
+  // Synchronize initialCheckpointId prop changes and resolve master_id/axis
+  useEffect(() => {
+    if (initialCheckpointId != null) {
+      setActiveCheckpointId(initialCheckpointId)
+      api.getCheckpoint(initialCheckpointId).then((cp) => {
+        if (cp) {
+          if (cp.master_id) setSelectedMasterId(cp.master_id)
+          if (cp.axis) setSelectedAxis(cp.axis.toLowerCase() as AxisType)
+          const mTable = masterTables.find((m) => m.id === cp.master_id)
+          if (mTable && mTable.machine_id) {
+            setSelectedMachineId(mTable.machine_id)
+          }
+        }
+      }).catch(() => { })
+    }
+  }, [initialCheckpointId, masterTables])
+
   // Sensors for selected machine
   const availableSensors = useMemo(() => {
     if (!selectedMachineId) return []
@@ -322,7 +359,6 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     if (!selectedMasterId) {
       setBriefCheckpoints([])
       setCheckpoints([])
-      setActiveCheckpointId(null)
       return
     }
 
@@ -354,8 +390,6 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           }
           return curr
         })
-      } else {
-        setActiveCheckpointId(null)
       }
     })
 
@@ -410,23 +444,23 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     return checkpoints.find((c) => c.is_base) || briefCheckpoints.find((b) => b.is_base) || null
   }, [checkpoints, briefCheckpoints])
 
+  // Available dates with run counts (newest-first) for the date dropdown
+  const availableDatesWithCounts = useMemo(() => {
+    const map = new Map<string, number>()
+    checkpoints.forEach((cp) => {
+      const dt = formatTimestamp(cp.start)
+      if (dt.date && dt.date !== "--") {
+        map.set(dt.date, (map.get(dt.date) ?? 0) + 1)
+      }
+    })
+    return Array.from(map.entries())
+      .sort((a, b) => b[0].localeCompare(a[0])) // newest-first
+  }, [checkpoints, formatTimestamp])
+
   // Filtered & Sorted Checkpoints for Left Panel Table
   const filteredCheckpoints = useMemo(() => {
+    // Sort first (always sort by date desc by default before applying preset filters)
     let list = [...checkpoints]
-    if (searchFilter.trim()) {
-      const q = searchFilter.toLowerCase().trim()
-      list = list.filter((cp) => {
-        const dt = formatTimestamp(cp.start)
-        return (
-          String(cp.id).includes(q) ||
-          dt.date.toLowerCase().includes(q) ||
-          dt.time.toLowerCase().includes(q) ||
-          dt.full.toLowerCase().includes(q) ||
-          (cp.iso_zone && cp.iso_zone.toLowerCase().includes(q))
-        )
-      })
-    }
-
     list.sort((a, b) => {
       if (sortField === "date" || sortField === "time") {
         const timeA = a.start ? new Date(a.start).getTime() : 0
@@ -440,8 +474,45 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       return 0
     })
 
+    // Date dropdown filter takes precedence
+    if (selectedDateFilter !== "all") {
+      list = list.filter((cp) => {
+        const dt = formatTimestamp(cp.start)
+        return dt.date === selectedDateFilter
+      })
+    } else {
+      // Apply preset filter
+      if (timestampFilterPreset === "today") {
+        const todayStr = new Date().toISOString().slice(0, 10)
+        list = list.filter((cp) => {
+          const dt = formatTimestamp(cp.start)
+          return dt.date === todayStr
+        })
+      } else if (timestampFilterPreset === "latest10") {
+        list = list.slice(0, 10)
+      } else if (timestampFilterPreset === "high_rms") {
+        list = list.filter((cp) => {
+          const rms = cp.accel_rms ?? cp.velocity_rms ?? 0
+          return rms > 0.05 || (cp.accel_peak ?? 0) > 0.5 || (cp.iso_zone && cp.iso_zone !== "A")
+        })
+      }
+    }
+
     return list
-  }, [checkpoints, searchFilter, sortField, sortDirection, formatTimestamp])
+  }, [checkpoints, selectedDateFilter, timestampFilterPreset, sortField, sortDirection, formatTimestamp])
+
+  const isFilterActive = timestampFilterPreset !== "all" || selectedDateFilter !== "all"
+
+  // Auto-expand when a filter is applied, auto-collapse when cleared
+  useEffect(() => {
+    if (isFilterActive) setIsFilterOpen(true)
+    else setIsFilterOpen(false)
+  }, [isFilterActive])
+
+  const resetFilters = useCallback(() => {
+    setTimestampFilterPreset("all")
+    setSelectedDateFilter("all")
+  }, [])
 
   // Table Virtualization for Tens of Thousands of Rows (60 FPS DOM Windowing)
   const [tableScrollTop, setTableScrollTop] = useState<number>(0)
@@ -467,8 +538,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     return () => ro.disconnect()
   }, [])
 
-  const ROW_HEIGHT_COLLAPSED = 30
-  const ROW_HEIGHT_EXPANDED = 88
+  const ROW_HEIGHT_COLLAPSED = 31
+  const ROW_HEIGHT_EXPANDED = 96
   const VIRTUAL_OVERSCAN = 6
 
   const { virtualTotalHeight, virtualVisibleItems } = useMemo(() => {
@@ -563,18 +634,29 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
     try {
       // Fetch both FFT spectrum and Time-Domain waveform concurrently (capped at 10kHz max)
-      const fftReq = api.getFftPlot(
-        activeCheckpointId,
-        selectedAxis,
-        fftLines,
-        0,
-        10000,
-        selectedUnit,
-        windowFunction,
-        hpCutoffFreq,
-        amplitudeScaling
-      )
-      const timeReq = api.getTimeDomainPlot(activeCheckpointId, selectedAxis, 2500)
+      const fftReq = api
+        .getFftPlot(
+          activeCheckpointId,
+          selectedAxis,
+          fftLines,
+          0,
+          10000,
+          selectedUnit,
+          windowFunction,
+          hpCutoffFreq,
+          "linear"
+        )
+        .catch((err) => {
+          console.warn("FFT fetch warning:", err)
+          return null
+        })
+
+      const timeReq = api
+        .getTimeDomainPlot(activeCheckpointId, selectedAxis, 3000)
+        .catch((err) => {
+          console.warn("Time-domain fetch warning:", err)
+          return null
+        })
 
       let baseFftReq = Promise.resolve<FftPlotResponse | null>(null)
       let baseTimeReq = Promise.resolve<TimeDomainPlotResponse | null>(null)
@@ -591,11 +673,11 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             selectedUnit,
             windowFunction,
             hpCutoffFreq,
-            amplitudeScaling
+            "linear"
           )
           .catch(() => null)
         baseTimeReq = api
-          .getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 2500)
+          .getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 3000)
           .catch(() => null)
       }
 
@@ -611,6 +693,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       setBaseFftData(baseFftRes)
       setBaseTimeData(baseTimeRes)
 
+      if (!fftRes && !timeRes) {
+        setError("Failed to load vibration telemetry for this checkpoint/axis")
+      }
+
       // Only initialize/reset slider range if checkpoint, sensor, or axis changed
       const isNewCheckpointOrSensor =
         prevCheckpointRef.current !== activeCheckpointId ||
@@ -622,12 +708,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
       if (isNewCheckpointOrSensor) {
         if (mode === "fft" || mode === "defects") {
-          if (fftRes.frequencies.length > 0) {
+          if (fftRes && fftRes.frequencies.length > 0) {
             setSliderMin(fftRes.frequencies[0])
             setSliderMax(Math.min(fftRes.frequencies[fftRes.frequencies.length - 1], 10000))
           }
         } else if (mode === "timedomain") {
-          if (timeRes.values.length > 0) {
+          if (timeRes && timeRes.values.length > 0) {
             const minT = timeRes.times && timeRes.times.length > 0 ? timeRes.times[0] : 0
             const maxT =
               timeRes.total_session_duration ||
@@ -645,7 +731,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       setLoading(false)
       setBaseLoading(false)
     }
-  }, [activeCheckpointId, selectedAxis, selectedUnit, mode, showBaseline, selectedMasterId, fftLines, windowFunction, hpCutoffFreq, amplitudeScaling])
+  }, [activeCheckpointId, selectedAxis, selectedUnit, mode, showBaseline, selectedMasterId, fftLines, windowFunction, hpCutoffFreq])
 
   useEffect(() => {
     fetchData()
@@ -657,11 +743,11 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       if (!activeCheckpointId) return
       setTimeZoomLoading(true)
       try {
-        const zoomTimeReq = api.getTimeDomainPlot(activeCheckpointId, selectedAxis, 2500, minSec, maxSec)
+        const zoomTimeReq = api.getTimeDomainPlot(activeCheckpointId, selectedAxis, 3000, minSec, maxSec)
         let zoomBaseReq = Promise.resolve<TimeDomainPlotResponse | null>(null)
         if (showBaseline && selectedMasterId) {
           zoomBaseReq = api
-            .getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 2500, minSec, maxSec)
+            .getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 3000, minSec, maxSec)
             .catch(() => null)
         }
         const [zoomTimeRes, zoomBaseRes] = await Promise.all([zoomTimeReq, zoomBaseReq])
@@ -687,11 +773,11 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     if (!activeCheckpointId) return
     setTimeZoomLoading(true)
     try {
-      const fullTimeReq = api.getTimeDomainPlot(activeCheckpointId, selectedAxis, 2500)
+      const fullTimeReq = api.getTimeDomainPlot(activeCheckpointId, selectedAxis, 3000)
       let fullBaseReq = Promise.resolve<TimeDomainPlotResponse | null>(null)
       if (showBaseline && selectedMasterId) {
         fullBaseReq = api
-          .getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 2500)
+          .getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 3000)
           .catch(() => null)
       }
       const [fullTimeRes, fullBaseRes] = await Promise.all([fullTimeReq, fullBaseReq])
@@ -808,7 +894,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       }
 
       const xVals = indices.map((i) => fftData.frequencies[i])
-      const yVals = indices.map((i) => fftData.magnitudes[i])
+      const rawYVals = indices.map((i) => fftData.magnitudes[i])
+      const yVals = yScaleType === "log"
+        ? rawYVals.map((v) => (v != null && isFinite(v) && v > 0 ? v : 1e-6))
+        : rawYVals
       const seriesArrays: number[][] = [xVals, yVals]
 
       // If baseline available, interpolate or match closest frequency
@@ -821,7 +910,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           ) {
             bIdx++
           }
-          return baseFftData.magnitudes[bIdx] || 0
+          const bVal = baseFftData.magnitudes[bIdx] || 0
+          return yScaleType === "log" ? (bVal > 0 ? bVal : 1e-6) : bVal
         })
         seriesArrays.push(yBaseVals)
       }
@@ -830,7 +920,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         x: xVals,
         y: yVals,
         series: seriesArrays,
-        unitSuffix: amplitudeScaling === "db" ? "dB" : selectedUnit === "vel" ? "mm/s" : selectedUnit === "disp" ? "µm" : "g",
+        unitSuffix: selectedUnit === "vel" ? "mm/s" : selectedUnit === "disp" ? "µm" : "g",
       }
     } else {
       if (!timeData || timeData.values.length === 0) return null
@@ -857,7 +947,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         unitSuffix: "g",
       }
     }
-  }, [mode, fftData, baseFftData, timeData, baseTimeData, showBaseline, selectedUnit, amplitudeScaling, xScaleType])
+  }, [mode, fftData, baseFftData, timeData, baseTimeData, showBaseline, selectedUnit, yScaleType, xScaleType])
 
   // Dedicated Time Series Waveform Chart Data for Bottom Viewport
   const timeSeriesChartData = useMemo(() => {
@@ -1115,24 +1205,41 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       uplotInstanceRef.current = null
     }
 
-    // Floating Tooltip Plugin
+    // Floating Tooltip Plugin (Minimal, Clean & Precision Engineered with Data Point Snapping)
     const tooltipPlugin = () => {
       return {
         hooks: {
           init: (u: uPlot) => {
+            u.over.style.cursor = "none"
             const tt = document.createElement("div")
-            tt.className =
-              "absolute hidden z-50 p-2.5 rounded-md border text-xs font-mono shadow-xl pointer-events-none transition-opacity duration-150 backdrop-blur-md bg-card/95 border-border text-foreground"
-            u.root.appendChild(tt)
+            tt.className = isDark
+              ? "absolute hidden z-50 pointer-events-none select-none rounded-[3px] bg-[#0c0c0e]/95 text-neutral-100 border border-neutral-700/70 shadow-sm backdrop-blur-md px-1.5 py-0.5 text-[10.5px] font-mono whitespace-nowrap transition-opacity duration-75"
+              : "absolute hidden z-50 pointer-events-none select-none rounded-[3px] bg-white/95 text-slate-900 border border-slate-300 shadow-md backdrop-blur-md px-1.5 py-0.5 text-[10.5px] font-mono whitespace-nowrap transition-opacity duration-75"
+            u.over.appendChild(tt)
             tooltipElementRef.current = tt
           },
           setCursor: (u: uPlot) => {
             const { idx, left, top } = u.cursor
             const tt = tooltipElementRef.current
+
+            let dot = u.over.querySelector(".u-snap-pt") as HTMLElement | null
+            if (!dot) {
+              dot = document.createElement("div")
+              dot.className = "u-snap-pt pointer-events-none absolute z-40 rounded-full"
+              dot.style.width = "6px"
+              dot.style.height = "6px"
+              dot.style.transform = "translate(-50%, -50%)"
+              dot.style.backgroundColor = isDark ? "#38bdf8" : "#0284c7"
+              dot.style.border = isDark ? "1.5px solid #0a0a0a" : "1.5px solid #ffffff"
+              dot.style.boxShadow = isDark ? "0 0 6px rgba(56, 189, 248, 0.9)" : "0 0 6px rgba(2, 132, 199, 0.7)"
+              u.over.appendChild(dot)
+            }
+
             if (!tt) return
 
             if (idx == null || idx < 0 || left == null || top == null || left < 0 || top < 0) {
               tt.style.display = "none"
+              if (dot) dot.style.display = "none"
               return
             }
 
@@ -1142,41 +1249,90 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
             if (xVal == null || yVal == null) {
               tt.style.display = "none"
+              if (dot) dot.style.display = "none"
               return
             }
 
-            const xLabel = mode === "fft" || mode === "defects" ? `${xVal.toFixed(2)} Hz` : `${xVal.toFixed(4)} s`
-            const unit = amplitudeScaling === "db" ? "dB" : selectedUnit === "vel" ? "mm/s" : selectedUnit === "disp" ? "µm" : "g"
+            // Exact curve point coordinates on u.over
+            const ptX = u.valToPos(xVal, "x")
+            const ptY = u.valToPos(yVal, "y")
 
-            let html = `
-              <div class="font-bold text-foreground text-[11px] pb-1 border-b border-border/50 mb-1 flex items-center justify-between gap-3">
-                <span>X: ${xLabel}</span>
-                <span class="text-muted-foreground text-[10px]">Index: #${idx}</span>
+            if (ptX == null || !isFinite(ptX) || ptY == null || !isFinite(ptY)) {
+              tt.style.display = "none"
+              if (dot) dot.style.display = "none"
+              return
+            }
+
+            // Snap crosshair lines to the exact curve point (uPlot uses translateX/translateY)
+            const curY = u.over.querySelector(".u-cursor-y") as HTMLElement | null
+            if (curY) {
+              curY.style.top = "0px"
+              curY.style.transform = `translateY(${Math.round(ptY)}px)`
+            }
+            const curX = u.over.querySelector(".u-cursor-x") as HTMLElement | null
+            if (curX) {
+              curX.style.left = "0px"
+              curX.style.transform = `translateX(${Math.round(ptX)}px)`
+            }
+
+            // Snap dot directly at the data point
+            dot.style.display = "block"
+            dot.style.left = `${Math.round(ptX)}px`
+            dot.style.top = `${Math.round(ptY)}px`
+
+            const xLabel = mode === "fft" || mode === "defects" ? `${xVal.toFixed(1)} Hz` : `${xVal.toFixed(4)} s`
+            const unit = selectedUnit === "vel" ? "mm/s" : selectedUnit === "disp" ? "µm" : "g"
+            const yValFormatted = yVal >= 100 ? yVal.toFixed(1) : yVal >= 1 ? yVal.toFixed(3) : yVal.toFixed(4)
+
+            let html = isDark ? `
+              <div class="flex items-center gap-1.5 leading-none">
+                <span class="text-neutral-300 font-medium">${xLabel}</span>
+                <span class="text-neutral-600">/</span>
+                <span class="text-sky-400 font-bold">${yValFormatted} <span class="text-[9px] font-normal text-neutral-400">${unit}</span></span>
               </div>
-              <div class="flex items-center gap-2 text-cyan-500 font-semibold">
-                <span class="h-2 w-2 rounded-full bg-cyan-500 inline-block"></span>
-                <span>Current: ${yVal.toFixed(4)} ${unit}</span>
+            ` : `
+              <div class="flex items-center gap-1.5 leading-none">
+                <span class="text-slate-600 font-medium">${xLabel}</span>
+                <span class="text-slate-400">/</span>
+                <span class="text-sky-600 font-bold">${yValFormatted} <span class="text-[9px] font-normal text-slate-500">${unit}</span></span>
               </div>
             `
 
             if (yBase != null) {
               const diffPct = yBase !== 0 ? (((yVal - yBase) / yBase) * 100).toFixed(1) : "—"
-              const diffColor = Number(diffPct) > 20 ? "text-rose-400" : "text-emerald-400"
+              const diffNum = Number(diffPct)
+              const diffColor = diffNum > 20 ? "text-rose-500" : diffNum < -20 ? "text-emerald-500" : (isDark ? "text-neutral-400" : "text-slate-500")
+              const borderClass = isDark ? "border-neutral-800" : "border-slate-200"
+              const baseColor = isDark ? "text-rose-400/90" : "text-rose-600"
               html += `
-                <div class="flex items-center gap-2 text-rose-400 font-semibold mt-0.5">
-                  <span class="h-2 w-2 rounded-full bg-rose-400 inline-block"></span>
-                  <span>Baseline: ${yBase.toFixed(4)} ${unit}</span>
-                </div>
-                <div class="text-[10px] ${diffColor} mt-1 font-bold">
-                  Δ vs Baseline: ${Number(diffPct) > 0 ? `+${diffPct}` : diffPct}%
+                <div class="flex items-center justify-between gap-2 pt-0.5 mt-0.5 border-t ${borderClass} text-[9.5px] font-mono leading-none">
+                  <span class="${baseColor}">Base: ${yBase.toFixed(4)}</span>
+                  <span class="${diffColor} font-semibold">${diffNum > 0 ? `+${diffPct}` : diffPct}%</span>
                 </div>
               `
             }
 
             tt.innerHTML = html
             tt.style.display = "block"
-            tt.style.left = `${left + 16}px`
-            tt.style.top = `${top + 12}px`
+
+            const chartW = u.over.clientWidth || 800
+            const chartH = u.over.clientHeight || 250
+            const ttW = tt.offsetWidth || 130
+            const ttH = tt.offsetHeight || 22
+            const GAP = 12
+
+            // Place strictly beside the data point horizontally (never covering the intersection)
+            let posX = ptX + GAP
+            if (posX + ttW > chartW - 6) {
+              posX = ptX - GAP - ttW
+            }
+
+            // Vertically center beside the data point, clamped within visible chart bounds
+            let posY = ptY - ttH / 2
+            posY = Math.max(4, Math.min(chartH - ttH - 4, posY))
+
+            tt.style.left = `${Math.max(4, posX)}px`
+            tt.style.top = `${Math.max(4, posY)}px`
           },
         },
       }
@@ -1202,13 +1358,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   ctx.save()
                   ctx.beginPath()
                   ctx.setLineDash(order === 1 ? [4, 4] : [2, 3])
-                  ctx.strokeStyle = order === 1 ? THEME.dominant : "rgba(56, 189, 248, 0.45)"
+                  ctx.strokeStyle = order === 1 ? (isDark ? THEME.dominant : "#0284c7") : (isDark ? "rgba(56, 189, 248, 0.45)" : "rgba(2, 132, 199, 0.45)")
                   ctx.lineWidth = order === 1 ? 1.3 : 0.8
                   ctx.moveTo(xPos, u.bbox.top)
                   ctx.lineTo(xPos, u.bbox.top + u.bbox.height)
                   ctx.stroke()
 
-                  ctx.fillStyle = order === 1 ? THEME.dominant : "rgba(56, 189, 248, 0.85)"
+                  ctx.fillStyle = order === 1 ? (isDark ? THEME.dominant : "#0284c7") : (isDark ? "rgba(56, 189, 248, 0.85)" : "rgba(2, 132, 199, 0.85)")
                   ctx.font = order === 1 ? "bold 9px monospace" : "8px monospace"
                   ctx.textAlign = "left"
                   ctx.fillText(
@@ -1288,7 +1444,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     const by = u.bbox.top + 22 + (badgeIndex % 4) * 16
 
                     // Pill background box
-                    ctx.fillStyle = "rgba(15, 23, 42, 0.92)"
+                    ctx.fillStyle = "rgba(24, 24, 27, 0.95)"
                     ctx.strokeStyle = item.theme.color
                     ctx.lineWidth = 1
                     ctx.beginPath()
@@ -1332,6 +1488,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       height: containerH,
       cursor: {
         drag: { x: false, y: false },
+        points: { show: false },
       },
       scales: {
         x: {
@@ -1362,20 +1519,25 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         },
         y: {
           auto: fftAutoscaleYRef.current,
+          distr: (mode === "fft" || mode === "defects") && yScaleType === "log" ? 3 : 1,
+          log: 10,
           range: (u, min, max) => {
-            if (!fftAutoscaleYRef.current && fftManualYMaxRef.current != null && fftManualYMaxRef.current > 0) {
-              if (amplitudeScaling === "db") {
-                const yMin = fftManualYMinRef.current ?? -80
-                return [yMin, fftManualYMaxRef.current]
+            if (!fftAutoscaleYRef.current && fftManualYMaxRef.current != null) {
+              const yMax = fftManualYMaxRef.current
+              if (yScaleType === "log") {
+                const yMin = fftManualYMinRef.current && fftManualYMinRef.current > 0
+                  ? fftManualYMinRef.current
+                  : Math.max(1e-6, yMax * 1e-4)
+                return [yMin, yMax]
               }
-              const yMin = fftManualYMinRef.current ?? 0
-              return [yMin, fftManualYMaxRef.current]
+              const yMin = mode !== "timedomain" ? Math.max(0, fftManualYMinRef.current ?? 0) : (fftManualYMinRef.current ?? 0)
+              return [yMin, yMax]
             }
 
             let curYMax = max
             let curYMin = min
 
-            if (!isFinite(curYMax) || !isFinite(curYMin) || curYMax <= 0) {
+            if (!isFinite(curYMax) || !isFinite(curYMin) || curYMax <= 0 || (yScaleType === "log" && curYMin <= 0)) {
               const ySeries = u.data[1] as number[] | undefined
               if (ySeries && ySeries.length > 0) {
                 curYMax = -Infinity
@@ -1384,7 +1546,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   const val = ySeries[i]
                   if (val != null && isFinite(val)) {
                     if (val > curYMax) curYMax = val
-                    if (val < curYMin) curYMin = val
+                    if (val > 0 && val < curYMin) curYMin = val
                   }
                 }
               }
@@ -1397,20 +1559,25 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   const val = baseSeries[i]
                   if (val != null && isFinite(val)) {
                     if (val > curYMax) curYMax = val
-                    if (val < curYMin) curYMin = val
+                    if (val > 0 && val < curYMin) curYMin = val
                   }
                 }
               }
             }
 
+            if (yScaleType === "log" && (mode === "fft" || mode === "defects")) {
+              if (!isFinite(curYMax) || curYMax <= 0) curYMax = 1.0
+              if (!isFinite(curYMin) || curYMin <= 0 || curYMin >= curYMax) curYMin = curYMax * 1e-3
+
+              // Calculate clean log decade boundaries
+              const floorDecade = Math.pow(10, Math.floor(Math.log10(curYMin)))
+              const ceilDecade = Math.pow(10, Math.ceil(Math.log10(curYMax * 1.15)))
+              const minDecade = Math.max(floorDecade, ceilDecade * 1e-4)
+              return [minDecade, Math.max(minDecade * 10, ceilDecade)]
+            }
+
             const effMin = isFinite(curYMin) ? curYMin : 0
             const effMax = isFinite(curYMax) && curYMax > effMin ? curYMax : (effMin > 0 ? effMin * 1.5 : 1)
-
-            if (amplitudeScaling === "db") {
-              const floor = Math.floor(Math.min(effMin, -40) / 10) * 10
-              const ceil = Math.ceil((effMax + 5) / 10) * 10
-              return [floor, Math.max(ceil, 0)]
-            }
 
             if (mode === "timedomain") {
               const pad = (effMax - effMin) * 0.1 || 0.1
@@ -1427,17 +1594,15 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         {
           label: mode === "fft" || mode === "defects" ? "Current Spectrum" : "Waveform",
           stroke: THEME.accent,
-          width: 1.5,
-          fill: amplitudeScaling === "db" ? undefined : "rgba(14, 165, 233, 0.06)",
+          width: 1.0,
         },
         ...(showBaseline
           ? [
             {
               label: "Baseline Reference",
               stroke: THEME.baseline,
-              width: 1.2,
+              width: 0.9,
               dash: [4, 3],
-              fill: "rgba(225, 29, 72, 0.04)",
             },
           ]
           : []),
@@ -1453,46 +1618,60 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           labelSize: 16,
           labelFont: "bold 10px Inter, system-ui, sans-serif",
           font: "10px Inter, system-ui, sans-serif",
-          stroke: "#94a3b8",
-          grid: { stroke: "rgba(148, 163, 184, 0.08)", width: 1 },
-          ticks: { stroke: "rgba(148, 163, 184, 0.2)", width: 1, size: 4 },
+          stroke: isDark ? "#71717a" : "#64748b",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.12)", width: 1 },
+          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.22)", width: 1, size: 4 },
           gap: 4,
           size: 40,
           values:
             mode === "fft" || mode === "defects"
               ? (_u: uPlot, ticks: number[]) =>
-                  ticks.map((t) => {
-                    if (t == null || !isFinite(t)) return ""
-                    return t >= 1000 ? `${(t / 1000).toFixed(t % 1000 === 0 ? 0 : 1)}k` : `${t.toFixed(t < 10 && t % 1 !== 0 ? 1 : 0)}`
-                  })
+                ticks.map((t) => {
+                  if (t == null || !isFinite(t)) return ""
+                  return t >= 1000 ? `${(t / 1000).toFixed(t % 1000 === 0 ? 0 : 1)}k` : `${t.toFixed(t < 10 && t % 1 !== 0 ? 1 : 0)}`
+                })
               : (_u: uPlot, ticks: number[]) => ticks.map((t) => (t == null || !isFinite(t)) ? "" : `${t.toFixed(3)}s`),
         },
         {
           label:
             mode === "fft" || mode === "defects"
-              ? amplitudeScaling === "db"
-                ? selectedUnit === "vel"
-                  ? "Velocity (dB RMS)"
-                  : selectedUnit === "disp"
-                    ? "Displacement (dB pk-pk)"
-                    : "Acceleration (dB pk)"
-                : selectedUnit === "vel"
-                  ? "Velocity (mm/s RMS)"
-                  : selectedUnit === "disp"
-                    ? "Displacement (µm pk-pk)"
-                    : "Acceleration (g pk)"
+              ? selectedUnit === "vel"
+                ? "Velocity (mm/s RMS)"
+                : selectedUnit === "disp"
+                  ? "Displacement (µm pk-pk)"
+                  : "Acceleration (g pk)"
               : "Acceleration (g)",
           labelSize: 18,
           labelFont: "bold 10px Inter, system-ui, sans-serif",
           font: "10px Inter, system-ui, sans-serif",
-          stroke: "#94a3b8",
-          grid: { stroke: "rgba(148, 163, 184, 0.08)", width: 1 },
-          ticks: { stroke: "rgba(148, 163, 184, 0.2)", width: 1, size: 4 },
+          stroke: isDark ? "#71717a" : "#64748b",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.12)", width: 1 },
+          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.22)", width: 1, size: 4 },
           gap: 6,
           size: 68,
           values: (_u: uPlot, ticks: number[]) => ticks.map((t) => {
             if (t == null || !isFinite(t)) return ""
-            return t < 0.01 && t > 0 ? t.toExponential(1) : t.toFixed(3)
+            if (mode === "fft" || mode === "defects") {
+              if (t < 0) return ""
+              if (t === 0) return "0"
+              if (yScaleType === "log") {
+                if (t >= 100) return `${Math.round(t)}`
+                if (t >= 1) return `${t.toFixed(t % 1 === 0 ? 0 : 1)}`
+                if (t >= 0.01) return `${t.toFixed(t < 0.1 ? 3 : 2)}`
+                if (t >= 0.001) return `${t.toFixed(3)}`
+                if (t >= 0.0001) return `${t.toFixed(4)}`
+                if (t >= 0.00001) return `${t.toFixed(5)}`
+                if (t >= 0.000001) return `${t.toFixed(6)}`
+                return `${t.toFixed(7)}`
+              }
+              if (t >= 100) return `${Math.round(t)}`
+              if (t >= 1) return `${t.toFixed(t % 1 === 0 ? 0 : 2)}`
+              if (t >= 0.01) return `${t.toFixed(2)}`
+              if (t >= 0.001) return `${t.toFixed(3)}`
+              if (t >= 0.0001) return `${t.toFixed(4)}`
+              return `${t.toFixed(5)}`
+            }
+            return t < 0.01 && t > -0.01 && t !== 0 ? t.toExponential(1) : t.toFixed(3)
           }),
         },
       ],
@@ -1503,6 +1682,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       ? chartSeriesData.series
       : showBaseline ? [[], [], []] : [[], []]
 
+    if (chartContainerRef.current) {
+      chartContainerRef.current.innerHTML = ""
+    }
     const plot = new uPlot(opts, initData as any, chartContainerRef.current)
     uplotInstanceRef.current = plot
 
@@ -1528,25 +1710,54 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
     resizeObserver.observe(chartContainerRef.current)
 
+    // Multi-stage layout settling to ensure canvas is properly sized on initial render
+    const syncMainSize = () => {
+      if (!chartContainerRef.current || !uplotInstanceRef.current) return
+      const rect = chartContainerRef.current.getBoundingClientRect()
+      const w = Math.floor(rect.width)
+      const h = Math.floor(rect.height)
+      if (w > 0 && h > 0) {
+        uplotInstanceRef.current.setSize({ width: w, height: h })
+        uplotInstanceRef.current.redraw()
+      }
+    }
+    const af = requestAnimationFrame(syncMainSize)
+    const t1 = setTimeout(syncMainSize, 50)
+    const t2 = setTimeout(syncMainSize, 200)
+
     return () => {
+      cancelAnimationFrame(af)
+      clearTimeout(t1)
+      clearTimeout(t2)
       resizeObserver.disconnect()
       if (uplotInstanceRef.current) {
         uplotInstanceRef.current.destroy()
         uplotInstanceRef.current = null
       }
     }
-  }, [showBaseline, mode, selectedUnit, amplitudeScaling, xScaleType, showTimeSeries])
+  }, [showBaseline, mode, selectedUnit, yScaleType, xScaleType, showTimeSeries, isDark])
 
   // In-Place Data Update Effect for Main Spectrum (Zero Canvas Rebuilding / Zero Flashing)
   useEffect(() => {
-    if (uplotInstanceRef.current && chartSeriesData && chartSeriesData.series) {
-      uplotInstanceRef.current.setData(chartSeriesData.series as any, true)
-      if (sliderMax > sliderMin) {
-        uplotInstanceRef.current.setScale("x", { min: sliderMin, max: sliderMax })
+    const u = uplotInstanceRef.current
+    const container = chartContainerRef.current
+    if (!u || !chartSeriesData || !chartSeriesData.series) return
+
+    if (container) {
+      const rect = container.getBoundingClientRect()
+      const w = Math.floor(rect.width)
+      const h = Math.floor(rect.height)
+      if (w > 0 && h > 0 && (u.width !== w || u.height !== h)) {
+        u.setSize({ width: w, height: h })
       }
-      uplotInstanceRef.current.redraw()
     }
-  }, [chartSeriesData])
+
+    u.setData(chartSeriesData.series as any, true)
+    if (sliderMax > sliderMin) {
+      u.setScale("x", { min: sliderMin, max: sliderMax })
+    }
+    u.redraw()
+  }, [chartSeriesData, sliderMin, sliderMax])
 
   // In-Place X Scale Update Effect (Range Slider / Zoom Presets)
   useEffect(() => {
@@ -1598,14 +1809,18 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         let newMax: number
         let newMin: number
 
-        if (amplitudeScalingRef.current === "db") {
-          const span = Math.max(10, (curMax - curMin) * zoomFactor)
-          newMax = curMax
-          newMin = curMax - span
+        if (yScaleTypeRef.current === "log") {
+          const logMin = Math.log10(Math.max(1e-6, curMin))
+          const logMax = Math.log10(Math.max(1e-5, curMax))
+          const logSpan = Math.max(0.2, (logMax - logMin) * zoomFactor)
+          const newLogMax = logMax
+          const newLogMin = Math.max(logMax - 5, logMax - logSpan)
+          newMin = Math.pow(10, newLogMin)
+          newMax = Math.pow(10, newLogMax)
         } else {
           const span = Math.max(0.0001, (curMax - curMin) * zoomFactor)
-          newMin = curMin
-          newMax = curMin + span
+          newMin = mode !== "timedomain" ? 0 : curMin
+          newMax = (mode !== "timedomain" ? 0 : curMin) + span
         }
 
         setFftAutoscaleY(false)
@@ -1765,7 +1980,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       const deltaYVal = (dy / (plotH || 1)) * ySpan
       let targetYMin = initYMin + deltaYVal
       let targetYMax = initYMax + deltaYVal
-      if (amplitudeScalingRef.current !== "db" && mode !== "timedomain") {
+      if (yScaleTypeRef.current === "log") {
+        if (targetYMin < 1e-6) {
+          targetYMin = 1e-6
+          targetYMax = Math.max(1e-5, targetYMin + ySpan)
+        }
+      } else if (mode !== "timedomain") {
         if (targetYMin < 0) {
           targetYMin = 0
           targetYMax = Math.max(0.001, ySpan)
@@ -1858,19 +2078,36 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       return {
         hooks: {
           init: (u: uPlot) => {
+            u.over.style.cursor = "none"
             const tt = document.createElement("div")
-            tt.className =
-              "absolute hidden z-50 p-2.5 rounded-md border text-xs font-mono shadow-xl pointer-events-none transition-opacity duration-150 backdrop-blur-md bg-card/95 border-border text-foreground"
-            u.root.appendChild(tt)
+            tt.className = isDark
+              ? "absolute hidden z-50 pointer-events-none select-none rounded-[3px] bg-[#0c0c0e]/95 text-neutral-100 border border-neutral-700/70 shadow-sm backdrop-blur-md px-1.5 py-0.5 text-[10.5px] font-mono whitespace-nowrap transition-opacity duration-75"
+              : "absolute hidden z-50 pointer-events-none select-none rounded-[3px] bg-white/95 text-slate-900 border border-slate-300 shadow-md backdrop-blur-md px-1.5 py-0.5 text-[10.5px] font-mono whitespace-nowrap transition-opacity duration-75"
+            u.over.appendChild(tt)
             timeTooltipElementRef.current = tt
           },
           setCursor: (u: uPlot) => {
             const { idx, left, top } = u.cursor
             const tt = timeTooltipElementRef.current
+
+            let dot = u.over.querySelector(".u-snap-pt-time") as HTMLElement | null
+            if (!dot) {
+              dot = document.createElement("div")
+              dot.className = "u-snap-pt-time pointer-events-none absolute z-40 rounded-full"
+              dot.style.width = "6px"
+              dot.style.height = "6px"
+              dot.style.transform = "translate(-50%, -50%)"
+              dot.style.backgroundColor = isDark ? "#38bdf8" : "#0284c7"
+              dot.style.border = isDark ? "1.5px solid #0a0a0a" : "1.5px solid #ffffff"
+              dot.style.boxShadow = isDark ? "0 0 6px rgba(56, 189, 248, 0.9)" : "0 0 6px rgba(2, 132, 199, 0.7)"
+              u.over.appendChild(dot)
+            }
+
             if (!tt) return
 
             if (idx == null || idx < 0 || left == null || top == null || left < 0 || top < 0) {
               tt.style.display = "none"
+              if (dot) dot.style.display = "none"
               return
             }
 
@@ -1880,33 +2117,81 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
             if (xVal == null || yVal == null) {
               tt.style.display = "none"
+              if (dot) dot.style.display = "none"
               return
             }
 
-            let html = `
-              <div class="font-bold text-foreground text-[11px] pb-1 border-b border-border/50 mb-1 flex items-center justify-between gap-3">
-                <span>Time: ${xVal.toFixed(4)} s</span>
-                <span class="text-muted-foreground text-[10px]">Sample: #${idx}</span>
+            // Exact curve point coordinates on u.over
+            const ptX = u.valToPos(xVal, "x")
+            const ptY = u.valToPos(yVal, "y")
+
+            if (ptX == null || !isFinite(ptX) || ptY == null || !isFinite(ptY)) {
+              tt.style.display = "none"
+              if (dot) dot.style.display = "none"
+              return
+            }
+
+            // Snap crosshair lines to the exact curve point (uPlot uses translateX/translateY)
+            const curY = u.over.querySelector(".u-cursor-y") as HTMLElement | null
+            if (curY) {
+              curY.style.top = "0px"
+              curY.style.transform = `translateY(${Math.round(ptY)}px)`
+            }
+            const curX = u.over.querySelector(".u-cursor-x") as HTMLElement | null
+            if (curX) {
+              curX.style.left = "0px"
+              curX.style.transform = `translateX(${Math.round(ptX)}px)`
+            }
+
+            // Snap dot directly at the curve point
+            dot.style.display = "block"
+            dot.style.left = `${Math.round(ptX)}px`
+            dot.style.top = `${Math.round(ptY)}px`
+
+            let html = isDark ? `
+              <div class="flex items-center gap-1.5 leading-none">
+                <span class="text-neutral-300 font-medium">${xVal.toFixed(4)} s</span>
+                <span class="text-neutral-600">/</span>
+                <span class="text-sky-400 font-bold">${yVal.toFixed(4)} <span class="text-[9px] font-normal text-neutral-400">g</span></span>
               </div>
-              <div class="flex items-center gap-2 text-cyan-400 font-semibold">
-                <span class="h-2 w-2 rounded-full bg-cyan-400 inline-block"></span>
-                <span>Accel: ${yVal.toFixed(4)} g</span>
+            ` : `
+              <div class="flex items-center gap-1.5 leading-none">
+                <span class="text-slate-600 font-medium">${xVal.toFixed(4)} s</span>
+                <span class="text-slate-400">/</span>
+                <span class="text-sky-600 font-bold">${yVal.toFixed(4)} <span class="text-[9px] font-normal text-slate-500">g</span></span>
               </div>
             `
 
             if (yBase != null) {
+              const borderClass = isDark ? "border-neutral-800 text-rose-400/90" : "border-slate-200 text-rose-600"
               html += `
-                <div class="flex items-center gap-2 text-rose-400 font-semibold mt-0.5">
-                  <span class="h-2 w-2 rounded-full bg-rose-400 inline-block"></span>
-                  <span>Baseline: ${yBase.toFixed(4)} g</span>
+                <div class="flex items-center gap-1.5 pt-0.5 mt-0.5 border-t ${borderClass} text-[9.5px] font-mono leading-none">
+                  <span>Base: ${yBase.toFixed(4)} g</span>
                 </div>
               `
             }
 
             tt.innerHTML = html
             tt.style.display = "block"
-            tt.style.left = `${left + 16}px`
-            tt.style.top = `${top + 12}px`
+
+            const chartW = u.over.clientWidth || 800
+            const chartH = u.over.clientHeight || 140
+            const ttW = tt.offsetWidth || 130
+            const ttH = tt.offsetHeight || 22
+            const GAP = 12
+
+            // Place strictly beside the data point horizontally (never covering the intersection)
+            let posX = ptX + GAP
+            if (posX + ttW > chartW - 6) {
+              posX = ptX - GAP - ttW
+            }
+
+            // Vertically align beside the data point, clamped within bounds
+            let posY = ptY - ttH / 2
+            posY = Math.max(4, Math.min(chartH - ttH - 4, posY))
+
+            tt.style.left = `${Math.max(4, posX)}px`
+            tt.style.top = `${Math.max(4, posY)}px`
           },
         },
       }
@@ -1918,6 +2203,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       height: timeContainerH,
       cursor: {
         drag: { x: false, y: false },
+        points: { show: false },
       },
       hooks: {
         ready: [
@@ -1942,10 +2228,53 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         ],
       },
       scales: {
-        x: { time: false, auto: timeZoomRangeRef.current == null },
+        x: {
+          time: false,
+          auto: timeZoomRangeRef.current == null,
+          range: (_u, min, max) => {
+            if (timeZoomRangeRef.current != null) {
+              return [timeZoomRangeRef.current.min, timeZoomRangeRef.current.max]
+            }
+            const cur = timeSeriesChartDataRef.current
+            if (cur?.series && cur.series[0]?.length > 0) {
+              const xArr = cur.series[0] as number[]
+              const x0 = xArr[0] ?? 0
+              const xn = xArr[xArr.length - 1] ?? (cur.duration || 1)
+              return [x0, xn > x0 ? xn : x0 + 0.001]
+            }
+            if (min != null && max != null && isFinite(min) && isFinite(max) && min < max) {
+              return [min, max]
+            }
+            return [0, cur?.duration || 1]
+          },
+        },
         y: {
           auto: timeYScaleRef.current == null,
-          range: timeYScaleRef.current != null ? [timeYScaleRef.current.min, timeYScaleRef.current.max] : undefined,
+          range: (_u, min, max) => {
+            if (timeYScaleRef.current != null) {
+              return [timeYScaleRef.current.min, timeYScaleRef.current.max]
+            }
+            const cur = timeSeriesChartDataRef.current
+            if (cur?.series && cur.series[1]?.length > 0) {
+              const yArr = cur.series[1] as number[]
+              let minY = Infinity
+              let maxY = -Infinity
+              for (let i = 0; i < yArr.length; i++) {
+                const v = yArr[i]
+                if (v < minY) minY = v
+                if (v > maxY) maxY = v
+              }
+              if (isFinite(minY) && isFinite(maxY) && minY !== maxY) {
+                const pad = Math.max(0.01, (maxY - minY) * 0.1)
+                return [minY - pad, maxY + pad]
+              }
+            }
+            if (min != null && max != null && isFinite(min) && isFinite(max) && min !== max) {
+              const pad = Math.max(0.01, (max - min) * 0.1)
+              return [min - pad, max + pad]
+            }
+            return [-1, 1]
+          },
         },
       },
       plugins: [timeTooltipPlugin()],
@@ -1954,17 +2283,15 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         {
           label: "Waveform Accel",
           stroke: THEME.accent,
-          width: 1.3,
-          fill: "rgba(14, 165, 233, 0.05)",
+          width: 1.0,
         },
         ...(showBaseline
           ? [
             {
               label: "Baseline Reference",
               stroke: THEME.baseline,
-              width: 1.1,
+              width: 0.9,
               dash: [4, 3],
-              fill: "rgba(225, 29, 72, 0.04)",
             },
           ]
           : []),
@@ -1975,9 +2302,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           labelSize: 16,
           labelFont: "bold 10px Inter, system-ui, sans-serif",
           font: "10px Inter, system-ui, sans-serif",
-          stroke: "#94a3b8",
-          grid: { stroke: "rgba(148, 163, 184, 0.08)", width: 1 },
-          ticks: { stroke: "rgba(148, 163, 184, 0.2)", width: 1, size: 4 },
+          stroke: isDark ? "#71717a" : "#64748b",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.12)", width: 1 },
+          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.22)", width: 1, size: 4 },
           gap: 4,
           size: 40,
           values: (_u, ticks) => {
@@ -1991,9 +2318,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           labelSize: 18,
           labelFont: "bold 10px Inter, system-ui, sans-serif",
           font: "10px Inter, system-ui, sans-serif",
-          stroke: "#94a3b8",
-          grid: { stroke: "rgba(148, 163, 184, 0.08)", width: 1 },
-          ticks: { stroke: "rgba(148, 163, 184, 0.2)", width: 1, size: 4 },
+          stroke: isDark ? "#71717a" : "#64748b",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.12)", width: 1 },
+          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.22)", width: 1, size: 4 },
           gap: 6,
           size: 68,
           values: (_u, ticks) => ticks.map((t) => `${t.toFixed(2)}`),
@@ -2002,12 +2329,44 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       legend: { show: false },
     }
 
-    const initTimeData = (timeSeriesChartData?.series && timeSeriesChartData.series.length > 0)
-      ? timeSeriesChartData.series
+    const currentData = timeSeriesChartDataRef.current
+    const initTimeData = (currentData?.series && currentData.series.length > 0 && currentData.series[0]?.length > 0)
+      ? currentData.series
       : showBaseline ? [[], [], []] : [[], []]
 
+    if (timeChartContainerRef.current) {
+      timeChartContainerRef.current.innerHTML = ""
+    }
     const plot = new uPlot(opts, initTimeData as any, timeChartContainerRef.current)
     timeUplotInstanceRef.current = plot
+
+    if (initTimeData[0]?.length > 0) {
+      if (timeZoomRangeRef.current != null) {
+        plot.setScale("x", { min: timeZoomRangeRef.current.min, max: timeZoomRangeRef.current.max })
+      } else {
+        const minX = initTimeData[0][0] ?? 0
+        const maxX = initTimeData[0][initTimeData[0].length - 1] ?? (currentData?.duration || 1)
+        plot.setScale("x", { min: minX, max: maxX > minX ? maxX : minX + 0.001 })
+      }
+
+      if (timeYScaleRef.current != null) {
+        plot.setScale("y", { min: timeYScaleRef.current.min, max: timeYScaleRef.current.max })
+      } else if (initTimeData[1]?.length > 0) {
+        let minY = Infinity
+        let maxY = -Infinity
+        const yArr = initTimeData[1]
+        for (let i = 0; i < yArr.length; i++) {
+          const v = yArr[i]
+          if (v < minY) minY = v
+          if (v > maxY) maxY = v
+        }
+        if (isFinite(minY) && isFinite(maxY) && minY !== maxY) {
+          const pad = Math.max(0.01, (maxY - minY) * 0.1)
+          plot.setScale("y", { min: minY - pad, max: maxY + pad })
+        }
+      }
+      plot.redraw()
+    }
 
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -2025,31 +2384,162 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
     resizeObserver.observe(timeChartContainerRef.current)
 
+    // Multi-stage layout settling to ensure canvas is properly sized on initial page load
+    const syncTimeSize = () => {
+      if (!timeChartContainerRef.current || !timeUplotInstanceRef.current) return
+      const rect = timeChartContainerRef.current.getBoundingClientRect()
+      const w = Math.floor(rect.width)
+      const h = Math.floor(rect.height)
+      if (w > 0 && h > 0) {
+        timeUplotInstanceRef.current.setSize({ width: w, height: h })
+        const curData = timeSeriesChartDataRef.current
+        if (curData?.series && curData.series[0]?.length > 0) {
+          timeUplotInstanceRef.current.setData(curData.series as any, true)
+          if (timeZoomRangeRef.current != null) {
+            timeUplotInstanceRef.current.setScale("x", {
+              min: timeZoomRangeRef.current.min,
+              max: timeZoomRangeRef.current.max,
+            })
+          } else {
+            const minX = curData.series[0][0] ?? 0
+            const maxX = curData.series[0][curData.series[0].length - 1] ?? (curData.duration || 1)
+            timeUplotInstanceRef.current.setScale("x", { min: minX, max: maxX > minX ? maxX : minX + 0.001 })
+          }
+
+          if (timeYScaleRef.current != null) {
+            timeUplotInstanceRef.current.setScale("y", {
+              min: timeYScaleRef.current.min,
+              max: timeYScaleRef.current.max,
+            })
+          } else {
+            const ySeries = curData.series[1] as number[]
+            if (ySeries && ySeries.length > 0) {
+              let minY = Infinity
+              let maxY = -Infinity
+              for (let i = 0; i < ySeries.length; i++) {
+                const v = ySeries[i]
+                if (v < minY) minY = v
+                if (v > maxY) maxY = v
+              }
+              if (isFinite(minY) && isFinite(maxY) && minY !== maxY) {
+                const pad = Math.max(0.01, (maxY - minY) * 0.1)
+                timeUplotInstanceRef.current.setScale("y", { min: minY - pad, max: maxY + pad })
+              }
+            }
+          }
+        }
+        timeUplotInstanceRef.current.redraw()
+      }
+    }
+    const af = requestAnimationFrame(syncTimeSize)
+    const t1 = setTimeout(syncTimeSize, 50)
+    const t2 = setTimeout(syncTimeSize, 200)
+
     return () => {
+      cancelAnimationFrame(af)
+      clearTimeout(t1)
+      clearTimeout(t2)
       resizeObserver.disconnect()
       if (timeUplotInstanceRef.current) {
         timeUplotInstanceRef.current.destroy()
         timeUplotInstanceRef.current = null
       }
     }
-  }, [showTimeSeries, showBaseline, handleApplyTimeZoom, handleResetTimeZoom])
+  }, [showTimeSeries, showBaseline, handleApplyTimeZoom, handleResetTimeZoom, isDark])
 
-  // In-Place Data Update Effect for Time Series
+  // Instant Resize Effect when Left Panel is Collapsed / Expanded
   useEffect(() => {
-    if (timeUplotInstanceRef.current && timeSeriesChartData && timeSeriesChartData.series) {
-      timeUplotInstanceRef.current.setData(timeSeriesChartData.series as any, true)
-      timeUplotInstanceRef.current.redraw()
+    const timer = setTimeout(() => {
+      if (chartContainerRef.current && uplotInstanceRef.current) {
+        const rect = chartContainerRef.current.getBoundingClientRect()
+        if (rect.width > 0 && rect.height > 0) {
+          uplotInstanceRef.current.setSize({ width: Math.floor(rect.width), height: Math.floor(rect.height) })
+          uplotInstanceRef.current.redraw()
+        }
+      }
+      if (timeChartContainerRef.current && timeUplotInstanceRef.current) {
+        const rect = timeChartContainerRef.current.getBoundingClientRect()
+        if (rect.width > 0 && rect.height > 0) {
+          timeUplotInstanceRef.current.setSize({ width: Math.floor(rect.width), height: Math.floor(rect.height) })
+          timeUplotInstanceRef.current.redraw()
+        }
+      }
+    }, 50)
+    return () => clearTimeout(timer)
+  }, [leftPanelCollapsed, showKpiBanner])
+
+  // In-Place Data Update Effect for Time Series (Ensures Immediate Waveform Appearance on Async Arrival)
+  useEffect(() => {
+    const u = timeUplotInstanceRef.current
+    const container = timeChartContainerRef.current
+    if (!u) return
+    if (!timeSeriesChartData || !timeSeriesChartData.series || timeSeriesChartData.series[0]?.length === 0) {
+      u.setData(showBaseline ? [[], [], []] : [[], []] as any, true)
+      return
     }
-  }, [timeSeriesChartData])
+
+    // Ensure container dimensions are up to date
+    if (container) {
+      const rect = container.getBoundingClientRect()
+      const w = Math.floor(rect.width)
+      const h = Math.floor(rect.height)
+      if (w > 0 && h > 0 && (u.width !== w || u.height !== h)) {
+        u.setSize({ width: w, height: h })
+      }
+    }
+
+    // Load data array in-place
+    u.setData(timeSeriesChartData.series as any, true)
+
+    // Explicitly update X scale to data bounds if not in active manual zoom
+    if (timeZoomRange != null) {
+      u.setScale("x", { min: timeZoomRange.min, max: timeZoomRange.max })
+    } else {
+      const xSeries = timeSeriesChartData.series[0] as number[]
+      if (xSeries && xSeries.length > 0) {
+        const minX = xSeries[0] ?? 0
+        const maxX = xSeries[xSeries.length - 1] ?? (timeSeriesChartData.duration || 1)
+        u.setScale("x", { min: minX, max: maxX > minX ? maxX : minX + 0.001 })
+      }
+    }
+
+    // Apply Y scale if set or auto-calculate bounding box from data
+    if (timeYScale != null) {
+      u.setScale("y", { min: timeYScale.min, max: timeYScale.max })
+    } else {
+      const ySeries = timeSeriesChartData.series[1] as number[]
+      if (ySeries && ySeries.length > 0) {
+        let minY = Infinity
+        let maxY = -Infinity
+        for (let i = 0; i < ySeries.length; i++) {
+          const v = ySeries[i]
+          if (v < minY) minY = v
+          if (v > maxY) maxY = v
+        }
+        if (isFinite(minY) && isFinite(maxY) && minY !== maxY) {
+          const pad = Math.max(0.01, (maxY - minY) * 0.1)
+          u.setScale("y", { min: minY - pad, max: maxY + pad })
+        } else {
+          u.setScale("y", { min: -1, max: 1 })
+        }
+      }
+    }
+
+    u.redraw()
+  }, [timeSeriesChartData, timeZoomRange, timeYScale, showBaseline])
 
   // In-Place Scale Update Effect for Time Series
   useEffect(() => {
     if (timeUplotInstanceRef.current) {
       if (timeZoomRange != null) {
         timeUplotInstanceRef.current.setScale("x", { min: timeZoomRange.min, max: timeZoomRange.max })
-      } else {
-        timeUplotInstanceRef.current.setScale("x", { auto: true } as any)
+      } else if (timeSeriesChartDataRef.current?.series && timeSeriesChartDataRef.current.series[0]?.length > 0) {
+        const xArr = timeSeriesChartDataRef.current.series[0] as number[]
+        const minX = xArr[0] ?? 0
+        const maxX = xArr[xArr.length - 1] ?? (timeSeriesChartDataRef.current?.duration || 1)
+        timeUplotInstanceRef.current.setScale("x", { min: minX, max: maxX > minX ? maxX : minX + 0.001 })
       }
+      timeUplotInstanceRef.current.redraw()
     }
   }, [timeZoomRange])
 
@@ -2057,9 +2547,21 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     if (timeUplotInstanceRef.current) {
       if (timeYScale != null) {
         timeUplotInstanceRef.current.setScale("y", { min: timeYScale.min, max: timeYScale.max })
-      } else {
-        timeUplotInstanceRef.current.setScale("y", { auto: true } as any)
+      } else if (timeSeriesChartDataRef.current?.series && timeSeriesChartDataRef.current.series[1]?.length > 0) {
+        const yArr = timeSeriesChartDataRef.current.series[1] as number[]
+        let minY = Infinity
+        let maxY = -Infinity
+        for (let i = 0; i < yArr.length; i++) {
+          const v = yArr[i]
+          if (v < minY) minY = v
+          if (v > maxY) maxY = v
+        }
+        if (isFinite(minY) && isFinite(maxY) && minY !== maxY) {
+          const pad = Math.max(0.01, (maxY - minY) * 0.1)
+          timeUplotInstanceRef.current.setScale("y", { min: minY - pad, max: maxY + pad })
+        }
       }
+      timeUplotInstanceRef.current.redraw()
     }
   }, [timeYScale])
 
@@ -2280,209 +2782,6 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     }
   }, [showTimeSeries, handleApplyTimeZoom])
 
-  // Dedicated Wheel Zoom Effect for Time Waveform Plot (Independent X and Y Axis Zoom)
-  useEffect(() => {
-    const container = timeChartContainerRef.current
-    if (!container || !showTimeSeries) return
-
-    const handleWheel = (e: WheelEvent) => {
-      e.preventDefault()
-      const u = timeUplotInstanceRef.current
-      if (!u) return
-
-      const rect = container.getBoundingClientRect()
-      const mouseX = e.clientX - rect.left
-
-      const bboxLeft = u.bbox?.left ?? 68
-      const isOverYAxis = mouseX < bboxLeft || (e.shiftKey && !e.ctrlKey)
-
-      const zoomFactor = e.deltaY < 0 ? 0.85 : 1.18
-
-      if (isOverYAxis) {
-        // Zoom Y-Axis (Acceleration Amplitude)
-        const curYScale = u.scales.y
-        let curMin = curYScale?.min ?? -1
-        let curMax = curYScale?.max ?? 1
-        if (!isFinite(curMin) || !isFinite(curMax)) {
-          curMin = -1
-          curMax = 1
-        }
-        const center = (curMin + curMax) / 2
-        const span = Math.max(0.001, (curMax - curMin) * zoomFactor)
-        const newMin = center - span / 2
-        const newMax = center + span / 2
-
-        setTimeYScale({ min: newMin, max: newMax })
-        u.setScale("y", { min: newMin, max: newMax })
-      } else {
-        // Zoom X-Axis (Time in seconds)
-        const tData = timeSeriesChartDataRef.current
-        const fullMin = 0
-        const fullMax = tData?.duration || 1
-        const curXScale = u.scales.x
-        const curMin = curXScale?.min ?? (timeZoomRangeRef.current?.min ?? 0)
-        const curMax = curXScale?.max ?? (timeZoomRangeRef.current?.max ?? fullMax)
-        const curSpan = curMax - curMin
-
-        let cursorTime = u.posToVal(mouseX, "x")
-        if (cursorTime == null || isNaN(cursorTime) || cursorTime < curMin || cursorTime > curMax) {
-          cursorTime = (curMin + curMax) / 2
-        }
-
-        const minRatio = (cursorTime - curMin) / (curSpan || 1)
-        const maxRatio = (curMax - cursorTime) / (curSpan || 1)
-        const newSpan = Math.max(0.0002, curSpan * zoomFactor)
-
-        const newMin = Math.max(fullMin, cursorTime - newSpan * minRatio)
-        const newMax = Math.min(fullMax, cursorTime + newSpan * maxRatio)
-
-        if (newMax - newMin > 0.0001) {
-          u.setScale("x", { min: newMin, max: newMax })
-          setTimeZoomRange({ min: newMin, max: newMax })
-          setManualStartSec(newMin.toFixed(4))
-          setManualEndSec(newMax.toFixed(4))
-
-          if (timeDebounceTimerRef.current) {
-            clearTimeout(timeDebounceTimerRef.current)
-          }
-          timeDebounceTimerRef.current = setTimeout(() => {
-            handleApplyTimeZoom(newMin, newMax)
-          }, 350)
-        }
-      }
-    }
-
-    container.addEventListener("wheel", handleWheel, { passive: false })
-
-    // Mouse Click & Drag Pan for Time Series Waveform Chart
-    let isDragging = false
-    let startX = 0
-    let startY = 0
-    let initXMin = 0
-    let initXMax = 0
-    let initYMin = 0
-    let initYMax = 0
-    let hasMoved = false
-
-    const handleMouseDown = (e: MouseEvent) => {
-      if (e.button !== 0) return
-      const u = timeUplotInstanceRef.current
-      if (!u) return
-      const target = e.target as HTMLElement
-      if (target && (target.closest("button") || target.closest("input"))) return
-
-      isDragging = true
-      hasMoved = false
-      startX = e.clientX
-      startY = e.clientY
-
-      initXMin = u.scales.x?.min ?? 0
-      initXMax = u.scales.x?.max ?? 1
-      initYMin = u.scales.y?.min ?? -1
-      initYMax = u.scales.y?.max ?? 1
-
-      currentXMin = initXMin
-      currentXMax = initXMax
-      currentYMin = initYMin
-      currentYMax = initYMax
-
-      container.style.cursor = "grabbing"
-      document.body.style.cursor = "grabbing"
-      document.body.style.userSelect = "none"
-    }
-
-    let timeRafId: number | null = null
-    let currentXMin = 0
-    let currentXMax = 0
-    let currentYMin = 0
-    let currentYMax = 0
-
-    const handleMouseMove = (e: MouseEvent) => {
-      if (!isDragging) return
-      const u = timeUplotInstanceRef.current
-      if (!u) return
-
-      const dx = e.clientX - startX
-      const dy = e.clientY - startY
-      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
-        hasMoved = true
-      }
-      if (!hasMoved) return
-
-      const plotW = u.bbox?.width || u.width || container.clientWidth || 800
-      const plotH = u.bbox?.height || u.height || container.clientHeight || 140
-
-      const xSpan = initXMax - initXMin
-      const ySpan = initYMax - initYMin
-
-      const deltaXVal = (dx / (plotW || 1)) * xSpan
-      const deltaYVal = (dy / (plotH || 1)) * ySpan
-
-      currentXMin = initXMin - deltaXVal
-      currentXMax = initXMax - deltaXVal
-      currentYMin = initYMin + deltaYVal
-      currentYMax = initYMax + deltaYVal
-
-      if (!timeRafId) {
-        timeRafId = requestAnimationFrame(() => {
-          timeRafId = null
-          if (isDragging && timeUplotInstanceRef.current) {
-            timeUplotInstanceRef.current.setScale("x", { min: currentXMin, max: currentXMax })
-            timeUplotInstanceRef.current.setScale("y", { min: currentYMin, max: currentYMax })
-          }
-        })
-      }
-    }
-
-    const handleMouseUp = () => {
-      if (isDragging) {
-        isDragging = false
-        if (timeRafId) {
-          cancelAnimationFrame(timeRafId)
-          timeRafId = null
-        }
-        container.style.cursor = "grab"
-        document.body.style.cursor = ""
-        document.body.style.userSelect = ""
-
-        if (hasMoved) {
-          setTimeYScale({ min: currentYMin, max: currentYMax })
-          setTimeZoomRange({ min: currentXMin, max: currentXMax })
-          setManualStartSec(currentXMin.toFixed(4))
-          setManualEndSec(currentXMax.toFixed(4))
-
-          if (timeDebounceTimerRef.current) {
-            clearTimeout(timeDebounceTimerRef.current)
-          }
-          timeDebounceTimerRef.current = setTimeout(() => {
-            handleApplyTimeZoom(currentXMin, currentXMax)
-          }, 150)
-        }
-      }
-    }
-
-    container.style.cursor = "grab"
-    container.addEventListener("mousedown", handleMouseDown)
-    window.addEventListener("mousemove", handleMouseMove)
-    window.addEventListener("mouseup", handleMouseUp)
-
-    return () => {
-      if (timeRafId) {
-        cancelAnimationFrame(timeRafId)
-        timeRafId = null
-      }
-      container.removeEventListener("wheel", handleWheel)
-      container.removeEventListener("mousedown", handleMouseDown)
-      window.removeEventListener("mousemove", handleMouseMove)
-      window.removeEventListener("mouseup", handleMouseUp)
-      document.body.style.cursor = ""
-      document.body.style.userSelect = ""
-      if (timeDebounceTimerRef.current) {
-        clearTimeout(timeDebounceTimerRef.current)
-      }
-    }
-  }, [showTimeSeries, handleApplyTimeZoom])
-
 
   // Compute slider percentage
   const sliderPercentage = useMemo(() => {
@@ -2509,7 +2808,22 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       {/* Top Workstation Bar (Clean Context & Actions) */}
       <div className="bg-card border border-border/70 rounded-md px-2.5 py-1.5 shadow-none flex flex-wrap items-center justify-between gap-2 shrink-0">
         {/* Left: Active Machine & Point Breadcrumb / Context */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          {/* Toggle Left Panel Button */}
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setLeftPanelCollapsed((prev) => !prev)}
+            className="h-7 w-7 rounded text-muted-foreground hover:text-foreground hover:bg-muted/40 cursor-pointer"
+            title={leftPanelCollapsed ? "Expand Left Panel" : "Collapse Left Panel"}
+          >
+            {leftPanelCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4 text-sky-500" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </Button>
+
           <div className="flex items-center gap-1.5 px-2 py-1 bg-muted/30 border border-border/50 rounded text-xs font-mono">
             <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Target:</span>
             <span className="font-bold text-foreground">
@@ -2535,32 +2849,47 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         <div className="flex items-center gap-1.5">
           {/* Baseline Overlay Toggle Button */}
           <Button
-            variant={showBaseline ? "default" : "outline"}
+            variant="outline"
             size="sm"
             onClick={() => setShowBaseline((prev) => !prev)}
             className={`h-7 px-2.5 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${showBaseline
-              ? "bg-rose-600 hover:bg-rose-700 text-white shadow-none"
-              : "text-muted-foreground hover:text-foreground border-border/60"
+              ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/35 hover:bg-rose-500/25"
+              : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
               }`}
             title="Overlay Baseline Spectrum/Waveform on Graphs"
           >
-            <Target className="h-3 w-3" />
+            <Target className={`h-3 w-3 ${showBaseline ? "text-rose-500" : "text-muted-foreground"}`} />
             Baseline Overlay: {showBaseline ? "ON" : "OFF"}
           </Button>
 
           {/* Time Series Toggle Button */}
           <Button
-            variant={showTimeSeries ? "default" : "outline"}
+            variant="outline"
             size="sm"
             onClick={() => setShowTimeSeries((prev) => !prev)}
             className={`h-7 px-2.5 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${showTimeSeries
-              ? "bg-sky-600 hover:bg-sky-700 text-white shadow-none"
-              : "text-muted-foreground hover:text-foreground border-border/60"
+              ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/25"
+              : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
               }`}
             title="Toggle Bottom Time Series Waveform"
           >
-            <Activity className="h-3 w-3" />
+            <Activity className={`h-3 w-3 ${showTimeSeries ? "text-sky-500" : "text-muted-foreground"}`} />
             Time Series: {showTimeSeries ? "ON" : "OFF"}
+          </Button>
+
+          {/* Top KPI Telemetry Banner Toggle Button */}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowKpiBanner((prev) => !prev)}
+            className={`h-7 px-2.5 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${showKpiBanner
+              ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/25"
+              : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
+              }`}
+            title="Toggle Top Vibration Metrics & Bearing Kinematics Card"
+          >
+            <Gauge className={`h-3 w-3 ${showKpiBanner ? "text-sky-500" : "text-muted-foreground"}`} />
+            KPIs: {showKpiBanner ? "ON" : "OFF"}
           </Button>
 
           {/* Refresh Button */}
@@ -2569,7 +2898,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             size="icon"
             onClick={fetchData}
             disabled={loading}
-            className="h-7 w-7 rounded text-muted-foreground hover:text-foreground"
+            className="h-7 w-7 rounded text-muted-foreground hover:text-foreground hover:bg-muted/40 cursor-pointer"
             title="Reload Spectrum Telemetry"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin text-sky-500" : ""}`} />
@@ -2581,7 +2910,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             size="sm"
             onClick={handleExportCSV}
             disabled={!chartSeriesData}
-            className="h-7 px-2.5 text-xs gap-1 rounded border-border/60"
+            className="h-7 px-2.5 text-xs gap-1 rounded border-border/70 bg-muted/20 hover:bg-muted/40 text-muted-foreground hover:text-foreground cursor-pointer"
           >
             <Download className="h-3 w-3" />
             CSV
@@ -2589,25 +2918,25 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
           {/* Professional Analyzer Settings Toggle */}
           <Button
-            variant={isSettingsOpen ? "default" : "outline"}
+            variant="outline"
             size="sm"
             onClick={() => setIsSettingsOpen((prev) => !prev)}
-            className={`h-7 px-2.5 text-xs font-semibold gap-1.5 rounded transition-all cursor-pointer ${isSettingsOpen
-              ? "bg-sky-600 hover:bg-sky-700 text-white shadow-none"
-              : "text-muted-foreground hover:text-foreground border-border/60"
+            className={`h-7 px-2.5 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${isSettingsOpen
+              ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/25"
+              : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
               }`}
             title="Toggle Professional Analyzer DSP Configuration Panel"
           >
-            <SlidersHorizontal className="h-3 w-3" />
+            <SlidersHorizontal className={`h-3 w-3 ${isSettingsOpen ? "text-sky-500" : "text-muted-foreground"}`} />
             <span>Settings</span>
           </Button>
 
           {onNavigateToFleet ? (
             <Button
-              variant="secondary"
+              variant="outline"
               size="sm"
               onClick={onNavigateToFleet}
-              className="h-7 px-2.5 text-xs gap-1 rounded"
+              className="h-7 px-2.5 text-xs gap-1 rounded border-border/70 bg-muted/20 hover:bg-muted/40 text-muted-foreground hover:text-foreground cursor-pointer"
             >
               Fleet
               <ArrowRight className="h-3 w-3" />
@@ -2618,10 +2947,49 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
       {/* Main Workspace Row: Left Panel (Selection & Timestamps) + Central Workspace (Telemetry + Charts) + Right Panel (Settings Drawer) */}
       <div className="flex-1 min-h-0 flex flex-row overflow-hidden gap-1.5">
-        {/* Left Side Panel: Machine, Point, Baseline, Filters, and Checkpoint Timestamps Table */}
-        <div className="w-[305px] xl:w-[330px] shrink-0 flex flex-col gap-2 bg-card border border-border/70 rounded-md p-2.5 overflow-hidden h-full">
-          {/* Top Section: Machine & Point Selector */}
-          <div className="space-y-1.5 shrink-0">
+        {/* Left Side Panel: Collapsible (Machine, Point, Baseline, Filters, and Checkpoint Timestamps Table) */}
+        {leftPanelCollapsed ? (
+          <div
+            onClick={() => setLeftPanelCollapsed(false)}
+            className="w-8 shrink-0 flex flex-col items-center py-2 bg-card border border-border/70 rounded-md cursor-pointer hover:border-sky-500/50 hover:bg-muted/20 transition-all h-full group select-none"
+            title="Click to Expand Left Panel"
+          >
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={(e) => {
+                e.stopPropagation()
+                setLeftPanelCollapsed(false)
+              }}
+              className="h-6 w-6 rounded text-muted-foreground group-hover:text-sky-500 hover:bg-muted/50 mb-3 cursor-pointer"
+              title="Expand Left Panel"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+            <div className="[writing-mode:vertical-lr] rotate-180 flex items-center gap-2 text-[10px] font-mono font-semibold tracking-wider text-muted-foreground group-hover:text-foreground uppercase">
+              <span>Target & Captures</span>
+            </div>
+          </div>
+        ) : (
+          <div className="w-[305px] xl:w-[330px] shrink-0 flex flex-col gap-2 bg-card border border-border/70 rounded-md p-2.5 overflow-hidden h-full">
+            {/* Panel Header with Collapse Toggle */}
+            <div className="flex items-center justify-between pb-1 border-b border-border/50 shrink-0">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground font-mono">
+                Target & Captures
+              </span>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setLeftPanelCollapsed(true)}
+                className="h-5 w-5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 cursor-pointer"
+                title="Collapse Left Panel"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+
+            {/* Top Section: Machine & Point Selector */}
+            <div className="space-y-1.5 shrink-0">
             {/* Machine Selector */}
             <div className="flex items-center justify-between gap-1.5">
               <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground font-mono shrink-0">
@@ -2707,42 +3075,105 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             </div>
           </div>
 
-          {/* Collapsible Filter Timestamps Card */}
+          {/* Temporal & Condition Filter Strip */}
           <div className="border border-border/70 rounded-md bg-card overflow-hidden shrink-0">
+            {/* Header — always visible, acts as toggle */}
             <button
               type="button"
-              onClick={() => setIsFilterOpen((prev) => !prev)}
-              className="w-full px-2.5 py-1.5 flex items-center justify-between text-[10.5px] font-bold font-mono uppercase tracking-wider text-muted-foreground hover:bg-muted/30 transition-colors"
+              onClick={() => setIsFilterOpen((p) => !p)}
+              className="w-full px-2.5 py-1.5 flex items-center justify-between hover:bg-muted/20 transition-colors"
             >
               <div className="flex items-center gap-1.5">
-                <Filter className="h-3 w-3 text-sky-500" />
-                <span>Filter Timestamps</span>
+                <Filter className={`h-3 w-3 ${isFilterActive ? "text-sky-500" : "text-muted-foreground"}`} />
+                <span className="text-[10.5px] font-bold font-mono uppercase tracking-wider text-muted-foreground">Filter</span>
+                {isFilterActive && (
+                  <span className="px-1 py-0 rounded text-[9px] font-semibold bg-sky-500/15 text-sky-500">
+                    {timestampFilterPreset !== "all" ? timestampFilterPreset.replace("_", " ") : selectedDateFilter}
+                  </span>
+                )}
               </div>
-              <span className="text-[10.5px] font-normal text-sky-500 flex items-center gap-0.5 lowercase font-sans">
-                {isFilterOpen ? "Collapse" : "Expand"}
-                {isFilterOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-              </span>
+              <div className="flex items-center gap-1.5">
+                {isFilterActive && (
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); resetFilters(); }}
+                    className="flex items-center gap-0.5 px-1 py-0.5 rounded text-[9px] font-semibold text-rose-400 hover:bg-rose-500/10 transition-colors"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                    Reset
+                  </button>
+                )}
+                {isFilterOpen
+                  ? <ChevronUp className="h-3 w-3 text-muted-foreground" />
+                  : <ChevronDown className="h-3 w-3 text-muted-foreground" />
+                }
+              </div>
             </button>
+
+            {/* Collapsible body */}
             {isFilterOpen && (
-              <div className="p-2 border-t border-border/50 bg-muted/10">
-                <div className="relative">
-                  <Search className="absolute left-2 top-1.5 h-3 w-3 text-muted-foreground" />
-                  <input
-                    type="text"
-                    value={searchFilter}
-                    onChange={(e) => setSearchFilter(e.target.value)}
-                    placeholder="Filter date, time, status..."
-                    className="w-full h-6 pl-6 pr-5 text-[11px] rounded border border-border/70 bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-sky-500 font-mono"
-                  />
-                  {searchFilter && (
+              <div className="border-t border-border/50">
+                {/* Preset Pill Buttons */}
+                <div className="p-1.5 grid grid-cols-4 gap-1">
+                  {([
+                    { key: "all", label: "All" },
+                    { key: "today", label: "Today" },
+                    { key: "latest10", label: "Latest 10" },
+                    { key: "high_rms", label: "High RMS" },
+                  ] as const).map(({ key, label }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => {
+                        setTimestampFilterPreset(key)
+                        setSelectedDateFilter("all")
+                      }}
+                      className={`h-6 px-1 rounded text-[9.5px] font-semibold transition-all ${
+                        timestampFilterPreset === key && selectedDateFilter === "all"
+                          ? key === "high_rms"
+                            ? "bg-amber-500/20 text-amber-500 border border-amber-500/40"
+                            : "bg-sky-500/20 text-sky-500 border border-sky-500/40"
+                          : "bg-muted/40 text-muted-foreground border border-transparent hover:bg-muted/70 hover:text-foreground"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Calendar date picker — icon only */}
+                <div className="px-1.5 pb-1.5 flex items-center gap-1.5">
+                  <span className="text-[10px] text-muted-foreground font-mono flex-1">
+                    {selectedDateFilter !== "all" ? selectedDateFilter : "Pick a specific date"}
+                  </span>
+                  <div className="relative shrink-0">
+                    <input
+                      type="date"
+                      title="Pick a specific date"
+                      value={selectedDateFilter !== "all" ? selectedDateFilter : ""}
+                      onChange={(e) => {
+                        const v = e.target.value
+                        if (v) {
+                          setSelectedDateFilter(v)
+                          setTimestampFilterPreset("all")
+                        } else {
+                          setSelectedDateFilter("all")
+                        }
+                      }}
+                      className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                    />
                     <button
                       type="button"
-                      onClick={() => setSearchFilter("")}
-                      className="absolute right-1.5 top-1.5 text-muted-foreground hover:text-foreground"
+                      className={`h-6 w-6 flex items-center justify-center rounded border transition-colors pointer-events-none ${
+                        selectedDateFilter !== "all"
+                          ? "border-sky-500/50 bg-sky-500/20 text-sky-400"
+                          : "border-border/70 bg-muted/40 text-muted-foreground"
+                      }`}
+                      title="Pick calendar date"
                     >
-                      <X className="h-3 w-3" />
+                      <Calendar className="h-3 w-3" />
                     </button>
-                  )}
+                  </div>
                 </div>
               </div>
             )}
@@ -2752,19 +3183,27 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           <div className="flex-1 min-h-0 flex flex-col border border-border/70 rounded-md bg-card overflow-hidden">
             {/* Table Header Row */}
             <div className="px-2 py-1 bg-muted/30 border-b border-border/70 flex items-center justify-between shrink-0">
-              <span className="text-[10.5px] font-bold font-mono uppercase tracking-wider text-foreground">
-                Timestamps List{" "}
-                <span className="text-sky-500 font-semibold">
-                  ({filteredCheckpoints.length > 0 && activeCheckpointId ? `1/${filteredCheckpoints.length}` : `0/${filteredCheckpoints.length}`})
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10.5px] font-bold font-mono uppercase tracking-wider text-foreground">
+                  Captures
                 </span>
-              </span>
+                <span className="text-[10px] font-semibold text-sky-500">
+                  {isFilterActive
+                    ? `${filteredCheckpoints.length}/${checkpoints.length}`
+                    : `${filteredCheckpoints.length}`
+                  }
+                </span>
+                {isFilterActive && (
+                  <span className="text-[9px] text-muted-foreground font-mono">filtered</span>
+                )}
+              </div>
               {activeCheckpointId && (
                 <button
                   type="button"
                   onClick={() => setActiveCheckpointId(null)}
                   className="text-[10px] font-semibold text-sky-500 hover:text-sky-400 hover:underline"
                 >
-                  Clear Selection
+                  Clear
                 </button>
               )}
             </div>
@@ -2850,7 +3289,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                           right: 0,
                           height: `${height}px`,
                         }}
-                        className={`transition-colors border-b border-border/40 overflow-hidden ${isSelected ? "bg-sky-500/10 dark:bg-sky-950/40" : "hover:bg-muted/30"
+                        className={`transition-colors border-b border-border/40 overflow-hidden ${isSelected ? "bg-sky-500/10 dark:bg-white/5" : "hover:bg-muted/30"
                           }`}
                       >
                         {/* Table Row Main */}
@@ -2895,7 +3334,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                             <button
                               type="button"
                               onClick={(e) => toggleRowExpand(cp.id, e)}
-                              className={`p-0.5 rounded border border-border/70 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors ${isExpanded ? "bg-sky-500 text-white border-sky-600" : ""
+                              className={`p-0.5 rounded border border-border/70 hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer ${isExpanded ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/40" : ""
                                 }`}
                               title={isExpanded ? "Collapse KPI details" : "Expand KPI details"}
                             >
@@ -2910,7 +3349,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
                         {/* Expandable Accordion KPI Details */}
                         {isExpanded && (
-                          <div className="bg-muted/40 dark:bg-muted/20 border-t border-border/50 p-2 space-y-1.5 text-[10.5px] font-mono select-text h-[58px]">
+                          <div className="bg-muted/40 dark:bg-muted/20 border-t border-border/50 px-2.5 py-1.5 space-y-1.5 text-[10.5px] font-mono select-text">
                             <div className="grid grid-cols-3 gap-1">
                               <div>
                                 <div className="text-[8px] uppercase tracking-wider text-muted-foreground font-sans font-bold truncate">
@@ -2949,7 +3388,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                             <div className="border-t border-dashed border-border/60 pt-1 text-[9.5px] font-mono text-muted-foreground whitespace-nowrap overflow-hidden flex items-center justify-between">
                               <div className="truncate">
                                 <span className="text-muted-foreground">Window: </span>
-                                <span className="text-foreground">
+                                <span className="text-foreground font-medium">
                                   {formatTimestamp(cp.start).time} → {formatTimestamp(cp.end).time}
                                 </span>
                               </div>
@@ -2969,312 +3408,338 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             </div>
           </div>
         </div>
+        )}
 
         {/* Center Column: Telemetry Strip + Spectrum & Time Series Stack */}
         <div className="flex-1 min-w-0 flex flex-col gap-1.5 overflow-hidden">
-          {/* Top Telemetry & Diagnostics Banner: Separated into Vibration/Signal Metrics and Bearing Fault Kinematics */}
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-1.5 shrink-0 select-none">
-            {/* 1. Overall Vibration & Signal Metrics Card (7 Columns on XL) */}
-            <div className="xl:col-span-7 bg-card border border-border/70 rounded-md p-2 shadow-none flex flex-col justify-between">
-              {/* Card Header */}
-              <div className="flex items-center justify-between pb-1 mb-1 border-b border-border/40">
-                <div className="flex items-center gap-1.5">
-                  <Activity className="h-3 w-3 text-sky-400 shrink-0" />
-                  <span className="text-[9.5px] font-mono font-bold uppercase tracking-wider text-muted-foreground">
-                    Vibration & Signal Metrics
-                  </span>
-                </div>
-                {fftData && (
+          {/* Top Telemetry & Diagnostics Banner: Unified, Dense & Minimal (Subdued, Precision Instrumentation Design) */}
+          {showKpiBanner && (
+            <div className="bg-card border border-border/70 rounded-md p-2 shadow-none shrink-0 select-none">
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-2 xl:gap-3 items-stretch">
+              {/* Section 1: Vibration & Signal Metrics (7 Columns on XL) */}
+              <div className="xl:col-span-7 flex flex-col justify-between min-w-0">
+                {/* Section Header */}
+                <div className="flex items-center justify-between pb-1 mb-1 border-b border-border/40">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[8.5px] font-mono text-muted-foreground">ISO 10816:</span>
-                    <span
-                      className={`px-1.5 py-0.2 rounded text-[8.5px] font-bold font-mono border ${fftData.rms > 4.5
-                        ? "bg-rose-500/10 text-rose-400 border-rose-500/30"
-                        : fftData.rms > 2.8
-                          ? "bg-amber-500/10 text-amber-400 border-amber-500/30"
-                          : fftData.rms > 1.4
-                            ? "bg-sky-500/10 text-sky-400 border-sky-500/30"
-                            : "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
-                        }`}
-                    >
-                      Zone {fftData.rms > 4.5 ? "D (Danger)" : fftData.rms > 2.8 ? "C (Alert)" : fftData.rms > 1.4 ? "B (Acceptable)" : "A (Good)"}
+                    <Activity className="h-3 w-3 text-sky-500/80 shrink-0" />
+                    <span className="text-[9.5px] font-mono font-bold uppercase tracking-wider text-muted-foreground">
+                      Vibration & Signal Metrics
                     </span>
                   </div>
-                )}
-              </div>
-
-              {/* Metrics Grid */}
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-x-2 gap-y-1 text-xs divide-x-0 sm:divide-x divide-border/30">
-                {/* Velocity RMS */}
-                <div className="flex flex-col">
-                  <span className="text-[8.5px] font-mono uppercase text-muted-foreground">RMS Velocity</span>
-                  <div className="flex items-baseline gap-1 font-mono mt-0.5">
-                    <span className="text-xs font-bold text-foreground">
-                      {fftData?.rms != null ? fftData.rms.toFixed(3) : "—"}
-                    </span>
-                    <span className="text-[9px] text-muted-foreground">mm/s</span>
-                  </div>
+                  {fftData && (
+                    <div className="flex items-center gap-1.5 text-[8.5px] font-mono">
+                      <span className="text-muted-foreground/70">ISO 10816:</span>
+                      <span
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[8.5px] font-bold font-mono border ${fftData.rms > 4.5
+                          ? "bg-rose-500/10 text-rose-400 border-rose-500/30"
+                          : fftData.rms > 2.8
+                            ? "bg-amber-500/10 text-amber-400 border-amber-500/30"
+                            : fftData.rms > 1.4
+                              ? "bg-sky-500/10 text-sky-400 border-sky-500/30"
+                              : "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+                          }`}
+                      >
+                        <span className={`h-1.5 w-1.5 rounded-full ${fftData.rms > 4.5 ? "bg-rose-500 animate-pulse" : fftData.rms > 2.8 ? "bg-amber-500" : fftData.rms > 1.4 ? "bg-sky-500" : "bg-emerald-500"
+                          }`} />
+                        Zone {fftData.rms > 4.5 ? "D (Danger)" : fftData.rms > 2.8 ? "C (Alert)" : fftData.rms > 1.4 ? "B (Acceptable)" : "A (Good)"}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                {/* Acceleration RMS (g) */}
-                <div className="flex flex-col sm:pl-2">
-                  <span className="text-[8.5px] font-mono uppercase text-muted-foreground">RMS Accel</span>
-                  <div className="flex items-baseline gap-1 font-mono mt-0.5">
-                    <span className="text-xs font-bold text-foreground">
-                      {timeData?.rms != null ? timeData.rms.toFixed(3) : "—"}
-                    </span>
-                    <span className="text-[9px] text-muted-foreground">g</span>
+                {/* Metrics Grid */}
+                <div className="grid grid-cols-3 sm:grid-cols-7 gap-x-2 gap-y-1 text-xs divide-x-0 sm:divide-x divide-border/30">
+                  {/* Velocity RMS */}
+                  <div className="flex flex-col">
+                    <span className="text-[8.5px] font-mono uppercase text-muted-foreground font-medium">RMS Velocity</span>
+                    <div className="flex items-baseline gap-1 font-mono mt-0.5">
+                      <span className="text-xs font-bold text-foreground">
+                        {fftData?.rms != null ? fftData.rms.toFixed(3) : "—"}
+                      </span>
+                      <span className="text-[9px] text-muted-foreground">mm/s</span>
+                    </div>
                   </div>
-                </div>
 
-                {/* Peak Acceleration (0-pk) */}
-                <div className="flex flex-col sm:pl-2">
-                  <span className="text-[8.5px] font-mono uppercase text-muted-foreground">Peak (0-pk)</span>
-                  <div className="flex items-baseline gap-1 font-mono mt-0.5">
-                    <span className="text-xs font-bold text-foreground">
-                      {timeData?.peak != null ? timeData.peak.toFixed(3) : "—"}
-                    </span>
-                    <span className="text-[9px] text-muted-foreground">g</span>
+                  {/* Acceleration RMS (g) */}
+                  <div className="flex flex-col sm:pl-2">
+                    <span className="text-[8.5px] font-mono uppercase text-muted-foreground font-medium">RMS Accel</span>
+                    <div className="flex items-baseline gap-1 font-mono mt-0.5">
+                      <span className="text-xs font-bold text-foreground">
+                        {timeData?.rms != null ? timeData.rms.toFixed(3) : "—"}
+                      </span>
+                      <span className="text-[9px] text-muted-foreground">g</span>
+                    </div>
                   </div>
-                </div>
 
-                {/* Peak-to-Peak (P-P) */}
-                <div className="flex flex-col sm:pl-2">
-                  <span className="text-[8.5px] font-mono uppercase text-muted-foreground">Peak-to-Peak</span>
-                  <div className="flex items-baseline gap-1 font-mono mt-0.5">
-                    <span className="text-xs font-bold text-foreground">
-                      {timeData?.p2p != null ? timeData.p2p.toFixed(3) : "—"}
-                    </span>
-                    <span className="text-[9px] text-muted-foreground">g</span>
+                  {/* Peak Acceleration (0-pk) */}
+                  <div className="flex flex-col sm:pl-2">
+                    <span className="text-[8.5px] font-mono uppercase text-muted-foreground font-medium">Peak (0-pk)</span>
+                    <div className="flex items-baseline gap-1 font-mono mt-0.5">
+                      <span className="text-xs font-bold text-foreground">
+                        {timeData?.peak != null ? timeData.peak.toFixed(3) : "—"}
+                      </span>
+                      <span className="text-[9px] text-muted-foreground">g</span>
+                    </div>
                   </div>
-                </div>
 
-                {/* Crest Factor & Kurtosis */}
-                <div className="flex flex-col sm:pl-2">
-                  <span className="text-[8.5px] font-mono uppercase text-muted-foreground">Crest / Kurt</span>
-                  <div className="flex items-baseline gap-1 font-mono mt-0.5 text-xs font-bold text-foreground">
-                    <span>{timeData?.crest_factor != null ? timeData.crest_factor.toFixed(1) : "—"}</span>
-                    <span className="text-muted-foreground font-normal">/</span>
-                    <span>{timeData?.kurtosis != null ? timeData.kurtosis.toFixed(1) : "—"}</span>
+                  {/* Peak-to-Peak (P-P) */}
+                  <div className="flex flex-col sm:pl-2">
+                    <span className="text-[8.5px] font-mono uppercase text-muted-foreground font-medium">Peak-to-Peak</span>
+                    <div className="flex items-baseline gap-1 font-mono mt-0.5">
+                      <span className="text-xs font-bold text-foreground">
+                        {timeData?.p2p != null ? timeData.p2p.toFixed(3) : "—"}
+                      </span>
+                      <span className="text-[9px] text-muted-foreground">g</span>
+                    </div>
                   </div>
-                </div>
 
-                {/* Running Speed & Dominant Peak */}
-                <div className="flex flex-col sm:pl-2">
-                  <span className="text-[8.5px] font-mono uppercase text-muted-foreground">Speed (1X)</span>
-                  <div className="flex items-baseline gap-1 font-mono mt-0.5">
-                    <span className="text-xs font-bold text-foreground">
-                      {fftData?.rpm != null
-                        ? `${fftData.rpm.toFixed(0)}`
-                        : currentSensor?.rpm != null
-                          ? `${currentSensor.rpm.toFixed(0)}`
+                  {/* Crest Factor */}
+                  <div className="flex flex-col sm:pl-2">
+                    <span className="text-[8.5px] font-mono uppercase text-muted-foreground font-medium">Crest Factor</span>
+                    <div className="flex items-baseline gap-1 font-mono mt-0.5">
+                      <span className="text-xs font-bold text-foreground">
+                        {timeData?.crest_factor != null ? timeData.crest_factor.toFixed(2) : "—"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Kurtosis */}
+                  <div className="flex flex-col sm:pl-2">
+                    <span className="text-[8.5px] font-mono uppercase text-muted-foreground font-medium">Kurtosis</span>
+                    <div className="flex items-baseline gap-1 font-mono mt-0.5">
+                      <span className="text-xs font-bold text-foreground">
+                        {timeData?.kurtosis != null ? timeData.kurtosis.toFixed(2) : "—"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Peak Frequency */}
+                  <div className="flex flex-col sm:pl-2">
+                    <span className="text-[8.5px] font-mono uppercase text-muted-foreground font-medium">Peak Frequency</span>
+                    <div className="flex items-baseline gap-1 font-mono mt-0.5">
+                      <span className="text-xs font-bold text-foreground">
+                        {fftData?.dominant_frequency_hz != null
+                          ? fftData.dominant_frequency_hz >= 1000
+                            ? `${(fftData.dominant_frequency_hz / 1000).toFixed(2)}k`
+                            : fftData.dominant_frequency_hz.toFixed(1)
                           : "—"}
-                    </span>
-                    <span className="text-[8.5px] text-muted-foreground">
-                      RPM {fftData?.rpm ? `(${(fftData.rpm / 60).toFixed(1)}Hz)` : ""}
-                    </span>
+                      </span>
+                      <span className="text-[9px] text-muted-foreground">Hz</span>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
 
-            {/* 2. Bearing Fault Kinematics Card (5 Columns on XL) */}
-            <div className="xl:col-span-5 bg-card border border-border/70 rounded-md p-2 shadow-none flex flex-col justify-between">
-              {/* Card Header */}
-              <div className="flex items-center justify-between pb-1 mb-1 border-b border-border/40">
-                <div className="flex items-center gap-1.5">
-                  <Layers className="h-3 w-3 text-amber-400 shrink-0" />
-                  <span className="text-[9.5px] font-mono font-bold uppercase tracking-wider text-muted-foreground">
-                    Bearing Fault Kinematics
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
+              {/* Section 2: Bearing Fault Kinematics (5 Columns on XL, Integrated Divider) */}
+              <div className="xl:col-span-5 flex flex-col justify-between min-w-0 border-t xl:border-t-0 xl:border-l border-border/50 pt-2 xl:pt-0 xl:pl-3">
+                {/* Section Header */}
+                <div className="flex items-center justify-between pb-1 mb-1 border-b border-border/40">
+                  <div className="flex items-center gap-1.5">
+                    <Layers className="h-3 w-3 text-amber-500/80 shrink-0" />
+                    <span className="text-[9.5px] font-mono font-bold uppercase tracking-wider text-muted-foreground">
+                      Bearing Fault Kinematics
+                    </span>
+                  </div>
                   <span className="text-[8.5px] font-mono text-muted-foreground/70">ISO 15243</span>
                 </div>
-              </div>
 
-              {/* Defects Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-2 gap-y-1 text-xs divide-x-0 sm:divide-x divide-border/30">
-                {/* BPFO */}
-                <div className="flex flex-col">
-                  <div className="flex items-center justify-between text-[8.5px] font-mono uppercase">
-                    <span className="flex items-center gap-1 text-rose-400 font-bold">
-                      <span className="h-1.5 w-1.5 rounded-full bg-rose-500 shrink-0" />
-                      BPFO (Outer)
-                    </span>
-                    {currentDefectFreqs?.bpfo_orders != null && (
-                      <span className="text-[8.5px] text-rose-400/80 font-mono font-semibold">
-                        {currentDefectFreqs.bpfo_orders.toFixed(2)}X
+                {/* Defects Grid: Subdued, Minimal, No Loud Rainbow Distraction */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-2 gap-y-1 text-xs divide-x-0 sm:divide-x divide-border/30">
+                  {/* BPFO */}
+                  <div className="flex flex-col">
+                    <div className="flex items-center justify-between text-[8.5px] font-mono">
+                      <span className="flex items-center gap-1 text-muted-foreground font-medium">
+                        <span className="h-1.5 w-1.5 rounded-full bg-rose-500/80 shrink-0" />
+                        BPFO
+                        <span className="text-[7.5px] text-muted-foreground/60 font-normal">Outer</span>
                       </span>
-                    )}
+                      {currentDefectFreqs?.bpfo_orders != null && (
+                        <span className="text-[8px] text-muted-foreground font-mono">
+                          {currentDefectFreqs.bpfo_orders.toFixed(2)}X
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-baseline gap-1 font-mono mt-0.5">
+                      <span className="text-xs font-bold text-foreground">
+                        {currentDefectFreqs?.bpfo_hz != null && !isNaN(currentDefectFreqs.bpfo_hz)
+                          ? currentDefectFreqs.bpfo_hz.toFixed(1)
+                          : "—"}
+                      </span>
+                      <span className="text-[9px] text-muted-foreground">Hz</span>
+                    </div>
                   </div>
-                  <div className="flex items-baseline gap-1 font-mono mt-0.5">
-                    <span className="text-xs font-bold text-foreground">
-                      {currentDefectFreqs?.bpfo_hz != null && !isNaN(currentDefectFreqs.bpfo_hz)
-                        ? currentDefectFreqs.bpfo_hz.toFixed(1)
-                        : "—"}
-                    </span>
-                    <span className="text-[9px] text-muted-foreground">Hz</span>
-                  </div>
-                </div>
 
-                {/* BPFI */}
-                <div className="flex flex-col sm:pl-2">
-                  <div className="flex items-center justify-between text-[8.5px] font-mono uppercase">
-                    <span className="flex items-center gap-1 text-orange-400 font-bold">
-                      <span className="h-1.5 w-1.5 rounded-full bg-orange-500 shrink-0" />
-                      BPFI (Inner)
-                    </span>
-                    {currentDefectFreqs?.bpfi_orders != null && (
-                      <span className="text-[8.5px] text-orange-400/80 font-mono font-semibold">
-                        {currentDefectFreqs.bpfi_orders.toFixed(2)}X
+                  {/* BPFI */}
+                  <div className="flex flex-col sm:pl-2">
+                    <div className="flex items-center justify-between text-[8.5px] font-mono">
+                      <span className="flex items-center gap-1 text-muted-foreground font-medium">
+                        <span className="h-1.5 w-1.5 rounded-full bg-orange-500/80 shrink-0" />
+                        BPFI
+                        <span className="text-[7.5px] text-muted-foreground/60 font-normal">Inner</span>
                       </span>
-                    )}
+                      {currentDefectFreqs?.bpfi_orders != null && (
+                        <span className="text-[8px] text-muted-foreground font-mono">
+                          {currentDefectFreqs.bpfi_orders.toFixed(2)}X
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-baseline gap-1 font-mono mt-0.5">
+                      <span className="text-xs font-bold text-foreground">
+                        {currentDefectFreqs?.bpfi_hz != null && !isNaN(currentDefectFreqs.bpfi_hz)
+                          ? currentDefectFreqs.bpfi_hz.toFixed(1)
+                          : "—"}
+                      </span>
+                      <span className="text-[9px] text-muted-foreground">Hz</span>
+                    </div>
                   </div>
-                  <div className="flex items-baseline gap-1 font-mono mt-0.5">
-                    <span className="text-xs font-bold text-foreground">
-                      {currentDefectFreqs?.bpfi_hz != null && !isNaN(currentDefectFreqs.bpfi_hz)
-                        ? currentDefectFreqs.bpfi_hz.toFixed(1)
-                        : "—"}
-                    </span>
-                    <span className="text-[9px] text-muted-foreground">Hz</span>
-                  </div>
-                </div>
 
-                {/* BSF */}
-                <div className="flex flex-col sm:pl-2">
-                  <div className="flex items-center justify-between text-[8.5px] font-mono uppercase">
-                    <span className="flex items-center gap-1 text-cyan-400 font-bold">
-                      <span className="h-1.5 w-1.5 rounded-full bg-cyan-500 shrink-0" />
-                      BSF (Ball)
-                    </span>
-                    {currentDefectFreqs?.bsf_orders != null && (
-                      <span className="text-[8.5px] text-cyan-400/80 font-mono font-semibold">
-                        {currentDefectFreqs.bsf_orders.toFixed(2)}X
+                  {/* BSF */}
+                  <div className="flex flex-col sm:pl-2">
+                    <div className="flex items-center justify-between text-[8.5px] font-mono">
+                      <span className="flex items-center gap-1 text-muted-foreground font-medium">
+                        <span className="h-1.5 w-1.5 rounded-full bg-cyan-500/80 shrink-0" />
+                        BSF
+                        <span className="text-[7.5px] text-muted-foreground/60 font-normal">Ball</span>
                       </span>
-                    )}
+                      {currentDefectFreqs?.bsf_orders != null && (
+                        <span className="text-[8px] text-muted-foreground font-mono">
+                          {currentDefectFreqs.bsf_orders.toFixed(2)}X
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-baseline gap-1 font-mono mt-0.5">
+                      <span className="text-xs font-bold text-foreground">
+                        {currentDefectFreqs?.bsf_hz != null && !isNaN(currentDefectFreqs.bsf_hz)
+                          ? currentDefectFreqs.bsf_hz.toFixed(1)
+                          : "—"}
+                      </span>
+                      <span className="text-[9px] text-muted-foreground">Hz</span>
+                    </div>
                   </div>
-                  <div className="flex items-baseline gap-1 font-mono mt-0.5">
-                    <span className="text-xs font-bold text-foreground">
-                      {currentDefectFreqs?.bsf_hz != null && !isNaN(currentDefectFreqs.bsf_hz)
-                        ? currentDefectFreqs.bsf_hz.toFixed(1)
-                        : "—"}
-                    </span>
-                    <span className="text-[9px] text-muted-foreground">Hz</span>
-                  </div>
-                </div>
 
-                {/* FTF */}
-                <div className="flex flex-col sm:pl-2">
-                  <div className="flex items-center justify-between text-[8.5px] font-mono uppercase">
-                    <span className="flex items-center gap-1 text-emerald-400 font-bold">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />
-                      FTF (Cage)
-                    </span>
-                    {currentDefectFreqs?.ftf_orders != null && (
-                      <span className="text-[8.5px] text-emerald-400/80 font-mono font-semibold">
-                        {currentDefectFreqs.ftf_orders.toFixed(2)}X
+                  {/* FTF */}
+                  <div className="flex flex-col sm:pl-2">
+                    <div className="flex items-center justify-between text-[8.5px] font-mono">
+                      <span className="flex items-center gap-1 text-muted-foreground font-medium">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500/80 shrink-0" />
+                        FTF
+                        <span className="text-[7.5px] text-muted-foreground/60 font-normal">Cage</span>
                       </span>
-                    )}
-                  </div>
-                  <div className="flex items-baseline gap-1 font-mono mt-0.5">
-                    <span className="text-xs font-bold text-foreground">
-                      {currentDefectFreqs?.ftf_hz != null && !isNaN(currentDefectFreqs.ftf_hz)
-                        ? currentDefectFreqs.ftf_hz.toFixed(1)
-                        : "—"}
-                    </span>
-                    <span className="text-[9px] text-muted-foreground">Hz</span>
+                      {currentDefectFreqs?.ftf_orders != null && (
+                        <span className="text-[8px] text-muted-foreground font-mono">
+                          {currentDefectFreqs.ftf_orders.toFixed(2)}X
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-baseline gap-1 font-mono mt-0.5">
+                      <span className="text-xs font-bold text-foreground">
+                        {currentDefectFreqs?.ftf_hz != null && !isNaN(currentDefectFreqs.ftf_hz)
+                          ? currentDefectFreqs.ftf_hz.toFixed(1)
+                          : "—"}
+                      </span>
+                      <span className="text-[9px] text-muted-foreground">Hz</span>
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
           </div>
+          )}
 
           {/* Central Charts Stack (FFT + Resizable Divider + Waveform) */}
           <div className="flex-1 min-h-0 flex flex-col gap-1 overflow-hidden">
             {/* Main Analysis Chart Card (Flex-1 Responsive) */}
             <div className="bg-card border border-border/70 rounded-md p-2 shadow-none flex flex-col flex-1 min-h-[160px] overflow-hidden">
               {/* Workstation Toolbar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-border/50 shrink-0">
-                {/* Header Title */}
-                <div className="flex items-center gap-2 overflow-hidden">
-                  <span className="h-1.5 w-1.5 rounded-full bg-sky-500 shrink-0" />
-                  <span className="font-bold text-[10px] uppercase tracking-wider text-foreground font-mono shrink-0">
-                    FFT Spectrum
-                  </span>
-                </div>
+              <div className="flex items-center justify-between gap-3 pb-1 border-b border-border/50 shrink-0">
+                {/* Left: Signal Definition (Title + Axis + Engineering Units) */}
+                <div className="flex items-center gap-2.5 shrink-0 overflow-hidden">
+                  {/* Header Title */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="h-1.5 w-1.5 rounded-full bg-sky-500 shrink-0" />
+                    <span className="font-bold text-[10px] uppercase tracking-wider text-foreground font-mono shrink-0">
+                      FFT Spectrum
+                    </span>
+                  </div>
 
-                {/* Tri-Axial Selector */}
-                <div className="flex items-center gap-1">
-                  <span className="text-[10px] font-mono font-medium uppercase text-muted-foreground mr-0.5">
-                    Axis:
-                  </span>
-                  {(["x", "y", "z"] as AxisType[]).map((ax) => (
-                    <button
-                      key={ax}
-                      type="button"
-                      onClick={() => setSelectedAxis(ax)}
-                      className={`w-6 h-6 rounded text-[11px] font-mono font-bold uppercase transition-colors cursor-pointer border ${selectedAxis === ax
-                        ? "bg-foreground text-background border-foreground font-black"
-                        : "bg-muted/30 text-muted-foreground hover:text-foreground border-transparent"
-                        }`}
-                    >
-                      {ax}
-                    </button>
-                  ))}
-                </div>
+                  <div className="h-3.5 w-px bg-border/60 shrink-0" />
 
-                {/* Engineering Units Selector */}
-                <div className="flex items-center gap-1">
-                  <span className="text-[10px] font-mono font-medium uppercase text-muted-foreground mr-0.5">
-                    Unit:
-                  </span>
-                  <div className="flex items-center bg-muted/30 p-0.5 rounded border border-border/50 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedUnit("accel")}
-                      className={`px-2 py-0.5 rounded font-mono font-medium transition-colors cursor-pointer ${selectedUnit === "accel"
-                        ? "bg-background text-foreground font-bold shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                        }`}
-                      title="Acceleration g Peak"
-                    >
-                      Accel (g)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedUnit("vel")}
-                      className={`px-2 py-0.5 rounded font-mono font-medium transition-colors cursor-pointer ${selectedUnit === "vel"
-                        ? "bg-background text-foreground font-bold shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                        }`}
-                      title="Velocity mm/s RMS (ISO 10816 Severity)"
-                    >
-                      Velocity (mm/s)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedUnit("disp")}
-                      className={`px-2 py-0.5 rounded font-mono font-medium transition-colors cursor-pointer ${selectedUnit === "disp"
-                        ? "bg-background text-foreground font-bold shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                        }`}
-                      title="Displacement microns Peak-to-Peak"
-                    >
-                      Disp (µm)
-                    </button>
+                  {/* Tri-Axial Selector */}
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span className="text-[10px] font-mono font-medium uppercase text-muted-foreground mr-0.5">
+                      Axis:
+                    </span>
+                    <div className="flex items-center bg-muted/20 p-0.5 rounded border border-border/60 text-[11px]">
+                      {(["x", "y", "z"] as AxisType[]).map((ax) => (
+                        <button
+                          key={ax}
+                          type="button"
+                          onClick={() => setSelectedAxis(ax)}
+                          className={`w-5 h-5 rounded font-mono font-bold uppercase transition-all cursor-pointer flex items-center justify-center border ${selectedAxis === ax
+                            ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
+                            : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40 font-medium"
+                            }`}
+                        >
+                          {ax}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="h-3.5 w-px bg-border/60 shrink-0" />
+
+                  {/* Engineering Units Selector */}
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span className="text-[10px] font-mono font-medium uppercase text-muted-foreground mr-0.5">
+                      Unit:
+                    </span>
+                    <div className="flex items-center bg-muted/20 p-0.5 rounded border border-border/60 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedUnit("accel")}
+                        className={`px-2 py-0.5 rounded font-mono font-medium transition-all cursor-pointer border ${selectedUnit === "accel"
+                          ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
+                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
+                          }`}
+                        title="Acceleration g Peak"
+                      >
+                        Accel (g)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedUnit("vel")}
+                        className={`px-2 py-0.5 rounded font-mono font-medium transition-all cursor-pointer border ${selectedUnit === "vel"
+                          ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
+                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
+                          }`}
+                        title="Velocity mm/s RMS (ISO 10816 Severity)"
+                      >
+                        Velocity (mm/s)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedUnit("disp")}
+                        className={`px-2 py-0.5 rounded font-mono font-medium transition-all cursor-pointer border ${selectedUnit === "disp"
+                          ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
+                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
+                          }`}
+                        title="Displacement microns Peak-to-Peak"
+                      >
+                        Disp (µm)
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                {/* Overlays Toggle Buttons */}
-                <div className="flex items-center gap-1">
+                {/* Right: Overlays & Display Tools */}
+                <div className="flex items-center gap-1.5 shrink-0">
                   {/* Baseline Overlay Toggle */}
                   <button
                     type="button"
                     onClick={() => setShowBaseline((prev) => !prev)}
-                    className={`h-6 px-2 rounded text-[11px] font-medium border flex items-center gap-1 transition-colors cursor-pointer ${showBaseline
-                      ? "bg-rose-500/10 border-rose-500/40 text-rose-500 font-semibold"
-                      : "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground"
+                    className={`h-6 px-2 rounded text-[11px] font-medium border flex items-center gap-1 transition-all cursor-pointer ${showBaseline
+                      ? "bg-rose-500/15 border-rose-500/35 text-rose-600 dark:text-rose-400 font-semibold shadow-xs"
+                      : "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40"
                       }`}
                   >
                     <span
@@ -3290,9 +3755,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowDefects((prev) => !prev)}
-                      className={`h-6 px-2 rounded text-[11px] font-medium border flex items-center gap-1.5 transition-colors cursor-pointer ${showDefects
-                        ? "bg-amber-500/10 border-amber-500/40 text-amber-400 font-semibold"
-                        : "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground"
+                      className={`h-6 px-2 rounded text-[11px] font-medium border flex items-center gap-1.5 transition-all cursor-pointer ${showDefects
+                        ? "bg-amber-500/15 border-amber-500/35 text-amber-600 dark:text-amber-400 font-semibold shadow-xs"
+                        : "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40"
                         }`}
                       title="Toggle ISO 15243 Kinematic Defect Markers (BPFO, BPFI, BSF, FTF)"
                     >
@@ -3314,15 +3779,17 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowDominant((prev) => !prev)}
-                      className={`h-6 px-2 rounded text-[11px] font-medium border flex items-center gap-1 transition-colors cursor-pointer ${showDominant
-                        ? "bg-sky-500/10 border-sky-500/40 text-sky-500 font-semibold"
-                        : "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground"
+                      className={`h-6 px-2 rounded text-[11px] font-medium border flex items-center gap-1 transition-all cursor-pointer ${showDominant
+                        ? "bg-sky-500/15 border-sky-500/35 text-sky-600 dark:text-sky-400 font-semibold shadow-xs"
+                        : "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40"
                         }`}
                     >
                       <Sparkles className="h-3 w-3" />
                       Dominant Peak
                     </button>
                   )}
+
+                  <div className="h-3.5 w-px bg-border/60 shrink-0" />
 
                   {/* FFT Y-Axis Autoscale / Manual Status Button */}
                   {(mode === "fft" || mode === "defects") && (
@@ -3340,9 +3807,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                           setIsSettingsOpen(true)
                         }
                       }}
-                      className={`h-6 px-2 rounded text-[11px] font-mono font-medium border flex items-center gap-1 transition-colors cursor-pointer ${fftAutoscaleY
-                        ? "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground"
-                        : "bg-amber-500/10 border-amber-500/40 text-amber-400 font-semibold hover:bg-amber-500/20"
+                      className={`h-6 px-2 rounded text-[11px] font-mono font-medium border flex items-center gap-1 transition-all cursor-pointer ${fftAutoscaleY
+                        ? "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                        : "bg-amber-500/15 border-amber-500/35 text-amber-600 dark:text-amber-400 font-semibold hover:bg-amber-500/25 shadow-xs"
                         }`}
                       title={
                         fftAutoscaleY
@@ -3475,13 +3942,6 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     <span className="font-bold text-[10px] uppercase tracking-wider text-foreground font-mono shrink-0">
                       Time Series Waveform
                     </span>
-                    {timeData && (
-                      <div className="flex items-center gap-1.5 overflow-hidden">
-                        {timeZoomLoading && (
-                          <RefreshCw className="h-3 w-3 animate-spin text-sky-400 shrink-0" />
-                        )}
-                      </div>
-                    )}
                   </div>
 
                   {timeData && (
@@ -3549,579 +4009,307 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           </div>
         </div>
 
-        {/* Right Column: Professional Analyzer Settings Drawer (Occupies Full Height till Header) */}
+        {/* Right Column: Professional High-Clarity Analyzer Settings Drawer */}
         {isSettingsOpen && (
-          <div className="w-[315px] shrink-0 bg-card border border-border/80 rounded-md flex flex-col overflow-hidden shadow-2xl z-20">
+          <div className="w-[325px] shrink-0 bg-card border border-border/80 rounded-lg flex flex-col overflow-hidden shadow-2xl z-20 transition-all">
             {/* Panel Header */}
-            <div className="flex items-center justify-between px-3 py-2 border-b border-border/70 bg-muted/20 shrink-0">
+            <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-border/70 bg-muted/20 shrink-0">
               <div className="flex items-center gap-2">
-                <div className="h-6 w-6 rounded bg-sky-500/10 border border-sky-500/30 flex items-center justify-center">
+                <div className="h-6 w-6 rounded-md bg-sky-500/10 border border-sky-500/30 flex items-center justify-center">
                   <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
                 </div>
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono font-bold text-[11px] text-foreground uppercase tracking-wider block leading-tight">
-                      Analyzer Config
-                    </span>
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" title="DSP Active" />
-                  </div>
-                  <span className="text-[9px] text-muted-foreground font-mono">DSP Engine & Transforms</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-xs text-foreground uppercase tracking-wider block">
+                    Analyzer Config
+                  </span>
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" title="DSP Engine Active" />
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setIsSettingsOpen(false)}
-                className="h-6 w-6 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/40 cursor-pointer transition-colors"
+                className="h-6 w-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/50 cursor-pointer transition-colors"
                 title="Close Configuration Panel"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
             {/* Scrollable Settings Content */}
-            <div className="flex-1 overflow-y-auto p-2.5 space-y-3 text-[11px] font-mono select-none">
-              {/* Quick Presets */}
+            <div className="flex-1 overflow-y-auto p-3 space-y-3.5 text-xs select-none">
+              {/* Diagnostic Presets */}
               <div className="space-y-1.5">
-                <span className="text-[9px] uppercase tracking-wider font-bold text-muted-foreground block">
+                <span className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground block">
                   Diagnostic Presets
                 </span>
-                <div className="grid grid-cols-3 gap-1 bg-muted/20 p-0.5 rounded border border-border/50">
+                <div className="grid grid-cols-3 gap-1 bg-muted/20 p-1 rounded-md border border-border/60">
                   <button
                     type="button"
                     onClick={() => applyPreset("iso")}
-                    className="px-1 py-1 rounded hover:bg-sky-500/10 text-[9.5px] text-foreground font-medium text-center cursor-pointer transition-colors"
+                    className="py-1.5 rounded text-xs text-foreground font-medium hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-400 hover:border-sky-500/30 border border-transparent text-center cursor-pointer transition-all"
                   >
-                    ISO Standard
+                    ISO Std
                   </button>
                   <button
                     type="button"
                     onClick={() => applyPreset("bearing")}
-                    className="px-1 py-1 rounded hover:bg-sky-500/10 text-[9.5px] text-foreground font-medium text-center cursor-pointer transition-colors"
+                    className="py-1.5 rounded text-xs text-foreground font-medium hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-400 hover:border-sky-500/30 border border-transparent text-center cursor-pointer transition-all"
                   >
-                    Bearing Fault
+                    Bearing
                   </button>
                   <button
                     type="button"
                     onClick={() => applyPreset("shock")}
-                    className="px-1 py-1 rounded hover:bg-sky-500/10 text-[9.5px] text-foreground font-medium text-center cursor-pointer transition-colors"
+                    className="py-1.5 rounded text-xs text-foreground font-medium hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-400 hover:border-sky-500/30 border border-transparent text-center cursor-pointer transition-all"
                   >
                     Transient
                   </button>
                 </div>
               </div>
 
-              {/* Spectral (FFT) Settings */}
-              <div className="space-y-1.5 pt-2 border-t border-border/50">
-                <div className="flex items-center justify-between">
-                  <span className="text-[9px] uppercase tracking-wider font-bold text-muted-foreground">
-                    Window Function
-                  </span>
-                  <span className="text-[9px] text-sky-400 capitalize font-semibold">{windowFunction}</span>
-                </div>
-                <div className="grid grid-cols-3 gap-1">
-                  {["hann", "hamming", "flattop", "blackman", "rectangular"].map((win) => (
-                    <button
-                      key={win}
-                      type="button"
-                      onClick={() => setWindowFunction(win)}
-                      className={`px-1 py-1 rounded border text-[9.5px] font-medium text-center capitalize cursor-pointer transition-colors ${windowFunction === win
-                        ? "bg-sky-500 text-white border-sky-400 font-bold shadow-xs"
-                        : "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                        }`}
-                    >
-                      {win === "flattop" ? "Flat Top" : win === "rectangular" ? "Uniform" : win}
-                    </button>
-                  ))}
+              {/* DSP & FFT Parameters */}
+              <div className="space-y-2 pt-2 border-t border-border/60">
+                <span className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground block">
+                  DSP & Transform
+                </span>
+
+                <div className="bg-muted/20 p-2.5 rounded-lg border border-border/60 space-y-2.5">
+                  {/* Window Function */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground/80">Window:</span>
+                    <Select value={windowFunction} onValueChange={setWindowFunction}>
+                      <SelectTrigger className="h-7 w-[175px] text-xs bg-background/90 border-border/80 font-medium">
+                        <SelectValue placeholder="Window Function" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="hann" className="text-xs">Hann (Standard)</SelectItem>
+                        <SelectItem value="hamming" className="text-xs">Hamming</SelectItem>
+                        <SelectItem value="flattop" className="text-xs">Flat Top (Peak Amp)</SelectItem>
+                        <SelectItem value="blackman" className="text-xs">Blackman</SelectItem>
+                        <SelectItem value="rectangular" className="text-xs">Uniform (Rectangular)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {/* Spectral Lines */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground/80">FFT Lines:</span>
+                    <Select value={String(fftLines)} onValueChange={(v) => setFftLines(Number(v))}>
+                      <SelectTrigger className="h-7 w-[175px] text-xs bg-background/90 border-border/80 font-medium">
+                        <div className="grid grid-cols-[82px_1fr] items-center text-left w-full pr-1">
+                          <span className="text-foreground font-medium truncate">
+                            {fftLines.toLocaleString()} Lines
+                          </span>
+                          <span className="text-[11px] font-mono text-muted-foreground text-right tabular-nums">
+                            {[
+                              { lines: 400, df: "25.0 Hz" },
+                              { lines: 800, df: "12.5 Hz" },
+                              { lines: 1600, df: "6.25 Hz" },
+                              { lines: 2500, df: "4.00 Hz" },
+                              { lines: 3200, df: "3.13 Hz" },
+                              { lines: 6400, df: "1.56 Hz" },
+                              { lines: 12800, df: "0.78 Hz" },
+                              { lines: 20000, df: "0.50 Hz" },
+                            ].find((opt) => opt.lines === fftLines)?.df || `${(10000 / fftLines).toFixed(1)} Hz`}
+                          </span>
+                        </div>
+                      </SelectTrigger>
+                      <SelectContent className="w-[215px]" align="end">
+                        {[
+                          { lines: 400, df: "25.0 Hz" },
+                          { lines: 800, df: "12.5 Hz" },
+                          { lines: 1600, df: "6.25 Hz" },
+                          { lines: 2500, df: "4.00 Hz" },
+                          { lines: 3200, df: "3.13 Hz" },
+                          { lines: 6400, df: "1.56 Hz" },
+                          { lines: 12800, df: "0.78 Hz" },
+                          { lines: 20000, df: "0.50 Hz" },
+                        ].map((opt) => (
+                          <SelectItem key={opt.lines} value={String(opt.lines)} className="text-xs py-1.5 cursor-pointer">
+                            <div className="grid grid-cols-[88px_1fr] items-center gap-2 w-full">
+                              <span className="font-medium text-foreground">
+                                {opt.lines.toLocaleString()} Lines
+                              </span>
+                              <span className="text-[11px] font-mono text-muted-foreground text-right tabular-nums">
+                                {opt.df}
+                              </span>
+                            </div>
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {/* HP Cutoff */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground/80">HP Cutoff:</span>
+                    <Select value={String(hpCutoffFreq)} onValueChange={(v) => setHpCutoffFreq(Number(v))}>
+                      <SelectTrigger className="h-7 w-[175px] text-xs bg-background/90 border-border/80 font-medium font-mono">
+                        <SelectValue placeholder="Cutoff" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="0" className="text-xs font-mono">DC (0.0 Hz)</SelectItem>
+                        <SelectItem value="1" className="text-xs font-mono">1.0 Hz</SelectItem>
+                        <SelectItem value="2" className="text-xs font-mono">2.0 Hz (Standard)</SelectItem>
+                        <SelectItem value="5" className="text-xs font-mono">5.0 Hz</SelectItem>
+                        <SelectItem value="10" className="text-xs font-mono">10.0 Hz</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
               </div>
 
-              {/* Spectral Lines (Expanded Options) */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[9px] uppercase tracking-wider font-bold text-muted-foreground">
-                    FFT Spectral Lines
-                  </span>
-                  <span className="text-[9px] text-sky-400 font-bold">{fftLines.toLocaleString()} Lines</span>
-                </div>
-                <div className="grid grid-cols-4 gap-1">
-                  {[400, 800, 1600, 2500, 3200, 6400, 12800, 20000].map((lines) => (
-                    <button
-                      key={lines}
-                      type="button"
-                      onClick={() => setFftLines(lines)}
-                      className={`py-1 rounded border text-[9.5px] font-mono font-medium text-center cursor-pointer transition-colors ${fftLines === lines
-                        ? "bg-sky-500 text-white border-sky-400 font-bold shadow-xs"
-                        : "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                        }`}
-                    >
-                      {lines >= 1000 ? `${(lines / 1000).toFixed(lines % 1000 === 0 ? 0 : 1)}k` : lines}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              {/* Axis Coordinate Scaling */}
+              <div className="space-y-2 pt-2 border-t border-border/60">
+                <span className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground block">
+                  Axis Scaling
+                </span>
 
-              {/* AC High-Pass Filter */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[9px] uppercase tracking-wider font-bold text-muted-foreground">
-                    AC High-Pass Cutoff
-                  </span>
-                  <span className="text-[9px] text-sky-400 font-semibold">{hpCutoffFreq} Hz</span>
-                </div>
-                <div className="grid grid-cols-5 gap-1">
-                  {[0.0, 1.0, 2.0, 5.0, 10.0].map((hz) => (
-                    <button
-                      key={hz}
-                      type="button"
-                      onClick={() => setHpCutoffFreq(hz)}
-                      className={`py-1 rounded border text-[9.5px] font-medium text-center cursor-pointer transition-colors ${hpCutoffFreq === hz
-                        ? "bg-sky-500 text-white border-sky-400 font-bold shadow-xs"
-                        : "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                        }`}
-                    >
-                      {hz === 0 ? "DC" : `${hz}Hz`}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Coordinate Axis Scaling (X & Y Independent) */}
-              <div className="space-y-2 pt-2 border-t border-border/50">
-                <div className="flex items-center justify-between">
-                  <span className="text-[9px] uppercase tracking-wider font-bold text-muted-foreground">
-                    Axis Coordinate Scaling
-                  </span>
-                  <span className="text-[8.5px] text-muted-foreground/70 font-mono">X · Y Independent</span>
-                </div>
-
-                {/* X-Axis Scale */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[9px]">
-                    <span className="text-muted-foreground">X-Axis (Frequency)</span>
-                    <span className="text-sky-400 capitalize font-medium">{xScaleType}</span>
+                <div className="bg-muted/20 p-2.5 rounded-lg border border-border/60 space-y-2.5">
+                  {/* X-Axis Scale */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground/80">X-Axis (Freq):</span>
+                    <div className="flex items-center bg-muted/30 border border-border/70 rounded-md p-0.5 w-[175px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setXScaleType("linear")
+                          if (fftData && fftData.frequencies.length > 0) {
+                            setSliderMin(fftData.frequencies[0])
+                            setSliderMax(Math.min(fftData.frequencies[fftData.frequencies.length - 1], 10000))
+                          }
+                        }}
+                        className={`flex-1 py-1 rounded text-xs font-medium text-center transition-all cursor-pointer border ${xScaleType === "linear"
+                          ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
+                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                          }`}
+                      >
+                        Linear
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setXScaleType("log")
+                          if (fftData && fftData.frequencies.length > 0) {
+                            const minPos = fftData.frequencies.find((f) => f > 0) || 1.0
+                            setSliderMin(minPos)
+                            setSliderMax(Math.min(fftData.frequencies[fftData.frequencies.length - 1], 10000))
+                          }
+                        }}
+                        className={`flex-1 py-1 rounded text-xs font-medium text-center transition-all cursor-pointer border ${xScaleType === "log"
+                          ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
+                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                          }`}
+                      >
+                        Log
+                      </button>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-1 bg-muted/20 p-0.5 rounded border border-border/50">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setXScaleType("linear")
-                        if (fftData && fftData.frequencies.length > 0) {
-                          setSliderMin(fftData.frequencies[0])
-                          setSliderMax(Math.min(fftData.frequencies[fftData.frequencies.length - 1], 10000))
-                        }
-                      }}
-                      className={`py-1 rounded text-[9.5px] font-medium text-center cursor-pointer transition-colors ${xScaleType === "linear"
-                        ? "bg-background text-foreground font-bold shadow-xs border border-border/60"
-                        : "text-muted-foreground hover:text-foreground"
-                        }`}
-                    >
-                      Linear (Hz)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setXScaleType("log")
-                        if (fftData && fftData.frequencies.length > 0) {
-                          const minPos = fftData.frequencies.find((f) => f > 0) || 1.0
-                          setSliderMin(minPos)
-                          setSliderMax(Math.min(fftData.frequencies[fftData.frequencies.length - 1], 10000))
-                        }
-                      }}
-                      className={`py-1 rounded text-[9.5px] font-medium text-center cursor-pointer transition-colors ${xScaleType === "log"
-                        ? "bg-background text-foreground font-bold shadow-xs border border-border/60"
-                        : "text-muted-foreground hover:text-foreground"
-                        }`}
-                    >
-                      Logarithmic (Decades)
-                    </button>
-                  </div>
-                </div>
 
-                {/* Y-Axis Scale */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[9px]">
-                    <span className="text-muted-foreground">Y-Axis (Amplitude)</span>
-                    <span className="text-sky-400 capitalize font-medium">
-                      {amplitudeScaling === "db" ? "Decibel (dB)" : "Linear"}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1 bg-muted/20 p-0.5 rounded border border-border/50">
-                    <button
-                      type="button"
-                      onClick={() => setAmplitudeScaling("linear")}
-                      className={`py-1 rounded text-[9.5px] font-medium text-center cursor-pointer transition-colors ${amplitudeScaling === "linear"
-                        ? "bg-background text-foreground font-bold shadow-xs border border-border/60"
-                        : "text-muted-foreground hover:text-foreground"
-                        }`}
-                    >
-                      Linear (Engineering)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAmplitudeScaling("db")}
-                      className={`py-1 rounded text-[9.5px] font-medium text-center cursor-pointer transition-colors ${amplitudeScaling === "db"
-                        ? "bg-background text-foreground font-bold shadow-xs border border-border/60"
-                        : "text-muted-foreground hover:text-foreground"
-                        }`}
-                    >
-                      Decibel (dB Log)
-                    </button>
-                  </div>
-                </div>
-
-                {/* FFT Y-Axis Autoscale Toggle & Range Controls */}
-                <div className="space-y-1.5 pt-1.5 border-t border-border/40">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[9px] uppercase tracking-wider font-bold text-muted-foreground flex items-center gap-1.5">
-                      <span className={`h-1.5 w-1.5 rounded-full ${fftAutoscaleY ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`} />
-                      FFT Y-Axis Autoscale
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!fftAutoscaleY) {
+                  {/* Y-Axis Scale */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground/80">Y-Axis (Amp):</span>
+                    <div className="flex items-center bg-muted/30 border border-border/70 rounded-md p-0.5 w-[175px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setYScaleType("linear")
                           setFftAutoscaleY(true)
                           setFftManualYMax(null)
                           setFftManualYMin(null)
-                          if (uplotInstanceRef.current) {
-                            uplotInstanceRef.current.setScale("y", { auto: true } as any)
-                          }
-                        } else {
-                          setFftAutoscaleY(false)
-                        }
-                      }}
-                      className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold cursor-pointer transition-colors border ${fftAutoscaleY
-                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/25"
-                        : "bg-amber-500/15 border-amber-500/40 text-amber-400 hover:bg-amber-500/25"
-                        }`}
-                    >
-                      {fftAutoscaleY ? "AUTOSCALE: ON" : "AUTOSCALE: OFF"}
-                    </button>
-                  </div>
-
-                  <div className="text-[8.5px] text-muted-foreground">
-                    {fftAutoscaleY ? (
-                      <span className="text-emerald-400/90 font-mono">
-                        ✓ Dynamic scaling (+15% headroom above peak)
-                      </span>
-                    ) : (
-                      <span className="text-amber-400/90 font-mono">
-                        ⚠ Fixed scale: {fftManualYMax != null ? `${fftManualYMax.toFixed(3)} ${chartSeriesData?.unitSuffix ?? ""}` : "Manual / Zoomed"}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Manual Y Limits Quick Presets when Autoscale is OFF */}
-                  {!fftAutoscaleY && (
-                    <div className="space-y-1.5 bg-muted/10 p-1.5 rounded border border-border/60 animate-in fade-in duration-150">
-                      <div className="flex items-center justify-between text-[8.5px] text-muted-foreground font-mono">
-                        <span>Quick Y-Max Limit:</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFftAutoscaleY(true)
-                            setFftManualYMax(null)
-                            setFftManualYMin(null)
-                            if (uplotInstanceRef.current) {
-                              uplotInstanceRef.current.setScale("y", { auto: true } as any)
-                            }
-                          }}
-                          className="text-sky-400 hover:underline cursor-pointer"
-                        >
-                          Reset Auto
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-4 gap-1">
-                        {(amplitudeScaling === "db"
-                          ? [20, 40, 60, 80]
-                          : selectedUnit === "vel"
-                            ? [1, 5, 10, 25, 50, 100, 200, 500]
-                            : selectedUnit === "disp"
-                              ? [10, 50, 100, 250, 500, 1000, 2000, 5000]
-                              : [0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0]
-                        ).map((limit) => (
-                          <button
-                            key={limit}
-                            type="button"
-                            onClick={() => {
-                              setFftAutoscaleY(false)
-                              setFftManualYMax(limit)
-                              setFftManualYMin(amplitudeScaling === "db" ? -limit : 0)
-                              if (uplotInstanceRef.current) {
-                                uplotInstanceRef.current.setScale("y", {
-                                  min: amplitudeScaling === "db" ? -limit : 0,
-                                  max: limit,
-                                })
-                              }
-                            }}
-                            className={`py-0.5 rounded border text-[9px] font-mono text-center cursor-pointer transition-colors ${fftManualYMax === limit
-                              ? "bg-sky-500 text-white border-sky-400 font-bold"
-                              : "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                              }`}
-                          >
-                            {limit}{amplitudeScaling === "db" ? "dB" : ""}
-                          </button>
-                        ))}
-                      </div>
-
-                      <div className="flex items-center gap-1 pt-1">
-                        <div className="flex-1 flex items-center bg-muted/20 border border-border/60 rounded px-1.5 py-0.5">
-                          <span className="text-[8.5px] text-muted-foreground mr-1">Max:</span>
-                          <input
-                            type="number"
-                            step="any"
-                            value={fftCustomYInput}
-                            onChange={(e) => setFftCustomYInput(e.target.value)}
-                            placeholder={fftManualYMax != null ? String(fftManualYMax.toFixed(2)) : "e.g. 5.0"}
-                            className="w-full bg-transparent text-[9.5px] font-mono focus:outline-none"
-                          />
-                          <span className="text-[8.5px] text-muted-foreground ml-1">
-                            {chartSeriesData?.unitSuffix ?? ""}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const val = parseFloat(fftCustomYInput)
-                            if (!isNaN(val) && val > 0) {
-                              setFftAutoscaleY(false)
-                              setFftManualYMax(val)
-                              setFftManualYMin(0)
-                              if (uplotInstanceRef.current) {
-                                uplotInstanceRef.current.setScale("y", { min: 0, max: val })
-                              }
-                            }
-                          }}
-                          className="px-2 py-0.5 rounded bg-sky-500 text-white hover:bg-sky-600 text-[9px] font-medium cursor-pointer transition-colors"
-                        >
-                          Set
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Interactive Zoom Gestures Guide */}
-                <div className="space-y-1 pt-1.5 border-t border-border/40">
-                  <span className="text-[8.5px] uppercase tracking-wider font-bold text-muted-foreground block">
-                    Independent Zoom Controls
-                  </span>
-                  <div className="bg-muted/10 p-1.5 rounded border border-border/50 text-[8.5px] font-mono text-muted-foreground space-y-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-sky-400 font-bold">Left Axis (Y):</span>
-                      <span>Scroll to zoom Y (Amplitude)</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-sky-400 font-bold">Bottom Axis (X):</span>
-                      <span>Scroll to zoom X (Freq / Time)</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-sky-400 font-bold">Scrub Bar:</span>
-                      <span>Drag or scroll wheel to zoom</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-sky-400 font-bold">Plot Canvas:</span>
-                      <span>Scroll for X · Shift+Scroll for Y</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-sky-400 font-bold">Double-Click:</span>
-                      <span>Reset all zoom and scales</span>
+                        }}
+                        className={`flex-1 py-1 rounded text-xs font-medium text-center transition-all cursor-pointer border ${yScaleType === "linear"
+                          ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
+                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                          }`}
+                      >
+                        Linear
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setYScaleType("log")
+                          setFftAutoscaleY(true)
+                          setFftManualYMax(null)
+                          setFftManualYMin(null)
+                        }}
+                        className={`flex-1 py-1 rounded text-xs font-medium text-center transition-all cursor-pointer border ${yScaleType === "log"
+                          ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
+                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                          }`}
+                      >
+                        Log
+                      </button>
                     </div>
                   </div>
-                </div>
-              </div>
-
-              {/* Kinematic Defect Markers (Refined Diagnostic List Layout) */}
-              <div className="space-y-1.5 pt-2 border-t border-border/50">
-                <div className="flex items-center justify-between">
-                  <span className="text-[9px] uppercase tracking-wider font-bold text-muted-foreground">
-                    Kinematic Fault Markers
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFaultBPFO(true)
-                        setFaultBPFI(true)
-                        setFaultBSF(true)
-                        setFaultFTF(true)
-                      }}
-                      className="px-1.5 py-0.5 rounded text-[8.5px] font-mono text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors cursor-pointer"
-                    >
-                      All
-                    </button>
-                    <span className="text-[8px] text-muted-foreground/40">|</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFaultBPFO(false)
-                        setFaultBPFI(false)
-                        setFaultBSF(false)
-                        setFaultFTF(false)
-                      }}
-                      className="px-1.5 py-0.5 rounded text-[8.5px] font-mono text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors cursor-pointer"
-                    >
-                      None
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  {[
-                    {
-                      key: "BPFO",
-                      name: "Outer Race",
-                      state: faultBPFO,
-                      setter: setFaultBPFO,
-                      theme: BEARING_DEFECT_THEMES.BPFO,
-                      hz: currentDefectFreqs?.bpfo_hz,
-                      order: currentDefectFreqs?.bpfo_orders,
-                    },
-                    {
-                      key: "BPFI",
-                      name: "Inner Race",
-                      state: faultBPFI,
-                      setter: setFaultBPFI,
-                      theme: BEARING_DEFECT_THEMES.BPFI,
-                      hz: currentDefectFreqs?.bpfi_hz,
-                      order: currentDefectFreqs?.bpfi_orders,
-                    },
-                    {
-                      key: "BSF",
-                      name: "Ball Spin",
-                      state: faultBSF,
-                      setter: setFaultBSF,
-                      theme: BEARING_DEFECT_THEMES.BSF,
-                      hz: currentDefectFreqs?.bsf_hz,
-                      order: currentDefectFreqs?.bsf_orders,
-                    },
-                    {
-                      key: "FTF",
-                      name: "Cage (Train)",
-                      state: faultFTF,
-                      setter: setFaultFTF,
-                      theme: BEARING_DEFECT_THEMES.FTF,
-                      hz: currentDefectFreqs?.ftf_hz,
-                      order: currentDefectFreqs?.ftf_orders,
-                    },
-                  ].map((item) => (
-                    <div
-                      key={item.key}
-                      onClick={() => item.setter((p) => !p)}
-                      className={`flex items-center justify-between px-2 py-1.5 rounded border text-[9.5px] cursor-pointer transition-all ${item.state
-                        ? "bg-card hover:bg-muted/30 border-border/80 text-foreground"
-                        : "bg-muted/10 hover:bg-muted/25 border-border/40 text-muted-foreground/50 opacity-60"
-                        }`}
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className={`px-1 py-0.2 rounded text-[8.5px] font-bold border ${item.theme.bgClass} ${item.theme.textClass} ${item.theme.borderClass}`}
-                        >
-                          {item.key}
-                        </span>
-                        <span className="truncate text-[9.5px] font-medium text-foreground/90">{item.name}</span>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <div className="text-right font-mono text-[9px] leading-tight text-muted-foreground">
-                          {item.hz != null && !isNaN(item.hz) ? (
-                            <span>
-                              <span className="text-foreground/90 font-semibold">{item.hz.toFixed(1)}</span>Hz
-                              {item.order != null && (
-                                <span className="text-muted-foreground/70 ml-1">({item.order.toFixed(2)}X)</span>
-                              )}
-                            </span>
-                          ) : (
-                            <span>—</span>
-                          )}
-                        </div>
-
-                        <div
-                          className={`h-3.5 w-6 rounded-full p-0.5 flex items-center transition-colors ${item.state ? "bg-sky-500 justify-end" : "bg-muted/80 justify-start"
-                            }`}
-                        >
-                          <div
-                            className={`h-2.5 w-2.5 rounded-full transition-transform ${item.state ? "bg-white shadow-xs" : "bg-muted-foreground/40"
-                              }`}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
                 </div>
               </div>
 
               {/* Harmonic Cursors */}
-              <div className="space-y-1.5 pt-2 border-t border-border/50">
-                <div className="flex items-center justify-between">
-                  <span className="text-[9px] uppercase tracking-wider font-bold text-muted-foreground">
-                    Harmonic Cursors
-                  </span>
-                  <span className="text-[9px] text-sky-400 font-semibold">
-                    {harmonicOrdersCount} Orders (1X..{harmonicOrdersCount}X)
-                  </span>
-                </div>
-                <div className="flex items-center gap-1">
-                  {[1, 3, 5, 8, 10].map((count) => (
-                    <button
-                      key={count}
-                      type="button"
-                      onClick={() => setHarmonicOrdersCount(count)}
-                      className={`flex-1 py-1 rounded border text-[9.5px] font-medium text-center cursor-pointer transition-colors ${harmonicOrdersCount === count
-                        ? "bg-sky-500 text-white border-sky-400 font-bold shadow-xs"
-                        : "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                        }`}
-                    >
-                      {count}X
-                    </button>
-                  ))}
+              <div className="space-y-1.5 pt-2 border-t border-border/60">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-foreground/80">Harmonics:</span>
+                  <div className="flex items-center bg-muted/30 border border-border/70 rounded-md p-0.5 w-[175px]">
+                    {[1, 3, 5, 8, 10].map((count) => (
+                      <button
+                        key={count}
+                        type="button"
+                        onClick={() => setHarmonicOrdersCount(count)}
+                        className={`flex-1 py-0.5 text-[11px] font-mono font-medium rounded text-center transition-all cursor-pointer border ${harmonicOrdersCount === count
+                          ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
+                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                          }`}
+                      >
+                        {count}X
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
               {/* Time Window Zoom */}
-              <div className="space-y-1.5 pt-2 border-t border-border/50">
-                <span className="text-[9px] uppercase tracking-wider font-bold text-muted-foreground block">
-                  Time Domain Range
+              <div className="space-y-2 pt-2 border-t border-border/60">
+                <span className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground block">
+                  Time Domain Window
                 </span>
-                <div className="flex items-center gap-1">
-                  <div className="flex-1 flex items-center bg-muted/20 border border-border/60 rounded px-1.5 py-0.5">
-                    <span className="text-[8.5px] text-muted-foreground mr-1">Start:</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="flex items-center bg-muted/30 border border-border/70 rounded-md px-2 py-1 focus-within:border-sky-500/60">
+                    <span className="text-xs text-muted-foreground font-mono mr-1.5">T0:</span>
                     <input
                       type="text"
                       value={manualStartSec}
                       onChange={(e) => setManualStartSec(e.target.value)}
                       placeholder="0.00"
-                      className="w-full bg-transparent text-[9.5px] font-mono focus:outline-none"
+                      className="w-full bg-transparent text-xs font-mono focus:outline-none text-foreground"
                     />
-                    <span className="text-[8.5px] text-muted-foreground">s</span>
+                    <span className="text-[11px] text-muted-foreground font-mono">s</span>
                   </div>
-                  <div className="flex-1 flex items-center bg-muted/20 border border-border/60 rounded px-1.5 py-0.5">
-                    <span className="text-[8.5px] text-muted-foreground mr-1">End:</span>
+                  <div className="flex items-center bg-muted/30 border border-border/70 rounded-md px-2 py-1 focus-within:border-sky-500/60">
+                    <span className="text-xs text-muted-foreground font-mono mr-1.5">T1:</span>
                     <input
                       type="text"
                       value={manualEndSec}
                       onChange={(e) => setManualEndSec(e.target.value)}
                       placeholder="1.00"
-                      className="w-full bg-transparent text-[9.5px] font-mono focus:outline-none"
+                      className="w-full bg-transparent text-xs font-mono focus:outline-none text-foreground"
                     />
-                    <span className="text-[8.5px] text-muted-foreground">s</span>
+                    <span className="text-[11px] text-muted-foreground font-mono">s</span>
                   </div>
                 </div>
-                <div className="flex items-center gap-1 pt-0.5">
+                <div className="flex items-center gap-2 pt-0.5">
                   <button
                     type="button"
                     onClick={handleApplyManualZoom}
-                    className="flex-1 py-1 rounded bg-sky-500/10 border border-sky-500/30 text-sky-400 hover:bg-sky-500/20 text-[9.5px] font-medium text-center cursor-pointer transition-colors"
+                    className="flex-1 py-1.5 rounded-md bg-sky-500/15 border border-sky-500/40 text-sky-400 hover:bg-sky-500/25 text-xs font-semibold text-center cursor-pointer transition-colors shadow-xs"
                   >
-                    Apply Range
+                    Apply Window
                   </button>
                   <button
                     type="button"
                     onClick={handleResetTimeZoom}
-                    className="px-2 py-1 rounded border border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40 text-[9.5px] font-medium text-center cursor-pointer transition-colors"
+                    className="px-3 py-1.5 rounded-md border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted/50 text-xs font-medium text-center cursor-pointer transition-colors"
                   >
-                    Reset Full
+                    Reset
                   </button>
                 </div>
               </div>

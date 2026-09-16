@@ -236,9 +236,15 @@ export const AppContent: React.FC = () => {
       />
 
         {/* Main Workspace Area (Each section hosts its own top toolbar) */}
-        <div className="flex-1 flex flex-col h-full overflow-hidden">
+        <div className={`flex-1 flex flex-col h-full overflow-hidden ${
+          activeNav === "vibration" ? "bg-background" : "bg-white dark:bg-background"
+        }`}>
           {/* Main Content */}
-          <main className={`flex-1 ${activeNav === "vibration" ? "overflow-hidden p-2" : "overflow-y-auto px-4 py-3"}`}>
+          <main className={`flex-1 ${
+            activeNav === "vibration"
+              ? "overflow-hidden p-2"
+              : "overflow-y-auto px-4 py-3 bg-white dark:bg-background"
+          }`}>
           {activeNav === "config" && (
             <ConfigurationPage
               machines={machines}

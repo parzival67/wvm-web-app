@@ -56,22 +56,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <TooltipProvider delayDuration={150}>
       <aside
-        className={`flex flex-col border-r border-zinc-800 bg-[#09090b] text-zinc-200 transition-all duration-200 ease-in-out select-none relative z-30 ${
+        className={`flex flex-col border-r border-[#262626] bg-[#0a0a0a] text-neutral-200 transition-all duration-200 ease-in-out select-none relative z-30 ${
           collapsed ? "w-14" : "w-60"
         } h-screen`}
       >
         {/* Brand Header */}
-        <div className="flex h-12 items-center px-3 border-b border-zinc-800/80 justify-between">
+        <div className="flex h-12 items-center px-3 border-b border-[#262626] justify-between">
           <div className="flex items-center gap-2 overflow-hidden">
-            <div className="h-7 w-7 min-w-[1.75rem] rounded-[3px] bg-sky-600 flex items-center justify-center text-white shadow-xs">
+            <div className="h-7 w-7 min-w-[1.75rem] rounded-[3px] bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shadow-xs">
               <Cpu className="h-3.5 w-3.5" />
             </div>
             {!collapsed && (
               <div className="flex flex-col truncate">
-                <span className="text-xs font-bold tracking-tight leading-none text-zinc-100">
+                <span className="text-xs font-bold tracking-tight leading-none text-neutral-100">
                   WVM Platform
                 </span>
-                <span className="text-[9px] text-zinc-400 font-mono mt-0.5">
+                <span className="text-[9px] text-neutral-400 font-mono mt-0.5">
                   Condition Monitoring
                 </span>
               </div>
@@ -82,7 +82,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             variant="ghost"
             size="icon"
             onClick={onToggle}
-            className="h-6 w-6 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/60 shrink-0 rounded-[2px]"
+            className="h-6 w-6 text-neutral-400 hover:text-neutral-100 hover:bg-[#1a1a1a] shrink-0 rounded-[2px] cursor-pointer"
             title={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
           >
             {collapsed ? (
@@ -103,13 +103,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 key={item.id}
                 onClick={() => onSelectNav(item.id)}
-                className={`w-full flex items-center gap-2.5 rounded-[3px] px-2 py-1.5 text-xs font-medium transition-colors text-left ${
+                className={`w-full flex items-center gap-2.5 rounded-[3px] px-2 py-1.5 text-xs font-medium transition-colors text-left cursor-pointer ${
                   isActive
-                    ? "bg-sky-500/15 text-sky-400 font-semibold border border-sky-500/25"
-                    : "text-zinc-400 hover:bg-zinc-900/90 hover:text-zinc-100"
+                    ? "bg-sky-500/15 text-sky-400 font-semibold border border-sky-500/30"
+                    : "text-neutral-400 hover:bg-[#181818] hover:text-neutral-200 border border-transparent"
                 } ${collapsed ? "justify-center px-0" : ""}`}
               >
-                <Icon className={`h-3.5 w-3.5 shrink-0 ${isActive ? "text-sky-400" : "text-zinc-400"}`} />
+                <Icon className={`h-3.5 w-3.5 shrink-0 ${isActive ? "text-sky-400" : "text-neutral-400"}`} />
                 {!collapsed && (
                   <span className="truncate flex-1">{item.label}</span>
                 )}
@@ -120,9 +120,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               return (
                 <Tooltip key={item.id}>
                   <TooltipTrigger asChild>{navBtn}</TooltipTrigger>
-                  <TooltipContent side="right" className="flex flex-col gap-0.5 rounded-[3px] p-2 text-xs bg-zinc-900 text-zinc-100 border border-zinc-800 shadow-md">
-                    <p className="font-semibold text-xs">{item.label}</p>
-                    <p className="text-[10px] text-zinc-400">{item.description}</p>
+                  <TooltipContent side="right" className="flex flex-col gap-0.5 rounded-[3px] p-2 text-xs bg-[#181818] text-neutral-100 border border-[#333333] shadow-lg">
+                    <p className="font-semibold text-xs text-neutral-100">{item.label}</p>
+                    <p className="text-[10px] text-neutral-400">{item.description}</p>
                   </TooltipContent>
                 </Tooltip>
               )
@@ -133,12 +133,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </nav>
 
         {/* Footer Area: Theme Toggle */}
-        <div className="border-t border-zinc-800/80 p-2">
+        <div className="border-t border-[#262626] p-2">
           <Button
             variant="ghost"
             size={collapsed ? "icon" : "default"}
             onClick={toggleTheme}
-            className={`w-full h-7 text-xs font-normal rounded-[3px] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/60 ${
+            className={`w-full h-7 text-xs font-normal rounded-[3px] text-neutral-400 hover:text-neutral-100 hover:bg-[#181818] cursor-pointer ${
               collapsed ? "px-0" : "justify-start gap-2"
             }`}
           >
