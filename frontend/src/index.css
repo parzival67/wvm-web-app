@@ -35,9 +35,11 @@
     --ring: 199 89% 48%;
 
     --radius: 0.25rem;
+    color-scheme: light;
   }
 
   .dark {
+    color-scheme: dark;
     --background: 224 71.4% 4.1%;
     --foreground: 210 40% 98%;
 
@@ -83,6 +85,25 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     letter-spacing: normal;
+  }
+
+  /* Dark mode native dropdown styling */
+  .dark select,
+  html.dark select {
+    color-scheme: dark;
+    background-color: hsl(var(--card));
+    color: hsl(var(--foreground));
+  }
+
+  select option {
+    background-color: #ffffff;
+    color: #0f172a;
+  }
+
+  .dark select option,
+  html.dark select option {
+    background-color: #0b0f19;
+    color: #f1f5f9;
   }
 
   code,

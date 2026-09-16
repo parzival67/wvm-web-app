@@ -81,6 +81,8 @@ def downsample_spectrum(freqs: np.ndarray, magnitudes: np.ndarray, max_points: i
     return np.array(out_freqs, dtype=float), np.array(out_mags, dtype=float)
 
 
+import scipy.signal.windows as sp_windows
+
 def compute_fft_plot_internal(
     db: Session,
     checkpoint_id: int,
@@ -88,7 +90,10 @@ def compute_fft_plot_internal(
     max_points: int = 2000,
     freq_min: float = 0.0,
     freq_max: Optional[float] = None,
-    unit: str = "accel"
+    unit: str = "accel",
+    window: str = "hann",
+    hp_cutoff: float = 2.0,
+    amp_scale: str = "linear"
 ) -> dict:
     if not isinstance(max_points, int):
         max_points = 2000
@@ -96,6 +101,8 @@ def compute_fft_plot_internal(
         freq_min = 0.0
     if not isinstance(unit, str):
         unit = "accel"
+    if not isinstance(hp_cutoff, (int, float)):
+        hp_cutoff = 2.0
 
     samples, sample_rate = fetch_axis_samples(db, checkpoint_id, axis)
     n = len(samples)
@@ -108,9 +115,22 @@ def compute_fft_plot_internal(
     # DC bias removal
     signal_centered = samples - np.mean(samples)
 
-    # Window function: Hann window with coherent gain normalization
-    win = np.hanning(n)
+    # Window function selection with coherent gain normalization
+    win_name = (window or "hann").lower().strip()
+    if win_name in ("hamming", "hamm"):
+        win = np.hamming(n)
+    elif win_name in ("flattop", "flat_top", "flat"):
+        win = sp_windows.flattop(n)
+    elif win_name in ("blackman", "black"):
+        win = np.blackman(n)
+    elif win_name in ("rectangular", "rect", "uniform", "none"):
+        win = np.ones(n, dtype=np.float64)
+    else:
+        win = np.hanning(n)
+
     win_corr = float(np.sum(win) / n)
+    if win_corr == 0:
+        win_corr = 1.0
     x_win = signal_centered * win
 
     # Real FFT
@@ -123,12 +143,13 @@ def compute_fft_plot_internal(
         mag_g_peak[0] /= 2.0  # DC bin
 
     nyquist = sample_rate / 2.0
-    if freq_max is None or not isinstance(freq_max, (int, float)) or freq_max > nyquist:
-        freq_max = nyquist
+    max_limit = min(nyquist, 10000.0)
+    if freq_max is None or not isinstance(freq_max, (int, float)) or freq_max > max_limit:
+        freq_max = max_limit
     if freq_min < 0:
         freq_min = 0.0
     if freq_max <= freq_min:
-        freq_max = nyquist
+        freq_max = max_limit
 
     # Unit Conversion:
     # 1 g = 9806.65 mm/s^2
@@ -138,20 +159,30 @@ def compute_fft_plot_internal(
     if norm_unit in ("vel", "velocity", "mm/s", "mm/s rms"):
         # Velocity RMS = (g_peak * 9806.65 / 2*pi*f) / sqrt(2)
         magnitudes_full = (mag_g_peak * 9806.65 / two_pi_f) / np.sqrt(2.0)
-        magnitudes_full[freqs_full < 2.0] = 0.0  # Filter sub-synchronous DC drift below 2Hz
+        if hp_cutoff > 0:
+            magnitudes_full[freqs_full < hp_cutoff] = 0.0
         effective_unit = "vel"
-        calculated_rms = float(np.sqrt(np.sum(np.square(magnitudes_full[freqs_full >= 2.0])))) if len(magnitudes_full) else rms_g
+        valid_mags = magnitudes_full[freqs_full >= max(hp_cutoff, 0.5)]
+        calculated_rms = float(np.sqrt(np.sum(np.square(valid_mags)))) if len(valid_mags) else rms_g
     elif norm_unit in ("disp", "displacement", "um", "microns"):
         # Displacement Peak-to-Peak (microns) = 2.0 * (g_peak * 9806.65 * 1000 / (2*pi*f)^2)
         magnitudes_full = 2.0 * (mag_g_peak * 9806.65 * 1000.0 / (two_pi_f ** 2))
-        magnitudes_full[freqs_full < 2.0] = 0.0
+        if hp_cutoff > 0:
+            magnitudes_full[freqs_full < hp_cutoff] = 0.0
         effective_unit = "disp"
-        calculated_rms = float(np.max(magnitudes_full)) if len(magnitudes_full) else rms_g
+        valid_mags = magnitudes_full[freqs_full >= max(hp_cutoff, 0.5)]
+        calculated_rms = float(np.max(valid_mags)) if len(valid_mags) else rms_g
     else:
         # Default Acceleration in g Peak
         magnitudes_full = mag_g_peak
+        if hp_cutoff > 0:
+            magnitudes_full[freqs_full < hp_cutoff] = 0.0
         effective_unit = "accel"
         calculated_rms = rms_g
+
+    # Amplitude scaling (linear vs dB)
+    if (amp_scale or "").lower() == "db":
+        magnitudes_full = 20.0 * np.log10(np.maximum(magnitudes_full, 1e-6))
 
     # Filter by frequency boundaries
     mask = (freqs_full >= freq_min) & (freqs_full <= freq_max)
@@ -225,6 +256,9 @@ def get_fft_plot_data(
     freq_min: float = Query(0.0, ge=0, description="Minimum frequency (Hz)"),
     freq_max: Optional[float] = Query(None, gt=0, description="Maximum frequency (Hz); defaults to Nyquist"),
     unit: str = Query("accel", description="Unit type: accel (g), vel (mm/s), or disp (um)"),
+    window: str = Query("hann", description="Window function: hann, hamming, flattop, blackman, rectangular"),
+    hp_cutoff: float = Query(2.0, ge=0, description="High-pass filter cutoff (Hz)"),
+    amp_scale: str = Query("linear", description="Amplitude scale: linear or db"),
     db: Session = Depends(get_db),
 ):
     """
@@ -243,6 +277,9 @@ def get_fft_plot_data(
             freq_min=freq_min,
             freq_max=freq_max,
             unit=unit,
+            window=window,
+            hp_cutoff=hp_cutoff,
+            amp_scale=amp_scale,
         )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -258,6 +295,9 @@ def get_recent_base_fft_plot(
     freq_min: float = Query(0.0, ge=0, description="Minimum frequency (Hz)"),
     freq_max: Optional[float] = Query(None, gt=0, description="Maximum frequency (Hz); defaults to Nyquist"),
     unit: str = Query("accel", description="Unit type: accel, vel, or disp"),
+    window: str = Query("hann", description="Window function: hann, hamming, flattop, blackman, rectangular"),
+    hp_cutoff: float = Query(2.0, ge=0, description="High-pass filter cutoff (Hz)"),
+    amp_scale: str = Query("linear", description="Amplitude scale: linear or db"),
     db: Session = Depends(get_db),
 ):
     """
@@ -289,6 +329,9 @@ def get_recent_base_fft_plot(
             freq_min=freq_min,
             freq_max=freq_max,
             unit=unit,
+            window=window,
+            hp_cutoff=hp_cutoff,
+            amp_scale=amp_scale,
         )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))

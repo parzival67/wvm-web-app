@@ -48,11 +48,11 @@ class Checkpoint(Base):
     __tablename__ = 'checkpoint'
 
     id = Column(Integer, primary_key=True, index=True)
-    master_id = Column(Integer, ForeignKey('master_table.id'), nullable=False)
-    start = Column(DateTime, nullable=True)
+    master_id = Column(Integer, ForeignKey('master_table.id'), nullable=False, index=True)
+    start = Column(DateTime, nullable=True, index=True)
     end = Column(DateTime, nullable=True)
     duration = Column(Float, nullable=True)
-    is_base = Column(Boolean, default=False)
+    is_base = Column(Boolean, default=False, index=True)
     axis = Column(String(10), nullable=True)
     accel_rms = Column(Float, nullable=True)
     accel_peak = Column(Float, nullable=True)

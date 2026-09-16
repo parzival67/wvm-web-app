@@ -235,10 +235,10 @@ export const AppContent: React.FC = () => {
         onSelectNav={(id) => navigate(id as NavSection)}
       />
 
-      {/* Main Workspace Area (Each section hosts its own top toolbar) */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden">
-        {/* Scrollable Main Content */}
-        <main className="flex-1 overflow-y-auto px-4 py-3">
+        {/* Main Workspace Area (Each section hosts its own top toolbar) */}
+        <div className="flex-1 flex flex-col h-full overflow-hidden">
+          {/* Main Content */}
+          <main className={`flex-1 ${activeNav === "vibration" ? "overflow-hidden p-2" : "overflow-y-auto px-4 py-3"}`}>
           {activeNav === "config" && (
             <ConfigurationPage
               machines={machines}

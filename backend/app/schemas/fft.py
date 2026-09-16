@@ -27,9 +27,15 @@ class TimeDomainPlotResponse(BaseModel):
     point_count: int
     timestamps: List[str]
     values: List[float]
+    times: Optional[List[float]] = None
     sample_rate: Optional[float] = 26666.666
     rms: Optional[float] = None
     peak: Optional[float] = None
     p2p: Optional[float] = None
     crest_factor: Optional[float] = None
     kurtosis: Optional[float] = None
+    total_session_duration: Optional[float] = None
+    zoom_start_sec: Optional[float] = None
+    zoom_end_sec: Optional[float] = None
+    is_zoomed: Optional[bool] = False
+    is_raw_resolution: Optional[bool] = False

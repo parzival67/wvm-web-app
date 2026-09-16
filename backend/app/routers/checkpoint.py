@@ -21,8 +21,10 @@ def create_checkpoint(checkpoint: CheckpointCreate, db: Session = Depends(get_db
 def get_checkpoints(
     master_id: Optional[int] = Query(None, description="Filter by master_table ID"),
     machine_id: Optional[int] = Query(None, description="Filter by machine ID"),
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: Optional[int] = Query(None, ge=1, le=10000, description="Max rows to fetch, None for all"),
+    start_time: Optional[str] = Query(None, description="ISO start datetime"),
+    end_time: Optional[str] = Query(None, description="ISO end datetime"),
     db: Session = Depends(get_db)
 ):
     query = db.query(CheckpointModel)
@@ -32,7 +34,17 @@ def get_checkpoints(
         query = query.join(MasterTableModel, CheckpointModel.master_id == MasterTableModel.id)\
                      .filter(MasterTableModel.machine_id == machine_id)
                      
-    return query.order_by(CheckpointModel.id.desc()).offset(skip).limit(limit).all()
+    if start_time:
+        query = query.filter(CheckpointModel.start >= start_time)
+    if end_time:
+        query = query.filter(CheckpointModel.start <= end_time)
+                     
+    query = query.order_by(CheckpointModel.start.desc())
+    if skip > 0:
+        query = query.offset(skip)
+    if limit is not None:
+        query = query.limit(limit)
+    return query.all()
 
 
 @router.get("/base/recent", response_model=Checkpoint)

@@ -123,12 +123,18 @@ export interface TimeDomainPlotResponse {
   point_count: number
   timestamps: string[]
   values: number[]
+  times?: number[]
   sample_rate?: number
   rms?: number | null
   peak?: number | null
   p2p?: number | null
   crest_factor?: number | null
   kurtosis?: number | null
+  total_session_duration?: number
+  zoom_start_sec?: number
+  zoom_end_sec?: number
+  is_zoomed?: boolean
+  is_raw_resolution?: boolean
 }
 
 export interface CheckpointBrief {
@@ -559,10 +565,21 @@ export const api = {
     axis = "z",
     maxPoints = 2000,
     freqMin = 0,
-    freqMax?: number,
-    unit = "accel"
+    freqMax = 10000,
+    unit = "accel",
+    window = "hann",
+    hpCutoff = 2.0,
+    ampScale = "linear"
   ): Promise<FftPlotResponse> => {
-    const params: Record<string, any> = { axis, max_points: maxPoints, freq_min: freqMin, unit }
+    const params: Record<string, any> = {
+      axis,
+      max_points: maxPoints,
+      freq_min: freqMin,
+      unit,
+      window,
+      hp_cutoff: hpCutoff,
+      amp_scale: ampScale,
+    }
     if (freqMax != null && freqMax > 0) params.freq_max = freqMax
     const res = await apiClient.get<FftPlotResponse>(`/vibration/fft-plot/${checkpointId}`, { params })
     return res.data
@@ -573,10 +590,21 @@ export const api = {
     axis = "z",
     maxPoints = 2000,
     freqMin = 0,
-    freqMax?: number,
-    unit = "accel"
+    freqMax = 10000,
+    unit = "accel",
+    window = "hann",
+    hpCutoff = 2.0,
+    ampScale = "linear"
   ): Promise<FftPlotResponse> => {
-    const params: Record<string, any> = { axis, max_points: maxPoints, freq_min: freqMin, unit }
+    const params: Record<string, any> = {
+      axis,
+      max_points: maxPoints,
+      freq_min: freqMin,
+      unit,
+      window,
+      hp_cutoff: hpCutoff,
+      amp_scale: ampScale,
+    }
     if (freqMax != null && freqMax > 0) params.freq_max = freqMax
     const res = await apiClient.get<FftPlotResponse>(`/vibration/fft-plot/recent-base/${masterId}`, { params })
     return res.data
@@ -585,10 +613,15 @@ export const api = {
   getTimeDomainPlot: async (
     checkpointId: number,
     axis = "z",
-    maxPoints = 2000
+    maxPoints = 2500,
+    startSec?: number,
+    endSec?: number
   ): Promise<TimeDomainPlotResponse> => {
+    const params: Record<string, any> = { axis, max_points: maxPoints }
+    if (startSec != null) params.start_sec = startSec
+    if (endSec != null) params.end_sec = endSec
     const res = await apiClient.get<TimeDomainPlotResponse>(`/timedomain/plot/${checkpointId}`, {
-      params: { axis, max_points: maxPoints },
+      params,
     })
     return res.data
   },
@@ -596,10 +629,15 @@ export const api = {
   getRecentBaseTimeDomainPlot: async (
     masterId: number,
     axis = "z",
-    maxPoints = 2000
+    maxPoints = 2500,
+    startSec?: number,
+    endSec?: number
   ): Promise<TimeDomainPlotResponse> => {
+    const params: Record<string, any> = { axis, max_points: maxPoints }
+    if (startSec != null) params.start_sec = startSec
+    if (endSec != null) params.end_sec = endSec
     const res = await apiClient.get<TimeDomainPlotResponse>(`/timedomain/plot/recent-base/${masterId}`, {
-      params: { axis, max_points: maxPoints },
+      params,
     })
     return res.data
   },
@@ -629,10 +667,21 @@ export const api = {
     return res.data
   },
 
-  getCheckpoints: async (masterId?: number, machineId?: number): Promise<Checkpoint[]> => {
+  getCheckpoints: async (
+    masterId?: number,
+    machineId?: number,
+    limit?: number,
+    skip?: number,
+    startTime?: string,
+    endTime?: string
+  ): Promise<Checkpoint[]> => {
     const params: Record<string, any> = {}
     if (masterId != null) params.master_id = masterId
     if (machineId != null) params.machine_id = machineId
+    if (limit != null) params.limit = limit
+    if (skip != null) params.skip = skip
+    if (startTime) params.start_time = startTime
+    if (endTime) params.end_time = endTime
     const res = await apiClient.get<Checkpoint[]>("/checkpoint/", { params })
     return res.data
   },
