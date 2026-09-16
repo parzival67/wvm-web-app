@@ -33,6 +33,9 @@ export interface MasterTable {
   no_of_balls?: number | null
   angle?: number | null
   rpm?: number | null
+  sample_interval_sec?: number | null
+  sample_duration_sec?: number | null
+  measurement_axis?: string | null
 }
 
 export interface MasterTableCreate {
@@ -44,6 +47,26 @@ export interface MasterTableCreate {
   no_of_balls?: number
   angle?: number
   rpm?: number
+  sample_interval_sec?: number
+  sample_duration_sec?: number
+  measurement_axis?: string
+}
+
+export interface Checkpoint {
+  id: number
+  master_id: number
+  start?: string | null
+  end?: string | null
+  duration?: number | null
+  is_base?: boolean
+  axis?: string | null
+  accel_rms?: number | null
+  accel_peak?: number | null
+  accel_p2p?: number | null
+  crest_factor?: number | null
+  kurtosis?: number | null
+  velocity_rms?: number | null
+  iso_zone?: string | null
 }
 
 export interface BearingDefectResults {
@@ -73,6 +96,46 @@ export interface BearingDefectResults {
     }
     error?: string
   }>
+}
+
+export interface FftPlotResponse {
+  checkpoint_id: number
+  axis: string
+  sample_count: number
+  rms: number
+  dominant_frequency_hz: number
+  dominant_amplitude: number
+  sampling_rate_hz: number
+  freq_min: number
+  freq_max: number
+  max_points: number
+  point_count: number
+  frequencies: number[]
+  magnitudes: number[]
+  unit?: string
+  rpm?: number | null
+  defect_frequencies?: any
+}
+
+export interface TimeDomainPlotResponse {
+  checkpoint_id: number
+  axis: string
+  point_count: number
+  timestamps: string[]
+  values: number[]
+  sample_rate?: number
+  rms?: number | null
+  peak?: number | null
+  p2p?: number | null
+  crest_factor?: number | null
+  kurtosis?: number | null
+}
+
+export interface CheckpointBrief {
+  id: number
+  start: string | null
+  is_base: boolean
+  velocity_rms?: number | null
 }
 
 export interface DeviceNode {
@@ -111,6 +174,55 @@ export interface DeviceConfigPayload {
   sample_duration_s?: number
 }
 
+export interface OverviewParameter {
+  actual_parameter_name: string
+  internal_parameter_name: string
+  parameter_value: number
+  parameter_state: "OK" | "WARNING" | "CRITICAL" | string
+  unit: string
+  warning_limit: number
+  critical_limit: number
+  latest_update_time: string | null
+}
+
+export interface OverviewSensorItem {
+  master_id: number
+  device_id?: string | null
+  measurement_point?: string | null
+  rpm?: number | null
+  sensor_state: "OK" | "WARNING" | "CRITICAL" | "DISCONNECTED" | string
+  latest_checkpoint_id?: number | null
+  latest_timestamp?: string | null
+  iso_zone?: string | null
+  parameters: OverviewParameter[]
+}
+
+export interface OverviewMachineItem {
+  machine_id: number
+  machine_name: string
+  machine_state: "OK" | "WARNING" | "CRITICAL" | "DISCONNECTED" | string
+  make?: string | null
+  model?: string | null
+  type?: string | null
+  latest_timestamp?: string | null
+  parameters: OverviewParameter[]
+  latest_checkpoint_id?: number | null
+  device_id?: string | null
+  measurement_point?: string | null
+  rpm?: number | null
+  sensors?: OverviewSensorItem[]
+}
+
+export interface FactoryOverviewResponse {
+  total_machines: number
+  total_ok: number
+  total_warning: number
+  total_critical: number
+  total_disconnected: number
+  machines: OverviewMachineItem[]
+  timestamp?: string
+}
+
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api"
 
 const apiClient = axios.create({
@@ -118,32 +230,10 @@ const apiClient = axios.create({
   timeout: 5000,
 })
 
-// Initial Seed / Fallback state for offline testing
-let mockMachines: Machine[] = [
-  {
-    id: 1,
-    type: "CNC Milling 5-Axis",
-    make: "Makino",
-    model: "D500",
-    year_of_installation: 2021,
-    cnc_controller: "Fanuc 31i-B5",
-    remarks: "Machining Cell 1",
-  },
-]
+// Fallback state for offline testing
+let mockMachines: Machine[] = []
 
-let mockMasterTables: MasterTable[] = [
-  {
-    id: 1,
-    machine_id: 1,
-    device_id: "WVM_NODE_01",
-    measurement_point: "Spindle DE (Drive End)",
-    ball_circle_diameter: 8.5,
-    pitch_circle_diameter: 55.0,
-    no_of_balls: 12,
-    angle: 15.0,
-    rpm: 1500,
-  },
-]
+let mockMasterTables: MasterTable[] = []
 
 export function computeBearingDefectsLocally(params: {
   no_of_balls: number
@@ -189,11 +279,11 @@ export const api = {
   getMachines: async (): Promise<Machine[]> => {
     try {
       const res = await apiClient.get("/machine/")
-      if (Array.isArray(res.data) && res.data.length > 0) {
+      if (Array.isArray(res.data)) {
         mockMachines = res.data
         return res.data
       }
-      return mockMachines
+      return []
     } catch {
       return [...mockMachines]
     }
@@ -240,12 +330,10 @@ export const api = {
     try {
       const params = machineId ? { machine_id: machineId } : {}
       const res = await apiClient.get("/master-table/", { params })
-      if (Array.isArray(res.data) && res.data.length > 0) {
+      if (Array.isArray(res.data)) {
         return res.data
       }
-      return machineId
-        ? mockMasterTables.filter((m) => m.machine_id === machineId)
-        : mockMasterTables
+      return []
     } catch {
       return machineId
         ? mockMasterTables.filter((m) => m.machine_id === machineId)
@@ -448,6 +536,105 @@ export const api = {
         message: `Failed to dispatch command '${command}' to ${deviceId}.`,
       }
     }
+  },
+
+  getOverview: async (): Promise<FactoryOverviewResponse> => {
+    try {
+      const res = await apiClient.get<FactoryOverviewResponse>("/overview/")
+      return res.data
+    } catch {
+      return {
+        total_machines: 0,
+        total_ok: 0,
+        total_warning: 0,
+        total_critical: 0,
+        total_disconnected: 0,
+        machines: [],
+      }
+    }
+  },
+
+  getFftPlot: async (
+    checkpointId: number,
+    axis = "z",
+    maxPoints = 2000,
+    freqMin = 0,
+    freqMax?: number,
+    unit = "accel"
+  ): Promise<FftPlotResponse> => {
+    const params: Record<string, any> = { axis, max_points: maxPoints, freq_min: freqMin, unit }
+    if (freqMax != null && freqMax > 0) params.freq_max = freqMax
+    const res = await apiClient.get<FftPlotResponse>(`/vibration/fft-plot/${checkpointId}`, { params })
+    return res.data
+  },
+
+  getRecentBaseFftPlot: async (
+    masterId: number,
+    axis = "z",
+    maxPoints = 2000,
+    freqMin = 0,
+    freqMax?: number,
+    unit = "accel"
+  ): Promise<FftPlotResponse> => {
+    const params: Record<string, any> = { axis, max_points: maxPoints, freq_min: freqMin, unit }
+    if (freqMax != null && freqMax > 0) params.freq_max = freqMax
+    const res = await apiClient.get<FftPlotResponse>(`/vibration/fft-plot/recent-base/${masterId}`, { params })
+    return res.data
+  },
+
+  getTimeDomainPlot: async (
+    checkpointId: number,
+    axis = "z",
+    maxPoints = 2000
+  ): Promise<TimeDomainPlotResponse> => {
+    const res = await apiClient.get<TimeDomainPlotResponse>(`/timedomain/plot/${checkpointId}`, {
+      params: { axis, max_points: maxPoints },
+    })
+    return res.data
+  },
+
+  getRecentBaseTimeDomainPlot: async (
+    masterId: number,
+    axis = "z",
+    maxPoints = 2000
+  ): Promise<TimeDomainPlotResponse> => {
+    const res = await apiClient.get<TimeDomainPlotResponse>(`/timedomain/plot/recent-base/${masterId}`, {
+      params: { axis, max_points: maxPoints },
+    })
+    return res.data
+  },
+
+  getCheckpointsBrief: async (masterId?: number): Promise<CheckpointBrief[]> => {
+    const params: Record<string, any> = {}
+    if (masterId != null) params.master_id = masterId
+    const res = await apiClient.get<CheckpointBrief[]>("/checkpoint/brief", { params })
+    return res.data
+  },
+
+  getRecentBaseCheckpoint: async (masterId?: number): Promise<Checkpoint | null> => {
+    try {
+      const params: Record<string, any> = {}
+      if (masterId != null) params.master_id = masterId
+      const res = await apiClient.get<Checkpoint>("/checkpoint/base/recent", { params })
+      return res.data
+    } catch {
+      return null
+    }
+  },
+
+  setCheckpointBase: async (checkpointId: number, isBase = true): Promise<{ message: string; is_base: boolean }> => {
+    const res = await apiClient.post(`/checkpoint/${checkpointId}/set-base`, null, {
+      params: { is_base: isBase },
+    })
+    return res.data
+  },
+
+  getCheckpoints: async (masterId?: number, machineId?: number): Promise<Checkpoint[]> => {
+    const params: Record<string, any> = {}
+    if (masterId != null) params.master_id = masterId
+    if (machineId != null) params.machine_id = machineId
+    const res = await apiClient.get<Checkpoint[]>("/checkpoint/", { params })
+    return res.data
   },
 }
 

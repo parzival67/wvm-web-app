@@ -36,6 +36,9 @@ class MasterTable(Base):
     no_of_balls = Column(Integer, nullable=True)
     angle = Column(Float, nullable=True)
     rpm = Column(Float, nullable=True)
+    sample_interval_sec = Column(Integer, default=600, nullable=True)
+    sample_duration_sec = Column(Integer, default=5, nullable=True)
+    measurement_axis = Column(String(10), default="Z", nullable=True)
 
     # Relationships
     machine = relationship("Machine", back_populates="master_tables")
@@ -51,6 +54,14 @@ class Checkpoint(Base):
     end = Column(DateTime, nullable=True)
     duration = Column(Float, nullable=True)
     is_base = Column(Boolean, default=False)
+    axis = Column(String(10), nullable=True)
+    accel_rms = Column(Float, nullable=True)
+    accel_peak = Column(Float, nullable=True)
+    accel_p2p = Column(Float, nullable=True)
+    crest_factor = Column(Float, nullable=True)
+    kurtosis = Column(Float, nullable=True)
+    velocity_rms = Column(Float, nullable=True)
+    iso_zone = Column(String(10), nullable=True)
 
     # Relationships
     master_table = relationship("MasterTable", back_populates="checkpoints")

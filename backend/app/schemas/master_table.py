@@ -11,6 +11,9 @@ class MasterTableBase(BaseModel):
     no_of_balls: Optional[int] = None
     angle: Optional[float] = None
     rpm: Optional[float] = None
+    sample_interval_sec: Optional[int] = 600
+    sample_duration_sec: Optional[int] = 5
+    measurement_axis: Optional[str] = "Z"
 
 
 class MasterTableCreate(MasterTableBase):
@@ -26,8 +29,12 @@ class MasterTableUpdate(BaseModel):
     no_of_balls: Optional[int] = None
     angle: Optional[float] = None
     rpm: Optional[float] = None
+    sample_interval_sec: Optional[int] = None
+    sample_duration_sec: Optional[int] = None
+    measurement_axis: Optional[str] = None
 
 
 class MasterTable(MasterTableBase):
     id: int
     model_config = ConfigDict(from_attributes=True)
+

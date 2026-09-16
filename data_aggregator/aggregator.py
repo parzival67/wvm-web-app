@@ -96,6 +96,8 @@ class UDPStreamIngester:
         # 1-second rolling accumulation buffer (~26,624 samples)
         self.second_raw_int16 = []
         self.second_start_time: Optional[datetime] = None
+        # Entire-burst accumulation buffer for whole-sample metric calculation
+        self.session_samples: List[int] = []
 
     def start(self):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -125,38 +127,19 @@ class UDPStreamIngester:
                 pass
         if self.thread:
             self.thread.join(timeout=2.0)
-        logger.info(f"[{self.device_name}] Ingestion stopped. Flushed {self.records_flushed} trend records & {self.chunks_flushed} waveform chunks.")
+        logger.info(f"[{self.device_name}] Ingestion stopped. Captured {len(self.session_samples)} samples across {self.chunks_flushed} waveform chunks.")
 
     def _flush_second_block(self, conn, raw_int16_list: List[int], start_dt: datetime, axis: str, sensitivity: float):
         if not raw_int16_list:
             return
 
         raw_array = np.array(raw_int16_list, dtype=np.int16)
-        samples_g = raw_array * sensitivity
-        
-        # Compute Time-Domain & ISO 10816 Metrics
-        metrics = compute_time_domain_metrics(samples_g, SAMPLING_RATE)
         
         # Compress Raw int16 binary buffer with zlib
         compressed_bytes = zlib.compress(raw_array.tobytes(), level=4)
         
         try:
             with conn.cursor() as cur:
-                # Insert 1 Hz trend metric
-                sql_trend = """
-                    INSERT INTO trend_metric (
-                        checkpoint_id, timestamp, axis,
-                        accel_rms, accel_peak, accel_p2p,
-                        crest_factor, kurtosis, velocity_rms, iso_zone
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """
-                cur.execute(sql_trend, (
-                    self.checkpoint_id, start_dt, axis,
-                    metrics["accel_rms"], metrics["accel_peak"], metrics["accel_p2p"],
-                    metrics["crest_factor"], metrics["kurtosis"],
-                    metrics["velocity_rms"], metrics["iso_zone"]
-                ))
-                
                 # Insert compressed waveform chunk
                 sql_chunk = """
                     INSERT INTO waveform_chunk (
@@ -172,10 +155,11 @@ class UDPStreamIngester:
                 ))
                 
             conn.commit()
-            self.records_flushed += 1
             self.chunks_flushed += 1
             
             if self.broadcast_callback:
+                samples_g = raw_array * sensitivity
+                metrics = compute_time_domain_metrics(samples_g, SAMPLING_RATE)
                 self.broadcast_callback(self.device_name, {
                     "checkpoint_id": self.checkpoint_id,
                     "timestamp": start_dt.isoformat(),
@@ -237,6 +221,7 @@ class UDPStreamIngester:
                         self.second_start_time = packet_dt
                         
                     self.second_raw_int16.extend(raw_samples)
+                    self.session_samples.extend(raw_samples)
                     
                     # Accumulate 1 full second of samples (~26 packets)
                     if len(self.second_raw_int16) >= 26624:
@@ -251,18 +236,57 @@ class UDPStreamIngester:
                     logger.error(f"[{self.device_name}] Packet unpack error: {e}")
                     
             if self.second_raw_int16 and self.second_start_time:
-                self._flush_second_block(conn, self.second_raw_int16, self.second_start_time, self.axis or 'Z', self.sensitivity)
+                if len(self.second_raw_int16) >= 13000:
+                    self._flush_second_block(conn, self.second_raw_int16, self.second_start_time, self.axis or 'Z', self.sensitivity)
                 
         finally:
             if conn:
                 self.pool.putconn(conn)
 
 
+class PortPoolManager:
+    """
+    Manages a pool of UDP ports for concurrent, collision-free sensor streams.
+    Ensures every simultaneously streaming node binds to a unique UDP port.
+    """
+    def __init__(self, base_port: int = BASE_UDP_PORT, max_ports: int = 100):
+        self.base_port = base_port
+        self.max_ports = max_ports
+        self.allocated: Dict[str, int] = {}  # device_id -> leased_port
+        self.lock = threading.Lock()
+
+    def lease_port(self, device_id: str) -> int:
+        with self.lock:
+            if device_id in self.allocated:
+                return self.allocated[device_id]
+            used_ports = set(self.allocated.values())
+            for offset in range(self.max_ports):
+                candidate = self.base_port + offset
+                if candidate not in used_ports:
+                    self.allocated[device_id] = candidate
+                    logger.info(f"[PORT POOL] Leased UDP port {candidate} to node '{device_id}'")
+                    return candidate
+            logger.warning(f"[PORT POOL] Port pool exhausted (all {self.max_ports} ports in use). Reusing base port {self.base_port}.")
+            return self.base_port
+
+    def release_port(self, device_id: str) -> Optional[int]:
+        with self.lock:
+            port = self.allocated.pop(device_id, None)
+            if port:
+                logger.info(f"[PORT POOL] Released UDP port {port} from node '{device_id}'")
+            return port
+
+    def get_port(self, device_id: str) -> Optional[int]:
+        with self.lock:
+            return self.allocated.get(device_id)
+
+
 class VibrationDataAggregator:
     """
     Fleet Coordinator & Edge Automated Scheduler:
     - Subscribes to MQTT status telemetry.
-    - Automated 10-minute periodic burst scheduler (Single Axis, e.g. Z).
+    - Automated per-sensor periodic burst scheduler (Independent timers per sensor).
+    - Concurrent multi-node sampling with collision-free dynamic UDP ports.
     - Remote MQTT command proxy for Web Applications.
     """
     def __init__(
@@ -281,13 +305,20 @@ class VibrationDataAggregator:
         self.base_udp_port = base_udp_port
         self.passkey = passkey
         
-        # Scheduler parameters
+        # Default scheduler parameters (e.g. 10 mins = 600s, 5s burst, Z axis)
         self.interval_sec = interval_sec
         self.duration_sec = duration_sec
         self.axis = axis
         self.scheduler_enabled = scheduler_enabled
-        self.last_scheduled_run = 0.0
+        self.last_scheduled_run = time.time()
         
+        # Dynamic UDP port manager for simultaneous streams
+        self.port_manager = PortPoolManager(base_port=self.base_udp_port, max_ports=100)
+        
+        # Per-sensor schedule states: { device_id: { "last_run": float, "interval_sec": int, "duration_sec": int, "axis": str } }
+        self.device_schedules: Dict[str, Dict[str, Any]] = {}
+        self.schedules_lock = threading.Lock()
+
         self.active_streams: Dict[str, UDPStreamIngester] = {}
         self.streams_lock = threading.Lock()
         
@@ -315,7 +346,7 @@ class VibrationDataAggregator:
         if self._running:
             return
         self._running = True
-        logger.info(f"Starting Edge Aggregator Daemon (Scheduler: Every {self.interval_sec}s, Duration: {self.duration_sec}s, Axis: {self.axis})...")
+        logger.info(f"Starting Edge Aggregator Daemon (Per-Sensor Scheduler: Default {self.interval_sec}s, Duration: {self.duration_sec}s, Axis: {self.axis})...")
         
         try:
             self.mqtt_client.username_pw_set(MQTT_USER, self.passkey)
@@ -340,7 +371,8 @@ class VibrationDataAggregator:
         with self.streams_lock:
             for device_name, ingester in list(self.active_streams.items()):
                 ingester.stop()
-                self._close_checkpoint(ingester.checkpoint_id)
+                self._close_checkpoint(ingester)
+                self.port_manager.release_port(device_name)
             self.active_streams.clear()
             
         self.pool.closeall()
@@ -362,75 +394,153 @@ class VibrationDataAggregator:
             logger.error(f"Failed to dispatch command to {topic} (rc={res.rc})")
             return False
 
-    def trigger_scheduled_burst_for_device(self, device_id: str, ip: str, port: int = BASE_UDP_PORT):
-        """Executes a single-axis measurement burst on a node for the configured duration."""
+    def trigger_scheduled_burst_for_device(
+        self,
+        device_id: str,
+        ip: str,
+        port: Optional[int] = None,
+        duration_sec: Optional[int] = None,
+        axis: Optional[str] = None
+    ):
+        """Executes a single-axis measurement burst on a node on a dedicated, collision-free UDP port."""
+        if port is None:
+            port = self.port_manager.lease_port(device_id)
+        if duration_sec is None:
+            duration_sec = self.duration_sec
+        if axis is None:
+            axis = self.axis
+
         gateway_ip = detect_local_ip(ip)
-        logger.info(f"[SCHEDULER] Triggering {self.duration_sec}s burst on '{device_id}' (Axis: {self.axis}, Stream destination: {gateway_ip}:{port})...")
+        logger.info(f"[SCHEDULER] Triggering {duration_sec}s burst on '{device_id}' (Axis: {axis}, Port: {gateway_ip}:{port})...")
         
-        # 1. Set configured axis
-        self.send_command(device_id, f"SET_AXIS {self.axis}")
-        time.sleep(0.2)
-        
-        # 2. Start streaming
-        self.send_command(device_id, f"START {gateway_ip}:{port}")
-        
-        # 3. Wait for configured sample duration
-        time.sleep(self.duration_sec)
-        
-        # 4. Stop streaming
-        self.send_command(device_id, "STOP")
-        logger.info(f"[SCHEDULER] Completed {self.duration_sec}s burst on '{device_id}'.")
+        try:
+            # 1. Set configured axis
+            self.send_command(device_id, f"SET_AXIS {axis}")
+            time.sleep(0.2)
+            
+            # 2. Start streaming to dedicated port
+            self.send_command(device_id, f"START {gateway_ip}:{port}")
+            
+            # 3. Wait for configured sample duration
+            time.sleep(duration_sec)
+            
+            # 4. Stop streaming
+            self.send_command(device_id, "STOP")
+            logger.info(f"[SCHEDULER] Completed {duration_sec}s burst on '{device_id}'.")
+        except Exception as e:
+            logger.error(f"[SCHEDULER] Error during burst execution on '{device_id}': {e}")
 
     def trigger_all_nodes_now(self):
-        """Manually trigger immediate burst on all online nodes."""
+        """Manually trigger immediate burst on all online nodes simultaneously with dedicated UDP ports."""
         now = time.time()
         online_nodes = []
         with self.nodes_lock:
             for name, info in self.discovered_nodes.items():
                 if (now - info.get("last_seen", 0)) < 30.0:
-                    online_nodes.append((name, info.get("ip"), info.get("port", self.base_udp_port)))
+                    port = self.port_manager.lease_port(name)
+                    online_nodes.append((name, info.get("ip"), port))
                     
         for name, ip, port in online_nodes:
-            threading.Thread(target=self.trigger_scheduled_burst_for_device, args=(name, ip, port), daemon=True).start()
+            threading.Thread(
+                target=self.trigger_scheduled_burst_for_device,
+                args=(name, ip, port),
+                daemon=True,
+                name=f"burst_manual_{name}"
+            ).start()
 
     def get_scheduler_status(self) -> Dict[str, Any]:
         now = time.time()
-        next_run_in = max(0, int(self.interval_sec - (now - self.last_scheduled_run)))
+        per_device = {}
+        with self.schedules_lock:
+            for dev_id, s in self.device_schedules.items():
+                next_in = max(0, int(s["interval_sec"] - (now - s.get("last_run", 0))))
+                per_device[dev_id] = {
+                    "interval_seconds": s["interval_sec"],
+                    "duration_seconds": s["duration_sec"],
+                    "axis": s["axis"],
+                    "next_run_in_seconds": next_in,
+                    "leased_port": self.port_manager.get_port(dev_id)
+                }
         return {
             "enabled": self.scheduler_enabled,
-            "interval_seconds": self.interval_sec,
-            "interval_minutes": round(self.interval_sec / 60.0, 1),
-            "sample_duration_seconds": self.duration_sec,
-            "measurement_axis": self.axis,
-            "next_run_in_seconds": next_run_in,
-            "active_streams_count": len(self.active_streams)
+            "default_interval_seconds": self.interval_sec,
+            "default_sample_duration_seconds": self.duration_sec,
+            "default_axis": self.axis,
+            "active_streams_count": len(self.active_streams),
+            "allocated_ports": dict(self.port_manager.allocated),
+            "device_schedules": per_device
         }
 
     def _scheduler_loop(self):
-        """Automated 10-minute periodic scheduler loop."""
+        """Automated per-sensor periodic scheduler loop reading configured sensors from master_table."""
         time.sleep(5.0)  # Initial wait for network / broker stabilization
         while self._running:
             now = time.time()
-            if self.scheduler_enabled and (now - self.last_scheduled_run >= self.interval_sec):
-                self.last_scheduled_run = now
-                logger.info(f"[SCHEDULER] Running automated periodic measurement cycle (Interval: {self.interval_sec}s)...")
-                
-                online_nodes = []
-                with self.nodes_lock:
-                    for name, info in self.discovered_nodes.items():
-                        if (now - info.get("last_seen", 0)) < 30.0:
-                            online_nodes.append((name, info.get("ip"), info.get("port", self.base_udp_port)))
-                
-                if not online_nodes:
-                    logger.info("[SCHEDULER] No online nodes discovered for this cycle.")
-                else:
-                    for name, ip, port in online_nodes:
+            if self.scheduler_enabled:
+                # 1. Fetch registered sensors from master_table
+                registered_sensors = []
+                db = None
+                try:
+                    db = SessionLocal()
+                    registered_sensors = db.query(MasterTableModel).filter(
+                        MasterTableModel.device_id.isnot(None),
+                        MasterTableModel.device_id != ""
+                    ).all()
+                except Exception as e:
+                    logger.error(f"[SCHEDULER] DB error querying master_table: {e}")
+                finally:
+                    if db:
+                        db.close()
+
+                # 2. Iterate each configured sensor and evaluate its timer
+                for master in registered_sensors:
+                    dev_id = master.device_id.strip() if master.device_id else None
+                    if not dev_id:
+                        continue
+
+                    # Check online status from MQTT discovery
+                    dev_info = None
+                    with self.nodes_lock:
+                        info = self.discovered_nodes.get(dev_id)
+                        if info and (now - info.get("last_seen", 0)) < 30.0:
+                            dev_info = info
+
+                    if not dev_info:
+                        continue  # Skip offline nodes until they heartbeat
+
+                    # Check or initialize schedule for this sensor
+                    with self.schedules_lock:
+                        if dev_id not in self.device_schedules:
+                            self.device_schedules[dev_id] = {
+                                "last_run": 0.0,
+                                "interval_sec": getattr(master, "sample_interval_sec", None) or self.interval_sec,
+                                "duration_sec": getattr(master, "sample_duration_sec", None) or self.duration_sec,
+                                "axis": getattr(master, "measurement_axis", None) or self.axis,
+                            }
+                        sched = self.device_schedules[dev_id]
+
+                    # Trigger if interval elapsed and not currently streaming
+                    if now - sched["last_run"] >= sched["interval_sec"]:
+                        with self.streams_lock:
+                            if dev_id in self.active_streams:
+                                continue
+
+                        sched["last_run"] = now
+                        target_ip = dev_info.get("ip")
+                        target_port = self.port_manager.lease_port(dev_id)
+                        dur = sched["duration_sec"]
+                        ax = sched["axis"]
+
+                        logger.info(
+                            f"[SCHEDULER] Timer elapsed for '{dev_id}' (Every {sched['interval_sec']}s). Starting burst on port {target_port}..."
+                        )
                         threading.Thread(
                             target=self.trigger_scheduled_burst_for_device,
-                            args=(name, ip, port),
-                            daemon=True
+                            args=(dev_id, target_ip, target_port, dur, ax),
+                            daemon=True,
+                            name=f"burst_{dev_id}"
                         ).start()
-            
+
             time.sleep(2.0)
 
     def get_fleet_status(self) -> List[Dict[str, Any]]:
@@ -567,19 +677,47 @@ class VibrationDataAggregator:
             if ingester:
                 logger.info(f"Stopping ingestion stream for device '{device_name}'...")
                 ingester.stop()
-                self._close_checkpoint(ingester.checkpoint_id)
+                self._close_checkpoint(ingester)
+                self.port_manager.release_port(device_name)
 
-    def _close_checkpoint(self, checkpoint_id: int):
+    def _close_checkpoint(self, ingester: UDPStreamIngester):
+        checkpoint_id = ingester.checkpoint_id
         db = SessionLocal()
         try:
             checkpoint = db.query(CheckpointModel).filter(CheckpointModel.id == checkpoint_id).first()
             if checkpoint:
                 end_time = datetime.now()
                 checkpoint.end = end_time
-                if checkpoint.start:
-                    checkpoint.duration = (end_time - checkpoint.start).total_seconds()
-                db.commit()
-                logger.info(f"Finalized Checkpoint ID {checkpoint_id} (Duration: {checkpoint.duration:.1f}s)")
+                sample_count = len(ingester.session_samples)
+                if sample_count > 0:
+                    checkpoint.duration = round(float(sample_count / SAMPLING_RATE), 2)
+                    
+                    # Compute Time-Domain & ISO 10816 Metrics on the ENTIRE sample burst
+                    raw_array = np.array(ingester.session_samples, dtype=np.int16)
+                    samples_g = raw_array * ingester.sensitivity
+                    metrics = compute_time_domain_metrics(samples_g, SAMPLING_RATE)
+                    
+                    checkpoint.axis = ingester.axis or self.axis or 'Z'
+                    checkpoint.accel_rms = metrics.get("accel_rms")
+                    checkpoint.accel_peak = metrics.get("accel_peak")
+                    checkpoint.accel_p2p = metrics.get("accel_p2p")
+                    checkpoint.crest_factor = metrics.get("crest_factor")
+                    checkpoint.kurtosis = metrics.get("kurtosis")
+                    checkpoint.velocity_rms = metrics.get("velocity_rms")
+                    checkpoint.iso_zone = metrics.get("iso_zone")
+                    
+                    db.commit()
+                    logger.info(
+                        f"Finalized Checkpoint ID {checkpoint_id} on whole sample ({sample_count} pts, "
+                        f"{checkpoint.duration:.2f}s, Axis {checkpoint.axis}): "
+                        f"Accel RMS={checkpoint.accel_rms:.4f}g, Velocity RMS={checkpoint.velocity_rms:.2f}mm/s, ISO={checkpoint.iso_zone}"
+                    )
+                else:
+                    if checkpoint.start:
+                        checkpoint.duration = round((end_time - checkpoint.start).total_seconds(), 2)
+                    checkpoint.axis = ingester.axis or self.axis or 'Z'
+                    db.commit()
+                    logger.info(f"Finalized Checkpoint ID {checkpoint_id} (0 samples received)")
         except Exception as e:
             logger.error(f"Failed to close Checkpoint ID {checkpoint_id}: {e}")
         finally:
@@ -595,7 +733,8 @@ class VibrationDataAggregator:
                         logger.warning(f"Device '{name}' has had no packets for 30s. Cleaning up session.")
                         self.active_streams.pop(name)
                         ingester.stop()
-                        self._close_checkpoint(ingester.checkpoint_id)
+                        self._close_checkpoint(ingester)
+                        self.port_manager.release_port(name)
 
     def _broadcast_live_metric(self, device_name: str, payload: Dict[str, Any]):
         pass

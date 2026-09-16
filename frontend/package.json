@@ -27,7 +27,9 @@
     "lucide-react": "^1.46.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "tailwind-merge": "^3.7.0"
+    "react-router-dom": "^7.18.4",
+    "tailwind-merge": "^3.7.0",
+    "uplot": "^1.6.32"
   },
   "devDependencies": {
     "@types/node": "^24.13.4",

@@ -14,7 +14,9 @@ from app.routers import (
     analysis,
     defects,
     overview,
-    devices
+    devices,
+    vibration,
+    timedomain
 )
 
 app = FastAPI(
@@ -54,6 +56,8 @@ app.include_router(waveforms.router)
 app.include_router(analysis.router)
 app.include_router(defects.router)
 app.include_router(devices.router)
+app.include_router(vibration.router)
+app.include_router(timedomain.router)
 
 
 @app.get("/")

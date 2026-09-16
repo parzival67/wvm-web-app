@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useCallback } from "react"
+import React, { useState, useEffect, useCallback, useMemo } from "react"
 import { ThemeProvider } from "@/context/ThemeContext"
 import { Sidebar } from "@/components/layout/Sidebar"
-import { Header } from "@/components/layout/Header"
 import { ConfigurationPage } from "@/pages/ConfigurationPage"
-import { RoadmapPlaceholder } from "@/pages/RoadmapPlaceholder"
+import { FleetOverviewPage } from "@/pages/FleetOverviewPage"
+import { VibrationWorkstation } from "@/components/vibration/VibrationWorkstation"
 import { MachineModal } from "@/components/config/MachineModal"
 import { SensorModal } from "@/components/config/SensorModal"
 import {
@@ -14,13 +14,61 @@ import {
   MasterTableCreate,
 } from "@/services/api"
 
+export type NavSection = "config" | "fleet" | "vibration"
+
+interface NavState {
+  section: NavSection
+  machineId?: number
+  checkpointId?: number
+}
+
+function parseUrlRoute(): NavState {
+  // 1. Path segment (e.g. /vibration, /fleet, /config)
+  const pathPart = window.location.pathname.replace(/^\/+/, "").split("/")[0].toLowerCase()
+  // 2. Hash segment fallback (e.g. #vibration, #/vibration)
+  const hashPart = window.location.hash.replace(/^[#/]+/, "").split("?")[0].toLowerCase()
+
+  // 3. Query string (from search or hash)
+  const searchStr =
+    window.location.search ||
+    (window.location.hash.includes("?") ? window.location.hash.slice(window.location.hash.indexOf("?")) : "")
+  const searchParams = new URLSearchParams(searchStr)
+  const machineIdParam = searchParams.get("machineId")
+  const checkpointIdParam = searchParams.get("checkpointId")
+  const machineId = machineIdParam && !isNaN(Number(machineIdParam)) ? Number(machineIdParam) : undefined
+  const checkpointId = checkpointIdParam && !isNaN(Number(checkpointIdParam)) ? Number(checkpointIdParam) : undefined
+
+  if (pathPart === "vibration" || hashPart === "vibration") {
+    return { section: "vibration", machineId, checkpointId }
+  }
+  if (pathPart === "fleet" || hashPart === "fleet") {
+    return { section: "fleet", machineId, checkpointId }
+  }
+  if (pathPart === "config" || hashPart === "config") {
+    return { section: "config", machineId, checkpointId }
+  }
+
+  // 4. LocalStorage memory fallback
+  const saved = localStorage.getItem("wvm-active-nav") as NavSection
+  if (saved === "vibration" || saved === "fleet" || saved === "config") {
+    return { section: saved, machineId, checkpointId }
+  }
+
+  return { section: "config", machineId, checkpointId }
+}
+
 export const AppContent: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     return localStorage.getItem("wvm-sidebar-collapsed") === "true"
   })
-  const [activeNav, setActiveNav] = useState<string>("config")
+
+  // URL-driven persistent route state
+  const initialNav = useMemo(() => parseUrlRoute(), [])
+  const [activeNav, setActiveNav] = useState<NavSection>(initialNav.section)
+  const [diagMachineId, setDiagMachineId] = useState<number | undefined>(initialNav.machineId)
+  const [diagCheckpointId, setDiagCheckpointId] = useState<number | undefined>(initialNav.checkpointId)
   const [searchQuery, setSearchQuery] = useState<string>("")
-  const [backendOnline, setBackendOnline] = useState<boolean>(false)
+  const [, setBackendOnline] = useState<boolean>(false)
 
   // Data states
   const [machines, setMachines] = useState<Machine[]>([])
@@ -32,6 +80,62 @@ export const AppContent: React.FC = () => {
   const [sensorModalOpen, setSensorModalOpen] = useState<boolean>(false)
   const [editingSensor, setEditingSensor] = useState<MasterTable | null>(null)
   const [preselectedMachineId, setPreselectedMachineId] = useState<number | undefined>(undefined)
+
+  // Synchronized route navigation handler
+  const navigate = useCallback(
+    (section: NavSection, params?: { machineId?: number; checkpointId?: number }) => {
+      setActiveNav(section)
+      localStorage.setItem("wvm-active-nav", section)
+
+      const searchParams = new URLSearchParams()
+      if (params?.machineId != null) {
+        searchParams.set("machineId", String(params.machineId))
+        setDiagMachineId(params.machineId)
+      } else if (section !== "vibration") {
+        setDiagMachineId(undefined)
+      }
+
+      if (params?.checkpointId != null) {
+        searchParams.set("checkpointId", String(params.checkpointId))
+        setDiagCheckpointId(params.checkpointId)
+      } else if (section !== "vibration") {
+        setDiagCheckpointId(undefined)
+      }
+
+      const queryStr = searchParams.toString() ? `?${searchParams.toString()}` : ""
+      const targetUrl = `/${section}${queryStr}`
+
+      if (window.location.pathname + window.location.search !== targetUrl) {
+        window.history.pushState({ section, ...params }, "", targetUrl)
+      }
+    },
+    []
+  )
+
+  // Sync initial URL on mount if at root
+  useEffect(() => {
+    const searchParams = new URLSearchParams()
+    if (diagMachineId != null) searchParams.set("machineId", String(diagMachineId))
+    if (diagCheckpointId != null) searchParams.set("checkpointId", String(diagCheckpointId))
+    const queryStr = searchParams.toString() ? `?${searchParams.toString()}` : ""
+    const targetUrl = `/${activeNav}${queryStr}`
+    if (window.location.pathname + window.location.search !== targetUrl) {
+      window.history.replaceState({ section: activeNav }, "", targetUrl)
+    }
+  }, [activeNav, diagMachineId, diagCheckpointId])
+
+  // Listen to browser Back and Forward button events
+  useEffect(() => {
+    const handlePopState = () => {
+      const parsed = parseUrlRoute()
+      setActiveNav(parsed.section)
+      setDiagMachineId(parsed.machineId)
+      setDiagCheckpointId(parsed.checkpointId)
+    }
+
+    window.addEventListener("popstate", handlePopState)
+    return () => window.removeEventListener("popstate", handlePopState)
+  }, [])
 
   const toggleSidebar = () => {
     setSidebarCollapsed((prev) => {
@@ -128,21 +232,11 @@ export const AppContent: React.FC = () => {
         collapsed={sidebarCollapsed}
         onToggle={toggleSidebar}
         activeNav={activeNav}
-        onSelectNav={setActiveNav}
+        onSelectNav={(id) => navigate(id as NavSection)}
       />
 
-      {/* Main Workspace Area */}
+      {/* Main Workspace Area (Each section hosts its own top toolbar) */}
       <div className="flex-1 flex flex-col h-full overflow-hidden">
-        {/* Top Action Header (only for non-config pages; ConfigurationPage hosts its own single-row header) */}
-        {activeNav !== "config" && (
-          <Header
-            onAddMachine={handleOpenAddMachine}
-            onMapSensor={() => handleOpenAddSensor()}
-            searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
-          />
-        )}
-
         {/* Scrollable Main Content */}
         <main className="flex-1 overflow-y-auto px-4 py-3">
           {activeNav === "config" && (
@@ -162,30 +256,29 @@ export const AppContent: React.FC = () => {
           )}
 
           {activeNav === "fleet" && (
-            <RoadmapPlaceholder
-              title="Fleet Overview (Card View)"
-              subtitle="Card grid layout for all machines with integrated sensor telemetry feeds."
-              details={[
-                "Individual machine cards displaying status badges, model, and controllers.",
-                "Live sensor readings embedded directly inside each machine card (Velocity RMS, Peak Accel, Crest Factor).",
-                "ISO 10816 severity indicator ribbons on card borders.",
-                "Quick action to expand into deep vibration diagnostics.",
-              ]}
-              onBackToConfig={() => setActiveNav("config")}
+            <FleetOverviewPage
+              machines={machines}
+              masterTables={masterTables}
+              onNavigateToConfig={(machineId) => {
+                if (machineId) {
+                  const m = machines.find((x) => x.id === machineId)
+                  if (m) setSearchQuery(m.model || m.type || "")
+                }
+                navigate("config")
+              }}
+              onNavigateToDiagnostics={(machineId, checkpointId) => {
+                navigate("vibration", { machineId, checkpointId })
+              }}
             />
           )}
 
           {activeNav === "vibration" && (
-            <RoadmapPlaceholder
-              title="Scientific Vibration Diagnostics"
-              subtitle="Time-waveform and FFT spectrum workstation with harmonic cursors."
-              details={[
-                "Raw 26.6 kHz accelerometer waveform plotting.",
-                "Real-time FFT spectra with Hanning, Hamming, and Flattop windowing.",
-                "Automated defect markers (BPFO, BPFI, BSF, FTF) derived from bearing configuration.",
-                "ISO 10816 velocity severity band integration.",
-              ]}
-              onBackToConfig={() => setActiveNav("config")}
+            <VibrationWorkstation
+              machines={machines}
+              masterTables={masterTables}
+              initialMachineId={diagMachineId}
+              initialCheckpointId={diagCheckpointId}
+              onNavigateToFleet={() => navigate("fleet")}
             />
           )}
         </main>

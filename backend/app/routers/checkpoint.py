@@ -35,6 +35,70 @@ def get_checkpoints(
     return query.order_by(CheckpointModel.id.desc()).offset(skip).limit(limit).all()
 
 
+@router.get("/base/recent", response_model=Checkpoint)
+def get_recent_base_checkpoint(master_id: Optional[int] = None, db: Session = Depends(get_db)):
+    """
+    Returns the most recent checkpoint where is_base=True.
+    Optionally filter by master_id to scope to a specific machine configuration.
+    """
+    query = db.query(CheckpointModel).filter(CheckpointModel.is_base == True)
+    if master_id is not None:
+        query = query.filter(CheckpointModel.master_id == master_id)
+
+    checkpoint = query.order_by(CheckpointModel.start.desc()).first()
+    if not checkpoint:
+        detail = (
+            f"No base checkpoint found for master_id={master_id}"
+            if master_id is not None
+            else "No base checkpoint found"
+        )
+        raise HTTPException(status_code=404, detail=detail)
+    return checkpoint
+
+
+@router.get("/brief")
+def get_checkpoints_brief(master_id: Optional[int] = None, db: Session = Depends(get_db)):
+    """
+    Returns a list of checkpoints containing id, start, is_base, and velocity_rms.
+    Optionally filter by master_id.
+    """
+    query = db.query(CheckpointModel.id, CheckpointModel.start, CheckpointModel.is_base, CheckpointModel.velocity_rms)
+    if master_id is not None:
+        query = query.filter(CheckpointModel.master_id == master_id)
+    
+    results = query.order_by(CheckpointModel.start.desc()).all()
+    return [
+        {
+            "id": r.id, 
+            "start": r.start.isoformat() if r.start else None,
+            "is_base": bool(r.is_base),
+            "velocity_rms": r.velocity_rms
+        } 
+        for r in results
+    ]
+
+
+@router.post("/{checkpoint_id}/set-base")
+def set_checkpoint_base(checkpoint_id: int, is_base: bool = Query(True), db: Session = Depends(get_db)):
+    """
+    Designate or clear a checkpoint as the baseline for its measurement point.
+    """
+    checkpoint = db.query(CheckpointModel).filter(CheckpointModel.id == checkpoint_id).first()
+    if not checkpoint:
+        raise HTTPException(status_code=404, detail="Checkpoint not found")
+        
+    if is_base:
+        # Clear existing base for this master_id so only one base is active
+        db.query(CheckpointModel).filter(
+            CheckpointModel.master_id == checkpoint.master_id,
+            CheckpointModel.is_base == True
+        ).update({"is_base": False})
+        
+    checkpoint.is_base = is_base
+    db.commit()
+    return {"message": f"Checkpoint {checkpoint_id} base status set to {is_base}", "is_base": is_base}
+
+
 @router.get("/{checkpoint_id}", response_model=Checkpoint)
 def get_checkpoint(checkpoint_id: int, db: Session = Depends(get_db)):
     checkpoint = db.query(CheckpointModel).filter(CheckpointModel.id == checkpoint_id).first()

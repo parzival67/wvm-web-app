@@ -24,6 +24,7 @@ class SchedulerConfigRequest(BaseModel):
     enabled: Optional[bool] = None
 
 
+@router.get("", include_in_schema=False)
 @router.get("/")
 def list_fleet_devices() -> List[Dict[str, Any]]:
     """

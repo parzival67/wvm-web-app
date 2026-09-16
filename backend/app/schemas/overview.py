@@ -14,6 +14,18 @@ class ParameterState(BaseModel):
     latest_update_time: Optional[datetime] = None
 
 
+class OverviewSensor(BaseModel):
+    master_id: int
+    device_id: Optional[str] = None
+    measurement_point: Optional[str] = None
+    rpm: Optional[float] = None
+    sensor_state: str = "DISCONNECTED"  # "OK", "WARNING", "CRITICAL", "DISCONNECTED"
+    latest_checkpoint_id: Optional[int] = None
+    latest_timestamp: Optional[datetime] = None
+    iso_zone: Optional[str] = None
+    parameters: List[ParameterState] = []
+
+
 class OverviewMachine(BaseModel):
     machine_id: int
     machine_name: str
@@ -27,6 +39,7 @@ class OverviewMachine(BaseModel):
     device_id: Optional[str] = None
     measurement_point: Optional[str] = None
     rpm: Optional[float] = None
+    sensors: List[OverviewSensor] = []
 
 
 class OverviewResponse(BaseModel):

@@ -3,7 +3,7 @@ from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from app.db import get_db
-from app.models.models import Machine as MachineModel, MasterTable as MasterTableModel, Checkpoint as CheckpointModel, TrendMetric as TrendMetricModel
+from app.models.models import Machine as MachineModel, MasterTable as MasterTableModel, Checkpoint as CheckpointModel
 from app.schemas.overview import OverviewResponse, OverviewMachine, ParameterState
 
 router = APIRouter(prefix="/overview", tags=["overview"])
@@ -14,7 +14,7 @@ router = APIRouter(prefix="/overview", tags=["overview"])
 def get_factory_overview(db: Session = Depends(get_db)):
     """
     Get aggregated overview of all machines for the 3D Isometric View (without line grouping).
-    Calculates live state (OK, WARNING, CRITICAL, DISCONNECTED) from latest 1 Hz vibration metrics and ISO 10816.
+    Calculates live state (OK, WARNING, CRITICAL, DISCONNECTED) from latest checkpoint vibration metrics and ISO 10816.
     """
     machines = db.query(MachineModel).order_by(MachineModel.id.asc()).all()
     
@@ -25,124 +25,181 @@ def get_factory_overview(db: Session = Depends(get_db)):
     total_disconnected = 0
     
     for idx, machine in enumerate(machines):
-        master = db.query(MasterTableModel).filter(MasterTableModel.machine_id == machine.id).first()
-        latest_checkpoint = None
-        latest_trend = None
+        masters = db.query(MasterTableModel).filter(
+            MasterTableModel.machine_id == machine.id
+        ).order_by(MasterTableModel.id.asc()).all()
         
-        if master:
-            latest_checkpoint = db.query(CheckpointModel).filter(CheckpointModel.master_id == master.id)\
-                                  .order_by(CheckpointModel.id.desc()).first()
-            if latest_checkpoint:
-                latest_trend = db.query(TrendMetricModel).filter(TrendMetricModel.checkpoint_id == latest_checkpoint.id)\
-                                 .order_by(TrendMetricModel.timestamp.desc()).first()
-                                 
-        params = []
-        machine_state = "DISCONNECTED"
-        latest_ts = None
+        sensors = []
+        overall_machine_state = "DISCONNECTED"
+        latest_machine_ts = None
         
-        if latest_trend:
-            latest_ts = latest_trend.timestamp
+        for master in masters:
+            latest_checkpoint = db.query(CheckpointModel).filter(
+                CheckpointModel.master_id == master.id
+            ).order_by(CheckpointModel.id.desc()).first()
             
-            # 1. Velocity RMS (ISO 10816)
-            vel_state = "OK"
-            if latest_trend.velocity_rms > 4.5:
-                vel_state = "CRITICAL"
-            elif latest_trend.velocity_rms > 2.8:
-                vel_state = "WARNING"
+            params = []
+            sensor_state = "DISCONNECTED"
+            sensor_ts = None
+            
+            if latest_checkpoint and latest_checkpoint.accel_rms is not None:
+                sensor_ts = latest_checkpoint.end or latest_checkpoint.start
+                if latest_machine_ts is None or (sensor_ts and sensor_ts > latest_machine_ts):
+                    latest_machine_ts = sensor_ts
                 
-            params.append({
-                "actual_parameter_name": "Velocity RMS (ISO 10816)",
-                "internal_parameter_name": "velocity_rms",
-                "parameter_value": round(latest_trend.velocity_rms, 2),
-                "parameter_state": vel_state,
-                "unit": "mm/s",
-                "warning_limit": 2.8,
-                "critical_limit": 4.5,
-                "latest_update_time": latest_ts
-            })
-            
-            # 2. Accel Peak
-            pk_state = "OK"
-            if latest_trend.accel_peak > 8.0:
-                pk_state = "CRITICAL"
-            elif latest_trend.accel_peak > 4.5:
-                pk_state = "WARNING"
+                # 1. Velocity RMS (ISO 10816)
+                vel_val = latest_checkpoint.velocity_rms or 0.0
+                vel_state = "OK"
+                if vel_val > 4.5:
+                    vel_state = "CRITICAL"
+                elif vel_val > 2.8:
+                    vel_state = "WARNING"
+                    
+                params.append({
+                    "actual_parameter_name": "Velocity RMS (ISO 10816)",
+                    "internal_parameter_name": "velocity_rms",
+                    "parameter_value": round(vel_val, 2),
+                    "parameter_state": vel_state,
+                    "unit": "mm/s",
+                    "warning_limit": 2.8,
+                    "critical_limit": 4.5,
+                    "latest_update_time": sensor_ts
+                })
                 
-            params.append({
-                "actual_parameter_name": "Peak Acceleration",
-                "internal_parameter_name": "accel_peak",
-                "parameter_value": round(latest_trend.accel_peak, 2),
-                "parameter_state": pk_state,
-                "unit": "g",
-                "warning_limit": 4.5,
-                "critical_limit": 8.0,
-                "latest_update_time": latest_ts
-            })
-            
-            # 3. Kurtosis
-            kurt_state = "OK"
-            if latest_trend.kurtosis > 6.0:
-                kurt_state = "CRITICAL"
-            elif latest_trend.kurtosis > 4.0:
-                kurt_state = "WARNING"
+                # 2. Accel Peak
+                pk_val = latest_checkpoint.accel_peak or 0.0
+                pk_state = "OK"
+                if pk_val > 8.0:
+                    pk_state = "CRITICAL"
+                elif pk_val > 4.5:
+                    pk_state = "WARNING"
+                    
+                params.append({
+                    "actual_parameter_name": "Peak Acceleration",
+                    "internal_parameter_name": "accel_peak",
+                    "parameter_value": round(pk_val, 2),
+                    "parameter_state": pk_state,
+                    "unit": "g",
+                    "warning_limit": 4.5,
+                    "critical_limit": 8.0,
+                    "latest_update_time": sensor_ts
+                })
                 
-            params.append({
-                "actual_parameter_name": "Kurtosis",
-                "internal_parameter_name": "kurtosis",
-                "parameter_value": round(latest_trend.kurtosis, 2),
-                "parameter_state": kurt_state,
-                "unit": "factor",
-                "warning_limit": 4.0,
-                "critical_limit": 6.0,
-                "latest_update_time": latest_ts
-            })
-            
-            # 4. Accel RMS
-            params.append({
-                "actual_parameter_name": "Acceleration RMS",
-                "internal_parameter_name": "accel_rms",
-                "parameter_value": round(latest_trend.accel_rms, 3),
-                "parameter_state": "OK",
-                "unit": "g",
-                "warning_limit": 2.5,
-                "critical_limit": 5.0,
-                "latest_update_time": latest_ts
-            })
-            
-            states = [p["parameter_state"] for p in params]
-            if "CRITICAL" in states:
-                machine_state = "CRITICAL"
-            elif "WARNING" in states:
-                machine_state = "WARNING"
+                # 3. Kurtosis
+                kurt_val = latest_checkpoint.kurtosis or 0.0
+                kurt_state = "OK"
+                if kurt_val > 6.0:
+                    kurt_state = "CRITICAL"
+                elif kurt_val > 4.0:
+                    kurt_state = "WARNING"
+                    
+                params.append({
+                    "actual_parameter_name": "Kurtosis",
+                    "internal_parameter_name": "kurtosis",
+                    "parameter_value": round(kurt_val, 2),
+                    "parameter_state": kurt_state,
+                    "unit": "factor",
+                    "warning_limit": 4.0,
+                    "critical_limit": 6.0,
+                    "latest_update_time": sensor_ts
+                })
+                
+                # 4. Accel RMS
+                acc_rms = latest_checkpoint.accel_rms or 0.0
+                params.append({
+                    "actual_parameter_name": "Acceleration RMS",
+                    "internal_parameter_name": "accel_rms",
+                    "parameter_value": round(acc_rms, 3),
+                    "parameter_state": "OK",
+                    "unit": "g",
+                    "warning_limit": 2.5,
+                    "critical_limit": 5.0,
+                    "latest_update_time": sensor_ts
+                })
+                
+                # 5. Accel Peak-to-Peak
+                params.append({
+                    "actual_parameter_name": "Peak-to-Peak Acceleration",
+                    "internal_parameter_name": "accel_p2p",
+                    "parameter_value": round(latest_checkpoint.accel_p2p, 2) if latest_checkpoint.accel_p2p is not None else None,
+                    "parameter_state": "OK",
+                    "unit": "g",
+                    "warning_limit": None,
+                    "critical_limit": None,
+                    "latest_update_time": sensor_ts
+                })
+                
+                # 6. Crest Factor
+                params.append({
+                    "actual_parameter_name": "Crest Factor",
+                    "internal_parameter_name": "crest_factor",
+                    "parameter_value": round(latest_checkpoint.crest_factor, 2) if latest_checkpoint.crest_factor is not None else None,
+                    "parameter_state": "OK",
+                    "unit": "factor",
+                    "warning_limit": None,
+                    "critical_limit": None,
+                    "latest_update_time": sensor_ts
+                })
+                
+                states = [p["parameter_state"] for p in params]
+                if "CRITICAL" in states:
+                    sensor_state = "CRITICAL"
+                elif "WARNING" in states:
+                    sensor_state = "WARNING"
+                else:
+                    sensor_state = "OK"
             else:
-                machine_state = "OK"
-        else:
-            machine_state = "DISCONNECTED"
+                sensor_state = "DISCONNECTED"
+                
+            sensors.append({
+                "master_id": master.id,
+                "device_id": master.device_id,
+                "measurement_point": master.measurement_point or f"Point #{master.id}",
+                "rpm": master.rpm,
+                "sensor_state": sensor_state,
+                "latest_checkpoint_id": latest_checkpoint.id if latest_checkpoint else None,
+                "latest_timestamp": sensor_ts,
+                "iso_zone": latest_checkpoint.iso_zone if latest_checkpoint else None,
+                "parameters": params,
+            })
             
-        if machine_state == "OK":
+        # Overall machine state: worst-case among all sensors
+        sensor_states = [s["sensor_state"] for s in sensors]
+        if "CRITICAL" in sensor_states:
+            overall_machine_state = "CRITICAL"
+        elif "WARNING" in sensor_states:
+            overall_machine_state = "WARNING"
+        elif "OK" in sensor_states:
+            overall_machine_state = "OK"
+        else:
+            overall_machine_state = "DISCONNECTED"
+            
+        if overall_machine_state == "OK":
             total_ok += 1
-        elif machine_state == "WARNING":
+        elif overall_machine_state == "WARNING":
             total_warning += 1
-        elif machine_state == "CRITICAL":
+        elif overall_machine_state == "CRITICAL":
             total_critical += 1
         else:
             total_disconnected += 1
             
         m_name = machine.model or machine.type or f"Machine #{machine.id}"
+        first_sensor = sensors[0] if sensors else None
         
         machine_list.append({
             "machine_id": machine.id,
             "machine_name": m_name,
-            "machine_state": machine_state,
+            "machine_state": overall_machine_state,
             "make": machine.make,
             "model": machine.model,
             "type": machine.type,
-            "latest_timestamp": latest_ts,
-            "parameters": params,
-            "latest_checkpoint_id": latest_checkpoint.id if latest_checkpoint else None,
-            "device_id": master.device_id if master else None,
-            "measurement_point": master.measurement_point if master else None,
-            "rpm": master.rpm if master else None
+            "latest_timestamp": latest_machine_ts,
+            "parameters": first_sensor["parameters"] if first_sensor else [],
+            "latest_checkpoint_id": first_sensor["latest_checkpoint_id"] if first_sensor else None,
+            "device_id": first_sensor["device_id"] if first_sensor else None,
+            "measurement_point": first_sensor["measurement_point"] if first_sensor else None,
+            "rpm": first_sensor["rpm"] if first_sensor else None,
+            "sensors": sensors,
         })
         
     return {

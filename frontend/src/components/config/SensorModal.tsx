@@ -35,6 +35,7 @@ import {
   Cpu,
   RotateCw,
   WifiOff,
+  Clock,
 } from "lucide-react"
 
 interface SensorModalProps {
@@ -150,6 +151,11 @@ export const SensorModal: React.FC<SensorModalProps> = ({
   const [contactAngle, setContactAngle] = useState<number>(0.0)
   const [rpm, setRpm] = useState<number>(1480)
 
+  // Sampling schedule parameters
+  const [sampleIntervalSec, setSampleIntervalSec] = useState<number>(initialData?.sample_interval_sec || 600)
+  const [sampleDurationSec, setSampleDurationSec] = useState<number>(initialData?.sample_duration_sec || 5)
+  const [measurementAxis, setMeasurementAxis] = useState<string>(initialData?.measurement_axis || "Z")
+
   const [submitting, setSubmitting] = useState(false)
 
   // Load available (unmapped) devices when modal opens
@@ -162,9 +168,16 @@ export const SensorModal: React.FC<SensorModalProps> = ({
   const loadAvailableDevices = async () => {
     try {
       const devs = await api.getAvailableDevices(initialData?.id)
+      if (initialData?.device_id && !devs.some((d) => d.device_id === initialData.device_id)) {
+        devs.unshift({
+          device_id: initialData.device_id,
+          state: "OFFLINE",
+          ip: "",
+          rssi: 0,
+          battery_v: 0,
+        })
+      }
       setAvailableDevices(devs)
-      // If editing and current device is not in the available list, it should be added
-      // (the backend handles this via exclude_sensor_id)
     } catch (err) {
       console.error("Failed to load available devices:", err)
     }
@@ -180,6 +193,15 @@ export const SensorModal: React.FC<SensorModalProps> = ({
 
       // After discovery, reload available (unmapped) devices
       const devs = await api.getAvailableDevices(initialData?.id)
+      if (initialData?.device_id && !devs.some((d) => d.device_id === initialData.device_id)) {
+        devs.unshift({
+          device_id: initialData.device_id,
+          state: "OFFLINE",
+          ip: "",
+          rssi: 0,
+          battery_v: 0,
+        })
+      }
       setAvailableDevices(devs)
       setScanDone(true)
     } catch (err) {
@@ -256,6 +278,9 @@ export const SensorModal: React.FC<SensorModalProps> = ({
 
       setTestResult(null)
       setScanDone(false)
+      setSampleIntervalSec(initialData.sample_interval_sec || 600)
+      setSampleDurationSec(initialData.sample_duration_sec || 5)
+      setMeasurementAxis(initialData.measurement_axis || "Z")
     } else {
       setMachineId(preselectedMachineId || (machines[0]?.id ?? 1))
       setDeviceId("")
@@ -271,6 +296,9 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       setRpm(1480)
       setTestResult(null)
       setScanDone(false)
+      setSampleIntervalSec(600)
+      setSampleDurationSec(5)
+      setMeasurementAxis("Z")
     }
   }, [initialData, preselectedMachineId, isOpen, machines])
 
@@ -309,6 +337,9 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       pitch_circle_diameter: Number(pitchDiameter),
       angle: Number(contactAngle),
       rpm: Number(rpm),
+      sample_interval_sec: Number(sampleIntervalSec),
+      sample_duration_sec: Number(sampleDurationSec),
+      measurement_axis: measurementAxis,
     }
 
     try {
@@ -319,31 +350,29 @@ export const SensorModal: React.FC<SensorModalProps> = ({
     }
   }
 
-  const selectedNodeObj = availableDevices.find((d) => d.device_id === deviceId)
-
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-[900px] p-0 overflow-hidden rounded-md border bg-background shadow-lg">
+      <DialogContent className="sm:max-w-[880px] p-0 overflow-hidden rounded-lg border bg-background shadow-lg">
         {/* Title Header */}
-        <DialogHeader className="px-4 py-3 bg-muted/60 border-b">
-          <DialogTitle className="text-xs font-bold tracking-wide text-foreground flex items-center justify-between">
+        <DialogHeader className="px-5 py-3.5 bg-muted/40 border-b">
+          <DialogTitle className="text-xs font-bold tracking-wider text-foreground flex items-center justify-between uppercase">
             <div className="flex items-center gap-2">
-              <div className="h-5 w-5 rounded bg-background border flex items-center justify-center text-muted-foreground">
-                <Radio className="h-3 w-3" />
+              <div className="h-6 w-6 rounded bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
+                <Radio className="h-3.5 w-3.5" />
               </div>
-              <span className="uppercase">{initialData ? "Edit Sensor Mapping" : "Map Sensor Node to Machine"}</span>
+              <span>{initialData ? "Edit Sensor Mapping" : "Map Sensor Node to Machine"}</span>
             </div>
           </DialogTitle>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="p-4 space-y-3">
+        <form onSubmit={handleSubmit} className="p-4 space-y-3.5">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-start">
 
             {/* ===== LEFT COLUMN: Checkpoint Target & Bearing Geometry ===== */}
             <div className="space-y-3">
               {/* CARD 1: Checkpoint Target */}
-              <div className="rounded-md border bg-card overflow-hidden">
-                <div className="bg-muted/50 px-3 py-1.5 border-b flex items-center justify-between">
+              <div className="rounded-lg border bg-card overflow-hidden">
+                <div className="bg-muted/40 px-3.5 py-2 border-b flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
                     <Cpu className="h-3.5 w-3.5 text-muted-foreground" />
                     <span className="text-xs font-semibold text-foreground">1. Checkpoint Target</span>
@@ -351,14 +380,14 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                   <span className="text-[10px] text-muted-foreground font-mono">Location</span>
                 </div>
 
-                <div className="p-3 space-y-2.5">
-                  <div className="space-y-1">
-                    <Label className="text-[11px] font-semibold text-foreground">Target Machine</Label>
+                <div className="p-3.5 space-y-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-foreground">Target Machine</Label>
                     <Select
                       value={String(machineId)}
                       onValueChange={(val) => setMachineId(Number(val))}
                     >
-                      <SelectTrigger className="h-7 text-xs rounded-[3px]">
+                      <SelectTrigger className="h-8 text-xs rounded-md shadow-none bg-background px-3">
                         <SelectValue placeholder="Select target machine" />
                       </SelectTrigger>
                       <SelectContent>
@@ -371,10 +400,10 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                     </Select>
                   </div>
 
-                  <div className="space-y-1">
-                    <Label className="text-[11px] font-semibold text-foreground">Measurement Point</Label>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-foreground">Measurement Point</Label>
                     <Select value={selectedPoint} onValueChange={setSelectedPoint}>
-                      <SelectTrigger className="h-7 text-xs rounded-[3px]">
+                      <SelectTrigger className="h-8 text-xs rounded-md shadow-none bg-background px-3">
                         <SelectValue placeholder="Select measurement point" />
                       </SelectTrigger>
                       <SelectContent>
@@ -386,21 +415,26 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                       </SelectContent>
                     </Select>
                     {selectedPoint === "Custom / Other" && (
-                      <Input
-                        placeholder="e.g. Spindle DE - Upper Bearing"
-                        value={customPoint}
-                        onChange={(e) => setCustomPoint(e.target.value)}
-                        required
-                        className="h-7 text-xs rounded-[3px] mt-1"
-                      />
+                      <div className="space-y-1 pt-1">
+                        <Label className="text-[11px] font-medium text-muted-foreground">
+                          Custom Measurement Point Name
+                        </Label>
+                        <Input
+                          placeholder="e.g. Spindle DE - Upper Bearing"
+                          value={customPoint}
+                          onChange={(e) => setCustomPoint(e.target.value)}
+                          required
+                          className="h-8 text-xs rounded-md shadow-none bg-background px-3"
+                        />
+                      </div>
                     )}
                   </div>
                 </div>
               </div>
 
               {/* CARD 2: Bearing Geometry & Defect Frequencies */}
-              <div className="rounded-md border bg-card overflow-hidden">
-                <div className="bg-muted/50 px-3 py-1.5 border-b flex items-center justify-between">
+              <div className="rounded-lg border bg-card overflow-hidden">
+                <div className="bg-muted/40 px-3.5 py-2 border-b flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
                     <RotateCw className="h-3.5 w-3.5 text-muted-foreground" />
                     <span className="text-xs font-semibold text-foreground">2. Bearing Geometry &amp; Defect Frequencies</span>
@@ -410,14 +444,14 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                   </span>
                 </div>
 
-                <div className="p-3 space-y-2.5">
-                  <div className="space-y-1">
-                    <Label className="text-[11px] font-semibold text-foreground">Bearing Preset Catalog</Label>
+                <div className="p-3.5 space-y-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-foreground">Bearing Preset Catalog</Label>
                     <Select
                       value={selectedBearingPreset}
                       onValueChange={handleBearingPresetChange}
                     >
-                      <SelectTrigger className="h-7 text-xs rounded-[3px]">
+                      <SelectTrigger className="h-8 text-xs rounded-md shadow-none bg-background px-3">
                         <SelectValue placeholder="Choose standard bearing preset" />
                       </SelectTrigger>
                       <SelectContent>
@@ -433,9 +467,9 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                     </Select>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <div className="space-y-0.5">
-                      <Label className="text-[10px] text-muted-foreground">Balls (N)</Label>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-muted-foreground">Balls (N)</Label>
                       <Input
                         type="number"
                         min="1"
@@ -446,12 +480,12 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                           setSelectedBearingPreset("Custom / Other")
                         }}
                         required
-                        className="h-6 text-xs font-mono rounded-[3px] px-1.5"
+                        className="h-8 text-xs font-mono rounded-md shadow-none bg-background px-2.5"
                       />
                     </div>
 
-                    <div className="space-y-0.5">
-                      <Label className="text-[10px] text-muted-foreground">Ball d (mm)</Label>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-muted-foreground">Ball d (mm)</Label>
                       <Input
                         type="number"
                         step="0.01"
@@ -461,12 +495,12 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                           setSelectedBearingPreset("Custom / Other")
                         }}
                         required
-                        className="h-6 text-xs font-mono rounded-[3px] px-1.5"
+                        className="h-8 text-xs font-mono rounded-md shadow-none bg-background px-2.5"
                       />
                     </div>
 
-                    <div className="space-y-0.5">
-                      <Label className="text-[10px] text-muted-foreground">Pitch D (mm)</Label>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-muted-foreground">Pitch D (mm)</Label>
                       <Input
                         type="number"
                         step="0.01"
@@ -476,14 +510,14 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                           setSelectedBearingPreset("Custom / Other")
                         }}
                         required
-                        className="h-6 text-xs font-mono rounded-[3px] px-1.5"
+                        className="h-8 text-xs font-mono rounded-md shadow-none bg-background px-2.5"
                       />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <div className="space-y-0.5">
-                      <Label className="text-[10px] text-muted-foreground">Contact Angle θ (°)</Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-muted-foreground">Contact Angle θ (°)</Label>
                       <Input
                         type="number"
                         step="0.1"
@@ -495,19 +529,19 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                           setSelectedBearingPreset("Custom / Other")
                         }}
                         required
-                        className="h-6 text-xs font-mono rounded-[3px] px-1.5"
+                        className="h-8 text-xs font-mono rounded-md shadow-none bg-background px-2.5"
                       />
                     </div>
 
-                    <div className="space-y-0.5">
-                      <Label className="text-[10px] text-muted-foreground">Speed (RPM)</Label>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-muted-foreground">Speed (RPM)</Label>
                       <Input
                         type="number"
                         step="1"
                         value={rpm}
                         onChange={(e) => setRpm(parseInt(e.target.value) || 0)}
                         required
-                        className="h-6 text-xs font-mono rounded-[3px] px-1.5"
+                        className="h-8 text-xs font-mono rounded-md shadow-none bg-background px-2.5"
                       />
                     </div>
                   </div>
@@ -516,11 +550,11 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                   {liveDefects && (
                     <div className="pt-2 border-t space-y-1.5">
                       <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-                        Characteristic Defect Orders & Frequencies
+                        Characteristic Defect Orders &amp; Frequencies
                       </div>
 
                       <div className="grid grid-cols-4 gap-1.5 font-mono text-center">
-                        <div className="p-1.5 rounded bg-muted/50 border">
+                        <div className="p-1.5 rounded-md bg-muted/40 border">
                           <span className="text-muted-foreground block text-[9px] font-semibold">BPFO</span>
                           <span className="font-bold text-foreground text-[11px]">
                             {liveDefects.bpfo_orders.toFixed(2)}X
@@ -530,7 +564,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                           </span>
                         </div>
 
-                        <div className="p-1.5 rounded bg-muted/50 border">
+                        <div className="p-1.5 rounded-md bg-muted/40 border">
                           <span className="text-muted-foreground block text-[9px] font-semibold">BPFI</span>
                           <span className="font-bold text-foreground text-[11px]">
                             {liveDefects.bpfi_orders.toFixed(2)}X
@@ -540,7 +574,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                           </span>
                         </div>
 
-                        <div className="p-1.5 rounded bg-muted/50 border">
+                        <div className="p-1.5 rounded-md bg-muted/40 border">
                           <span className="text-muted-foreground block text-[9px] font-semibold">BSF</span>
                           <span className="font-bold text-foreground text-[11px]">
                             {liveDefects.bsf_orders.toFixed(2)}X
@@ -550,7 +584,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                           </span>
                         </div>
 
-                        <div className="p-1.5 rounded bg-muted/50 border">
+                        <div className="p-1.5 rounded-md bg-muted/40 border">
                           <span className="text-muted-foreground block text-[9px] font-semibold">FTF</span>
                           <span className="font-bold text-foreground text-[11px]">
                             {liveDefects.ftf_orders.toFixed(2)}X
@@ -568,195 +602,250 @@ export const SensorModal: React.FC<SensorModalProps> = ({
 
             {/* ===== RIGHT COLUMN: Device Discovery & Node Binding ===== */}
             <div className="space-y-3">
-              <div className="rounded-md border bg-card overflow-hidden">
-                <div className="bg-muted/50 px-3 py-1.5 border-b flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <Radio className="h-3.5 w-3.5 text-muted-foreground" />
-                    <span className="text-xs font-semibold text-foreground">3. Sensor Node Discovery</span>
+              <div className="rounded-lg border bg-card overflow-hidden">
+                <div className="bg-muted/40 px-3.5 py-2 border-b flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Radio className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <span className="text-xs font-semibold text-foreground whitespace-nowrap">
+                      3. Sensor Node Discovery
+                    </span>
                   </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleScanDiscovery}
-                    disabled={scanning}
-                    className="h-5 px-1.5 text-[10px] gap-1 rounded-[2px]"
-                  >
-                    <RefreshCw className={`h-2.5 w-2.5 ${scanning ? "animate-spin" : ""}`} />
-                    <span>{scanning ? "Scanning..." : "Scan Fleet"}</span>
-                  </Button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {(scanDone || availableDevices.length > 0 || mqttConnected !== null) && (
+                      <span className="text-[10px] flex items-center gap-1 font-medium text-muted-foreground whitespace-nowrap shrink-0">
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full shrink-0 ${mqttConnected === false ? "bg-amber-500" : "bg-emerald-500"
+                            }`}
+                        />
+                        <span>
+                          {mqttConnected === false
+                            ? "MQTT offline"
+                            : `MQTT • ${availableDevices.length} node${availableDevices.length !== 1 ? "s" : ""}`}
+                        </span>
+                      </span>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleScanDiscovery}
+                      disabled={scanning}
+                      className="h-6 px-2 text-[10px] gap-1 rounded-md shadow-none shrink-0"
+                    >
+                      <RefreshCw className={`h-2.5 w-2.5 ${scanning ? "animate-spin" : ""}`} />
+                      <span className="whitespace-nowrap">{scanning ? "Scanning..." : "Scan Fleet"}</span>
+                    </Button>
+                  </div>
                 </div>
 
-                <div className="p-3 space-y-2.5">
-                  {/* MQTT connection status */}
-                  {scanDone && (
-                    <div className={`px-2 py-1 rounded-[3px] text-[10px] flex items-center gap-1.5 border ${mqttConnected
-                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
-                      : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30"
-                      }`}>
-                      {mqttConnected ? (
-                        <>
-                          <Wifi className="h-2.5 w-2.5 shrink-0" />
-                          <span>MQTT connected — {availableDevices.length} available node{availableDevices.length !== 1 ? "s" : ""} found</span>
-                        </>
-                      ) : (
-                        <>
-                          <WifiOff className="h-2.5 w-2.5 shrink-0" />
-                          <span>MQTT broker offline - no nodes discovered</span>
-                        </>
-                      )}
-                    </div>
-                  )}
-
+                <div className="p-3.5 space-y-3">
                   {/* Discovered available nodes list */}
-                  <div className="space-y-1">
-
+                  <div className="space-y-1.5">
                     {availableDevices.length === 0 && !scanning ? (
-                      <div className="py-4 text-center text-[11px] text-muted-foreground border rounded-[3px] bg-muted/20">
-                        <WifiOff className="h-4 w-4 mx-auto mb-1 opacity-40" />
-                        {scanDone
-                          ? "No available nodes found. All nodes may be mapped or MQTT broker is offline."
-                          : "Click \"Scan Fleet\" to discover sensor nodes on the network."
-                        }
+                      <div className="py-6 px-3 text-center text-xs text-muted-foreground border rounded-md bg-muted/20">
+                        <WifiOff className="h-5 w-5 mx-auto mb-1.5 opacity-40" />
+                        <p className="font-medium text-foreground">No available nodes found</p>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          {scanDone
+                            ? "All nodes may already be mapped, or MQTT broker is waiting for heartbeat."
+                            : "Click \"Scan Fleet\" to discover active wireless sensor nodes."
+                          }
+                        </p>
                       </div>
                     ) : scanning ? (
-                      <div className="py-4 text-center text-[11px] text-muted-foreground border rounded-[3px] bg-muted/20">
-                        <RefreshCw className="h-4 w-4 mx-auto mb-1 animate-spin opacity-40" />
-                        Scanning MQTT network for sensor nodes...
+                      <div className="py-6 px-3 text-center text-xs text-muted-foreground border rounded-md bg-muted/20">
+                        <RefreshCw className="h-5 w-5 mx-auto mb-1.5 animate-spin opacity-50 text-primary" />
+                        Scanning MQTT broker for wireless nodes...
                       </div>
                     ) : (
-                      <div className="space-y-1 max-h-[200px] overflow-y-auto">
+                      <div className="space-y-1.5 max-h-[150px] overflow-y-auto pr-0.5">
                         {availableDevices.map((dev) => {
                           const isSelected = deviceId === dev.device_id
                           const isOnline = dev.state === "ONLINE" || dev.state === "STREAMING" || (dev as any).online === true
                           return (
-                            <button
+                            <div
                               key={dev.device_id}
-                              type="button"
                               onClick={() => {
-                                setDeviceId(dev.device_id)
-                                setTestResult(null)
+                                if (isSelected) {
+                                  setDeviceId("")
+                                  setTestResult(null)
+                                } else {
+                                  setDeviceId(dev.device_id)
+                                  setTestResult(null)
+                                }
                               }}
-                              className={`w-full text-left px-2.5 py-1.5 rounded-[3px] border transition-colors cursor-pointer flex items-center justify-between gap-2 ${isSelected
-                                ? "bg-primary/10 border-primary/40 ring-1 ring-primary/20"
-                                : "bg-card hover:bg-muted/40 border-border/60"
+                              className={`w-full p-2.5 rounded-md border transition-all cursor-pointer flex flex-col gap-2 ${isSelected
+                                ? "bg-primary/5 border-primary ring-1 ring-primary/25 shadow-none"
+                                : "bg-card hover:bg-muted/40 border-border/70 shadow-none"
                                 }`}
                             >
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span className={`relative flex h-2 w-2 shrink-0`}>
-                                  {isOnline ? (
-                                    <>
-                                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-                                    </>
-                                  ) : (
-                                    <span className="relative inline-flex rounded-full h-2 w-2 bg-zinc-400" />
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="relative flex h-2 w-2 shrink-0">
+                                    {isOnline ? (
+                                      <>
+                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                                        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                                      </>
+                                    ) : (
+                                      <span className="relative inline-flex rounded-full h-2 w-2 bg-zinc-400" />
+                                    )}
+                                  </span>
+                                  <span className="font-mono text-xs font-bold text-foreground truncate">
+                                    {dev.device_id}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {dev.ip && (
+                                    <span className="text-[11px] font-mono text-muted-foreground">
+                                      {dev.ip}
+                                    </span>
                                   )}
-                                </span>
-                                <span className="font-mono text-xs font-semibold text-foreground truncate">
-                                  {dev.device_id}
-                                </span>
+                                  {dev.rssi != null && dev.rssi !== 0 && (
+                                    <span className="flex items-center gap-1 text-[10px] text-muted-foreground font-mono">
+                                      <Wifi className="h-2.5 w-2.5" />
+                                      {dev.rssi} dBm
+                                    </span>
+                                  )}
+                                </div>
                               </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                {dev.ip && (
-                                  <span className="text-[10px] font-mono text-muted-foreground">
-                                    {dev.ip}
-                                  </span>
-                                )}
-                                {dev.rssi != null && dev.rssi !== 0 && (
-                                  <span className="flex items-center gap-0.5 text-[10px] text-muted-foreground">
-                                    <Wifi className="h-2.5 w-2.5" />
-                                    {dev.rssi}
-                                  </span>
-                                )}
-                                {isSelected && (
-                                  <CheckCircle2 className="h-3 w-3 text-primary shrink-0" />
-                                )}
-                              </div>
-                            </button>
+
+                              {/* Ping status next to Test Ping only */}
+                              {isSelected && (
+                                <div className="pt-2 border-t border-border/50 flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    {testResult && (
+                                      testResult.status === "connected" ? (
+                                        <div className="flex items-center gap-1.5 text-[10px] text-emerald-600 dark:text-emerald-400 font-medium truncate">
+                                          <CheckCircle2 className="h-3 w-3 shrink-0" />
+                                          <span>Online</span>
+                                          {testResult.latency_ms > 0 && (
+                                            <span className="font-mono text-muted-foreground">({testResult.latency_ms}ms)</span>
+                                          )}
+                                          {testResult.rssi !== 0 && (
+                                            <span className="font-mono text-muted-foreground">{testResult.rssi}dBm</span>
+                                          )}
+                                          {testResult.battery_v > 0 && (
+                                            <span className="font-mono text-muted-foreground">{testResult.battery_v}V</span>
+                                          )}
+                                        </div>
+                                      ) : (
+                                        <div className="flex items-center gap-1 text-[10px] text-destructive font-medium truncate">
+                                          <AlertCircle className="h-3 w-3 shrink-0" />
+                                          <span>Ping failed (unreachable)</span>
+                                        </div>
+                                      )
+                                    )}
+                                  </div>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      handleTestConnection()
+                                    }}
+                                    disabled={testingConnection}
+                                    className="h-6 px-2 text-[10px] gap-1.5 rounded shadow-none shrink-0"
+                                  >
+                                    <Wifi className={`h-2.5 w-2.5 ${testingConnection ? "animate-pulse text-primary" : ""}`} />
+                                    <span>{testingConnection ? "Pinging..." : "Test Ping"}</span>
+                                  </Button>
+                                </div>
+                              )}
+                            </div>
                           )
                         })}
                       </div>
                     )}
                   </div>
+                </div>
+              </div>
 
-                  {/* Selected node info & Test Ping */}
-                  {deviceId && (
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t">
-                      <div className="flex items-center gap-2 text-[10px] font-mono min-w-0">
-                        <span className="text-foreground font-medium truncate">
-                          Selected: {deviceId}
-                        </span>
-                        {selectedNodeObj?.ip && (
-                          <span className="text-muted-foreground shrink-0">
-                            ({selectedNodeObj.ip})
-                          </span>
-                        )}
-                      </div>
+              {/* CARD 4: Sampling Schedule & Edge Automation */}
+              <div className="rounded-lg border bg-card overflow-hidden">
+                <div className="bg-muted/40 px-3.5 py-2 border-b flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span className="text-xs font-semibold text-foreground">4. Automated Sampling Schedule</span>
+                  </div>
+                </div>
 
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={handleTestConnection}
-                        disabled={testingConnection || !deviceId}
-                        className="h-6 px-2 text-[10px] gap-1 rounded-[2px] shrink-0"
+                <div className="p-3.5 space-y-2.5">
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-muted-foreground">Interval</Label>
+                      <Select
+                        value={String(sampleIntervalSec)}
+                        onValueChange={(val) => setSampleIntervalSec(Number(val))}
                       >
-                        <Wifi className={`h-2.5 w-2.5 ${testingConnection ? "animate-pulse" : ""}`} />
-                        <span>{testingConnection ? "Pinging..." : "Test Ping"}</span>
-                      </Button>
+                        <SelectTrigger className="h-8 text-xs rounded-md shadow-none bg-background px-2.5">
+                          <SelectValue placeholder="Interval" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="60" className="text-xs">1 min</SelectItem>
+                          <SelectItem value="300" className="text-xs">5 mins</SelectItem>
+                          <SelectItem value="600" className="text-xs">10 mins (Std)</SelectItem>
+                          <SelectItem value="900" className="text-xs">15 mins</SelectItem>
+                          <SelectItem value="1800" className="text-xs">30 mins</SelectItem>
+                          <SelectItem value="3600" className="text-xs">1 hour</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
-                  )}
 
-                  {/* Test result banner */}
-                  {testResult && (
-                    <div
-                      className={`p-1.5 rounded-[3px] text-[11px] flex items-center justify-between border ${testResult.status === "connected"
-                        ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
-                        : "bg-destructive/10 text-destructive border-destructive/30"
-                        }`}
-                    >
-                      <div className="flex items-center gap-1.5">
-                        {testResult.status === "connected" ? (
-                          <CheckCircle2 className="h-3 w-3 shrink-0" />
-                        ) : (
-                          <AlertCircle className="h-3 w-3 shrink-0" />
-                        )}
-                        <span className="truncate max-w-[260px]">{testResult.message}</span>
-                      </div>
-                      {testResult.status === "connected" && (
-                        <div className="flex items-center gap-1.5 text-[9px] font-mono shrink-0">
-                          {testResult.latency_ms > 0 && <span>{testResult.latency_ms}ms</span>}
-                          {testResult.battery_v > 0 && (
-                            <span className="flex items-center gap-0.5">
-                              <Battery className="h-2.5 w-2.5" />
-                              {testResult.battery_v}V
-                            </span>
-                          )}
-                          {testResult.rssi !== 0 && (
-                            <span className="flex items-center gap-0.5">
-                              <Wifi className="h-2.5 w-2.5" />
-                              {testResult.rssi}dBm
-                            </span>
-                          )}
-                        </div>
-                      )}
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-muted-foreground">Duration</Label>
+                      <Select
+                        value={String(sampleDurationSec)}
+                        onValueChange={(val) => setSampleDurationSec(Number(val))}
+                      >
+                        <SelectTrigger className="h-8 text-xs rounded-md shadow-none bg-background px-2.5">
+                          <SelectValue placeholder="Duration" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="3" className="text-xs">3 sec</SelectItem>
+                          <SelectItem value="5" className="text-xs">5 sec (Std)</SelectItem>
+                          <SelectItem value="10" className="text-xs">10 sec</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
-                  )}
+
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-muted-foreground">Axis</Label>
+                      <Select
+                        value={measurementAxis}
+                        onValueChange={setMeasurementAxis}
+                      >
+                        <SelectTrigger className="h-8 text-xs rounded-md shadow-none bg-background px-2.5">
+                          <SelectValue placeholder="Axis" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="Z" className="text-xs">Z (Vertical)</SelectItem>
+                          <SelectItem value="X" className="text-xs">X (Radial)</SelectItem>
+                          <SelectItem value="Y" className="text-xs">Y (Axial)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <p className="text-[10px] text-muted-foreground leading-tight">
+                    The edge aggregator triggers this sensor every {sampleIntervalSec >= 60 ? `${sampleIntervalSec / 60} minutes` : `${sampleIntervalSec} seconds`} for {sampleDurationSec}s on axis {measurementAxis}.
+                  </p>
                 </div>
               </div>
             </div>
 
           </div>
 
-          <DialogFooter className="pt-2 border-t flex items-center justify-end gap-2">
+          <DialogFooter className="pt-3 border-t flex items-center justify-end gap-2">
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={onClose}
               disabled={submitting}
-              className="text-xs rounded-[3px] h-7 px-3"
+              className="text-xs rounded-md h-8 px-4 shadow-none"
             >
               Cancel
             </Button>
@@ -764,7 +853,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
               type="submit"
               size="sm"
               disabled={submitting}
-              className="text-xs font-semibold rounded-[3px] h-7 px-4 shadow-xs"
+              className="text-xs font-semibold rounded-md h-8 px-5 shadow-none"
             >
               {submitting ? "Saving..." : initialData ? "Update Mapping" : "Save Sensor Mapping"}
             </Button>

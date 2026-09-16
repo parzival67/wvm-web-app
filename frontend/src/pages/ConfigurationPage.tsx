@@ -60,7 +60,7 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           {/* Left: Studio Navigation Tabs */}
-          <TabsList className="h-8 p-0.5 rounded bg-muted/80 border border-border inline-flex shrink-0">
+          <TabsList className="h-8 p-1 rounded bg-muted/80 border border-border inline-flex shrink-0">
             <TabsTrigger
               value="mapping"
               className="h-7 px-3 text-xs gap-1.5 rounded-[2px] data-[state=active]:text-primary data-[state=active]:bg-background data-[state=active]:font-semibold data-[state=active]:shadow-xs transition-colors"

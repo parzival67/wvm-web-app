@@ -9,6 +9,14 @@ class CheckpointBase(BaseModel):
     end: Optional[datetime] = None
     duration: Optional[float] = None
     is_base: Optional[bool] = False
+    axis: Optional[str] = None
+    accel_rms: Optional[float] = None
+    accel_peak: Optional[float] = None
+    accel_p2p: Optional[float] = None
+    crest_factor: Optional[float] = None
+    kurtosis: Optional[float] = None
+    velocity_rms: Optional[float] = None
+    iso_zone: Optional[str] = None
 
 
 class CheckpointCreate(CheckpointBase):
@@ -21,6 +29,14 @@ class CheckpointUpdate(BaseModel):
     end: Optional[datetime] = None
     duration: Optional[float] = None
     is_base: Optional[bool] = None
+    axis: Optional[str] = None
+    accel_rms: Optional[float] = None
+    accel_peak: Optional[float] = None
+    accel_p2p: Optional[float] = None
+    crest_factor: Optional[float] = None
+    kurtosis: Optional[float] = None
+    velocity_rms: Optional[float] = None
+    iso_zone: Optional[str] = None
 
 
 class Checkpoint(CheckpointBase):
