@@ -569,7 +569,8 @@ export const api = {
     unit = "accel",
     window = "hann",
     hpCutoff = 2.0,
-    ampScale = "linear"
+    ampScale = "linear",
+    spectrumType = "fft"
   ): Promise<FftPlotResponse> => {
     const params: Record<string, any> = {
       axis,
@@ -579,6 +580,7 @@ export const api = {
       window,
       hp_cutoff: hpCutoff,
       amp_scale: ampScale,
+      spectrum_type: spectrumType,
     }
     if (freqMax != null && freqMax > 0) params.freq_max = freqMax
     const res = await apiClient.get<FftPlotResponse>(`/vibration/fft-plot/${checkpointId}`, { params })
@@ -594,7 +596,8 @@ export const api = {
     unit = "accel",
     window = "hann",
     hpCutoff = 2.0,
-    ampScale = "linear"
+    ampScale = "linear",
+    spectrumType = "fft"
   ): Promise<FftPlotResponse> => {
     const params: Record<string, any> = {
       axis,
@@ -604,6 +607,7 @@ export const api = {
       window,
       hp_cutoff: hpCutoff,
       amp_scale: ampScale,
+      spectrum_type: spectrumType,
     }
     if (freqMax != null && freqMax > 0) params.freq_max = freqMax
     const res = await apiClient.get<FftPlotResponse>(`/vibration/fft-plot/recent-base/${masterId}`, { params })

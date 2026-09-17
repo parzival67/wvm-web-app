@@ -93,7 +93,8 @@ def compute_fft_plot_internal(
     unit: str = "accel",
     window: str = "hann",
     hp_cutoff: float = 2.0,
-    amp_scale: str = "linear"
+    amp_scale: str = "linear",
+    spectrum_type: str = "fft"
 ) -> dict:
     if not isinstance(max_points, int):
         max_points = 2000
@@ -180,9 +181,20 @@ def compute_fft_plot_internal(
         effective_unit = "accel"
         calculated_rms = rms_g
 
+    # Power Spectral Density (PSD) transformation if requested
+    is_psd = (spectrum_type or "").lower().strip() == "psd"
+    if is_psd:
+        delta_f = max(sample_rate / max(n, 1), 0.001)
+        if effective_unit == "vel":
+            magnitudes_full = np.square(magnitudes_full) / delta_f
+        elif effective_unit == "disp":
+            magnitudes_full = np.square(magnitudes_full) / (8.0 * delta_f)
+        else:
+            magnitudes_full = np.square(magnitudes_full) / (2.0 * delta_f)
+
     # Amplitude scaling (linear vs dB)
     if (amp_scale or "").lower() == "db":
-        magnitudes_full = 20.0 * np.log10(np.maximum(magnitudes_full, 1e-6))
+        magnitudes_full = 10.0 * np.log10(np.maximum(magnitudes_full, 1e-12)) if is_psd else 20.0 * np.log10(np.maximum(magnitudes_full, 1e-6))
 
     # Filter by frequency boundaries
     mask = (freqs_full >= freq_min) & (freqs_full <= freq_max)
@@ -259,10 +271,11 @@ def get_fft_plot_data(
     window: str = Query("hann", description="Window function: hann, hamming, flattop, blackman, rectangular"),
     hp_cutoff: float = Query(2.0, ge=0, description="High-pass filter cutoff (Hz)"),
     amp_scale: str = Query("linear", description="Amplitude scale: linear or db"),
+    spectrum_type: str = Query("fft", description="Spectrum type: fft or psd"),
     db: Session = Depends(get_db),
 ):
     """
-    Get downsampled FFT spectrum for plotting a single checkpoint axis.
+    Get downsampled FFT/PSD spectrum for plotting a single checkpoint axis.
     Retrieves compressed waveform chunks or records, applies scientific windowing and unit integration.
     """
     if axis.lower() not in ("x", "y", "z"):
@@ -280,6 +293,7 @@ def get_fft_plot_data(
             window=window,
             hp_cutoff=hp_cutoff,
             amp_scale=amp_scale,
+            spectrum_type=spectrum_type,
         )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -298,10 +312,11 @@ def get_recent_base_fft_plot(
     window: str = Query("hann", description="Window function: hann, hamming, flattop, blackman, rectangular"),
     hp_cutoff: float = Query(2.0, ge=0, description="High-pass filter cutoff (Hz)"),
     amp_scale: str = Query("linear", description="Amplitude scale: linear or db"),
+    spectrum_type: str = Query("fft", description="Spectrum type: fft or psd"),
     db: Session = Depends(get_db),
 ):
     """
-    Get downsampled FFT spectrum for plotting the most recent baseline checkpoint (is_base=True)
+    Get downsampled FFT/PSD spectrum for plotting the most recent baseline checkpoint (is_base=True)
     associated with the given master_id.
     """
     if axis.lower() not in ("x", "y", "z"):
@@ -332,6 +347,7 @@ def get_recent_base_fft_plot(
             window=window,
             hp_cutoff=hp_cutoff,
             amp_scale=amp_scale,
+            spectrum_type=spectrum_type,
         )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
