@@ -210,7 +210,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   // Interactive Range Slider (Client-Side Instant Zoom)
   const [sliderMin, setSliderMin] = useState<number>(0)
   const [sliderMax, setSliderMax] = useState<number>(0)
+  const [isDraggingSlider, setIsDraggingSlider] = useState<"min" | "max" | "pan" | null>(null)
   const sliderTrackRef = useRef<HTMLDivElement>(null)
+  const leftHandleRef = useRef<HTMLDivElement>(null)
+  const rightHandleRef = useRef<HTMLDivElement>(null)
+  const selectionFillRef = useRef<HTMLDivElement>(null)
+  const leftTooltipRef = useRef<HTMLDivElement>(null)
+  const rightTooltipRef = useRef<HTMLDivElement>(null)
 
   // Mutable refs for wheel listeners (keeps zoom smooth without re-attaching listeners)
   const sliderMinRef = useRef<number>(sliderMin)
@@ -265,6 +271,21 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const chartContainerRef = useRef<HTMLDivElement>(null)
   const uplotInstanceRef = useRef<uPlot | null>(null)
   const tooltipElementRef = useRef<HTMLDivElement | null>(null)
+
+  // Track chart plotting area bounding box to match slider with X-axis ticks
+  const [chartPlotBounds, setChartPlotBounds] = useState<{ left: number; width: number }>({ left: 68, width: 0 })
+
+  const syncPlotBounds = useCallback((u: uPlot | null) => {
+    if (!u) return
+    const left = u.over?.offsetLeft ?? u.bbox?.left ?? 0
+    const width = u.over?.offsetWidth ?? u.bbox?.width ?? 0
+    if (left > 0 && width > 0) {
+      setChartPlotBounds((prev) => {
+        if (Math.abs(prev.left - left) < 0.5 && Math.abs(prev.width - width) < 0.5) return prev
+        return { left, width }
+      })
+    }
+  }, [])
 
   // uPlot DOM References (Bottom Time Series Waveform Chart)
   const timeChartContainerRef = useRef<HTMLDivElement>(null)
@@ -1094,16 +1115,68 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     document.body.removeChild(link)
   }
 
-  // Range Slider Pointer Drag Handler
-  const handleSliderDrag = (handle: "min" | "max") => (e: React.MouseEvent | React.TouchEvent) => {
-    e.preventDefault()
-    if (!sliderTrackRef.current) return
-
-    const trackRect = sliderTrackRef.current.getBoundingClientRect()
+  // Ultra-Fast Zero-Lag Direct DOM Synchronization for Slider Handles & Fill
+  const updateSliderDOM = useCallback((curMin: number, curMax: number) => {
+    const isLog = xScaleTypeRef.current === "log" && (mode === "fft" || mode === "defects")
     const fullMin =
       mode === "fft" || mode === "defects"
-        ? (fftData?.frequencies[0] ?? 0)
+        ? (isLog ? Math.max(1, fftDataRef.current?.frequencies[0] ?? 1) : (fftDataRef.current?.frequencies[0] ?? 0))
+        : (timeSeriesChartDataRef.current?.x?.[0] ?? 0)
+    const fullMax =
+      mode === "fft" || mode === "defects"
+        ? Math.min(fftDataRef.current?.frequencies[fftDataRef.current.frequencies.length - 1] ?? 10000, 10000)
+        : (timeSeriesChartDataRef.current?.duration || 1000)
+
+    const span = fullMax - fullMin || 1
+    const logFullMin = isLog ? Math.log10(Math.max(1, fullMin)) : 0
+    const logFullMax = isLog ? Math.log10(Math.max(1, fullMax)) : 1
+    const logSpan = logFullMax - logFullMin || 1
+
+    let leftPct: number
+    let rightPct: number
+    if (isLog) {
+      leftPct = Math.max(0, Math.min(100, ((Math.log10(Math.max(1, curMin)) - logFullMin) / logSpan) * 100))
+      rightPct = Math.max(0, Math.min(100, ((logFullMax - Math.log10(Math.max(1, curMax))) / logSpan) * 100))
+    } else {
+      leftPct = Math.max(0, Math.min(100, ((curMin - fullMin) / span) * 100))
+      rightPct = Math.max(0, Math.min(100, ((fullMax - curMax) / span) * 100))
+    }
+
+    if (leftHandleRef.current) {
+      leftHandleRef.current.style.left = `calc(${leftPct}% - 5px)`
+      leftHandleRef.current.title = `Min: ${curMin >= 1000 ? (curMin / 1000).toFixed(1) + "k" : curMin.toFixed(0)} Hz`
+    }
+    if (rightHandleRef.current) {
+      rightHandleRef.current.style.right = `calc(${rightPct}% - 5px)`
+      rightHandleRef.current.title = `Max: ${curMax >= 1000 ? (curMax / 1000).toFixed(1) + "k" : curMax.toFixed(0)} Hz`
+    }
+    if (selectionFillRef.current) {
+      selectionFillRef.current.style.left = `${leftPct}%`
+      selectionFillRef.current.style.right = `${rightPct}%`
+    }
+    if (leftTooltipRef.current) {
+      leftTooltipRef.current.textContent = curMin >= 1000 ? `${(curMin / 1000).toFixed(1)}k` : `${curMin.toFixed(0)} Hz`
+    }
+    if (rightTooltipRef.current) {
+      rightTooltipRef.current.textContent = curMax >= 1000 ? `${(curMax / 1000).toFixed(1)}k` : `${curMax.toFixed(0)} Hz`
+    }
+  }, [mode])
+
+  // Range Slider Pointer Drag Handler (Lag-Free Direct DOM Tracking & Smooth 60 FPS Zoom)
+  const handleSliderDrag = (handle: "min" | "max") => (e: React.MouseEvent | React.TouchEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!sliderTrackRef.current) return
+
+    setIsDraggingSlider(handle)
+    const trackRect = sliderTrackRef.current.getBoundingClientRect()
+    const isLog = xScaleTypeRef.current === "log" && (mode === "fft" || mode === "defects")
+
+    const fullMin =
+      mode === "fft" || mode === "defects"
+        ? (isLog ? Math.max(1, fftData?.frequencies[0] ?? 1) : (fftData?.frequencies[0] ?? 0))
         : (timeData?.times && timeData.times.length > 0 ? timeData.times[0] : 0)
+
     const fullMax =
       mode === "fft" || mode === "defects"
         ? Math.min(fftData?.frequencies[fftData.frequencies.length - 1] ?? 10000, 10000)
@@ -1111,25 +1184,177 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           (timeData?.times && timeData.times.length > 0
             ? timeData.times[timeData.times.length - 1]
             : (timeData?.values.length ?? 1) / (timeData?.sample_rate || 26666.666)))
+
     const span = fullMax - fullMin || 1
+    const logFullMin = isLog ? Math.log10(Math.max(1, fullMin)) : 0
+    const logFullMax = isLog ? Math.log10(Math.max(1, fullMax)) : 1
+    const logSpan = logFullMax - logFullMin || 1
+
+    let rafId: number | null = null
 
     const onMove = (ev: MouseEvent | TouchEvent) => {
       const clientX = "touches" in ev ? ev.touches[0].clientX : ev.clientX
-      const ratio = Math.max(0, Math.min(1, (clientX - trackRect.left) / trackRect.width))
-      const val = fullMin + ratio * span
+      const currentTrackRect = sliderTrackRef.current?.getBoundingClientRect() || trackRect
+      const ratio = Math.max(0, Math.min(1, (clientX - currentTrackRect.left) / (currentTrackRect.width || 1)))
+
+      let val: number
+      if (isLog) {
+        val = Math.pow(10, logFullMin + ratio * logSpan)
+      } else {
+        val = fullMin + ratio * span
+      }
+
+      const curMin = sliderMinRef.current
+      const curMax = sliderMaxRef.current
+
+      let nextMin = curMin
+      let nextMax = curMax
 
       if (handle === "min") {
-        setSliderMin(Math.max(fullMin, Math.min(val, sliderMax - span * 0.02)))
+        const minLimit = isLog ? Math.pow(10, Math.log10(Math.max(1, curMax)) - logSpan * 0.02) : curMax - span * 0.02
+        nextMin = Math.max(fullMin, Math.min(val, minLimit))
+        sliderMinRef.current = nextMin
       } else {
-        setSliderMax(Math.min(fullMax, Math.max(val, sliderMin + span * 0.02)))
+        const maxLimit = isLog ? Math.pow(10, Math.log10(Math.max(1, curMin)) + logSpan * 0.02) : curMin + span * 0.02
+        nextMax = Math.min(fullMax, Math.max(val, maxLimit))
+        sliderMaxRef.current = nextMax
       }
+
+      // Live 60 FPS DOM updates on handles, fill, and tooltips
+      updateSliderDOM(nextMin, nextMax)
+
+      // Schedule canvas scale update via animation frame with immediate redraw
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => {
+        if (uplotInstanceRef.current && nextMax > nextMin) {
+          uplotInstanceRef.current.setScale("x", { min: nextMin, max: nextMax })
+          uplotInstanceRef.current.redraw()
+        }
+      })
     }
 
     const onUp = () => {
+      setIsDraggingSlider(null)
       window.removeEventListener("mousemove", onMove)
       window.removeEventListener("mouseup", onUp)
       window.removeEventListener("touchmove", onMove)
       window.removeEventListener("touchend", onUp)
+      if (rafId) cancelAnimationFrame(rafId)
+
+      // Commit final values to React state upon drag release
+      setSliderMin(sliderMinRef.current)
+      setSliderMax(sliderMaxRef.current)
+    }
+
+    window.addEventListener("mousemove", onMove)
+    window.addEventListener("mouseup", onUp)
+    window.addEventListener("touchmove", onMove)
+    window.addEventListener("touchend", onUp)
+  }
+
+  // Range Slider Selection Fill Pan Handler (Fluid Drag Panning across Frequencies)
+  const handleSliderPanStart = (e: React.MouseEvent | React.TouchEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!sliderTrackRef.current) return
+
+    setIsDraggingSlider("pan")
+    const trackRect = sliderTrackRef.current.getBoundingClientRect()
+    const startX = "touches" in e ? e.touches[0].clientX : e.clientX
+    const isLog = xScaleTypeRef.current === "log" && (mode === "fft" || mode === "defects")
+
+    const fullMin =
+      mode === "fft" || mode === "defects"
+        ? (isLog ? Math.max(1, fftData?.frequencies[0] ?? 1) : (fftData?.frequencies[0] ?? 0))
+        : (timeData?.times && timeData.times.length > 0 ? timeData.times[0] : 0)
+
+    const fullMax =
+      mode === "fft" || mode === "defects"
+        ? Math.min(fftData?.frequencies[fftData.frequencies.length - 1] ?? 10000, 10000)
+        : (timeData?.total_session_duration ||
+          (timeData?.times && timeData.times.length > 0
+            ? timeData.times[timeData.times.length - 1]
+            : (timeData?.values.length ?? 1) / (timeData?.sample_rate || 26666.666)))
+
+    const span = fullMax - fullMin || 1
+    const logFullMin = isLog ? Math.log10(Math.max(1, fullMin)) : 0
+    const logFullMax = isLog ? Math.log10(Math.max(1, fullMax)) : 1
+    const logSpan = logFullMax - logFullMin || 1
+
+    const initMin = sliderMinRef.current
+    const initMax = sliderMaxRef.current
+
+    let rafId: number | null = null
+
+    const onMove = (ev: MouseEvent | TouchEvent) => {
+      const clientX = "touches" in ev ? ev.touches[0].clientX : ev.clientX
+      const dx = clientX - startX
+      const currentTrackRect = sliderTrackRef.current?.getBoundingClientRect() || trackRect
+      const deltaRatio = dx / (currentTrackRect.width || 1)
+
+      let nextMin = initMin
+      let nextMax = initMax
+
+      if (isLog) {
+        const logInitMin = Math.log10(Math.max(1, initMin))
+        const logInitMax = Math.log10(Math.max(1.1, initMax))
+        const logSpanWindow = logInitMax - logInitMin
+        const deltaLog = deltaRatio * logSpan
+        let targetLogMin = logInitMin + deltaLog
+        let targetLogMax = logInitMax + deltaLog
+
+        if (targetLogMin < logFullMin) {
+          targetLogMin = logFullMin
+          targetLogMax = logFullMin + logSpanWindow
+        }
+        if (targetLogMax > logFullMax) {
+          targetLogMax = logFullMax
+          targetLogMin = Math.max(logFullMin, logFullMax - logSpanWindow)
+        }
+        nextMin = Math.pow(10, targetLogMin)
+        nextMax = Math.pow(10, targetLogMax)
+      } else {
+        const windowSpan = initMax - initMin
+        const deltaVal = deltaRatio * span
+        let targetMin = initMin + deltaVal
+        let targetMax = initMax + deltaVal
+
+        if (targetMin < fullMin) {
+          targetMin = fullMin
+          targetMax = fullMin + windowSpan
+        }
+        if (targetMax > fullMax) {
+          targetMax = fullMax
+          targetMin = Math.max(fullMin, fullMax - windowSpan)
+        }
+        nextMin = targetMin
+        nextMax = targetMax
+      }
+
+      sliderMinRef.current = nextMin
+      sliderMaxRef.current = nextMax
+
+      updateSliderDOM(nextMin, nextMax)
+
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => {
+        if (uplotInstanceRef.current && nextMax > nextMin) {
+          uplotInstanceRef.current.setScale("x", { min: nextMin, max: nextMax })
+          uplotInstanceRef.current.redraw()
+        }
+      })
+    }
+
+    const onUp = () => {
+      setIsDraggingSlider(null)
+      window.removeEventListener("mousemove", onMove)
+      window.removeEventListener("mouseup", onUp)
+      window.removeEventListener("touchmove", onMove)
+      window.removeEventListener("touchend", onUp)
+      if (rafId) cancelAnimationFrame(rafId)
+
+      setSliderMin(sliderMinRef.current)
+      setSliderMax(sliderMaxRef.current)
     }
 
     window.addEventListener("mousemove", onMove)
@@ -1365,7 +1590,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   ctx.stroke()
 
                   ctx.fillStyle = order === 1 ? (isDark ? THEME.dominant : "#0284c7") : (isDark ? "rgba(56, 189, 248, 0.85)" : "rgba(2, 132, 199, 0.85)")
-                  ctx.font = order === 1 ? "bold 9px monospace" : "8px monospace"
+                  ctx.font = order === 1 ? "600 9px 'Noto Sans Mono', monospace" : "500 8.5px 'Noto Sans Mono', monospace"
                   ctx.textAlign = "left"
                   ctx.fillText(
                     `${order}X (${hFreq.toFixed(1)} Hz)`,
@@ -1437,7 +1662,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                         ? `${item.key} ${targetFreq.toFixed(1)}Hz`
                         : `${ord}×${item.key} ${targetFreq.toFixed(1)}Hz`
 
-                    ctx.font = "bold 9px monospace"
+                    ctx.font = "600 9px 'Noto Sans Mono', monospace"
                     const tw = ctx.measureText(labelText).width
                     const bw = tw + 14
                     const bh = 15
@@ -1486,6 +1711,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     const opts: uPlot.Options = {
       width: containerW,
       height: containerH,
+      padding: [6, 60, 4, 0],
       cursor: {
         drag: { x: false, y: false },
         points: { show: false },
@@ -1616,12 +1842,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 : "Frequency (Hz)"
               : "Time (seconds)",
           labelSize: 16,
-          labelFont: "bold 10px Inter, system-ui, sans-serif",
-          font: "10px Inter, system-ui, sans-serif",
-          stroke: isDark ? "#71717a" : "#64748b",
-          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.12)", width: 1 },
+          labelFont: "500 11px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+          font: "10px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+          stroke: isDark ? "#a1a1aa" : "#475569",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.10)", width: 1 },
           ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.22)", width: 1, size: 4 },
-          gap: 4,
+          gap: 6,
           size: 40,
           values:
             mode === "fft" || mode === "defects"
@@ -1641,13 +1867,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   ? "Displacement (µm pk-pk)"
                   : "Acceleration (g pk)"
               : "Acceleration (g)",
-          labelSize: 18,
-          labelFont: "bold 10px Inter, system-ui, sans-serif",
-          font: "10px Inter, system-ui, sans-serif",
-          stroke: isDark ? "#71717a" : "#64748b",
-          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.12)", width: 1 },
+          labelSize: 20,
+          labelFont: "500 11px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+          font: "10px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+          stroke: isDark ? "#a1a1aa" : "#475569",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.10)", width: 1 },
           ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.22)", width: 1, size: 4 },
-          gap: 6,
+          gap: 8,
           size: 68,
           values: (_u: uPlot, ticks: number[]) => ticks.map((t) => {
             if (t == null || !isFinite(t)) return ""
@@ -1676,6 +1902,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         },
       ],
       legend: { show: false },
+      hooks: {
+        setSize: [(u) => { syncPlotBounds(u) }],
+      },
     }
 
     const initData = (chartSeriesData?.series && chartSeriesData.series.length > 0)
@@ -1687,6 +1916,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     }
     const plot = new uPlot(opts, initData as any, chartContainerRef.current)
     uplotInstanceRef.current = plot
+    syncPlotBounds(plot)
 
     // Initial X Scale sync if valid slider limits exist
     if (sliderMaxRef.current > sliderMinRef.current) {
@@ -1704,6 +1934,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             height: h,
           })
           uplotInstanceRef.current.redraw()
+          syncPlotBounds(uplotInstanceRef.current)
         }
       }
     })
@@ -1719,6 +1950,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       if (w > 0 && h > 0) {
         uplotInstanceRef.current.setSize({ width: w, height: h })
         uplotInstanceRef.current.redraw()
+        syncPlotBounds(uplotInstanceRef.current)
       }
     }
     const af = requestAnimationFrame(syncMainSize)
@@ -1752,17 +1984,18 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       }
     }
 
-    u.setData(chartSeriesData.series as any, true)
-    if (sliderMax > sliderMin) {
-      u.setScale("x", { min: sliderMin, max: sliderMax })
+    u.setData(chartSeriesData.series as any, false)
+    if (sliderMaxRef.current > sliderMinRef.current) {
+      u.setScale("x", { min: sliderMinRef.current, max: sliderMaxRef.current })
     }
     u.redraw()
-  }, [chartSeriesData, sliderMin, sliderMax])
+  }, [chartSeriesData])
 
   // In-Place X Scale Update Effect (Range Slider / Zoom Presets)
   useEffect(() => {
     if (uplotInstanceRef.current && sliderMax > sliderMin) {
       uplotInstanceRef.current.setScale("x", { min: sliderMin, max: sliderMax })
+      uplotInstanceRef.current.redraw()
     }
   }, [sliderMin, sliderMax])
 
@@ -1785,15 +2018,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault()
       const u = uplotInstanceRef.current
-      if (!u) return
+      if (!u || !u.over) return
 
-      const rect = container.getBoundingClientRect()
-      const mouseX = e.clientX - rect.left
+      const overRect = u.over.getBoundingClientRect()
+      const mouseX = e.clientX - overRect.left
 
-      const bboxLeft = u.bbox?.left ?? 68
-      const isOverYAxis = mouseX < bboxLeft || (e.shiftKey && !e.ctrlKey)
+      const isOverYAxis = mouseX < 0 || (e.shiftKey && !e.ctrlKey)
 
-      const zoomFactor = e.deltaY < 0 ? 0.85 : 1.18
+      const zoomFactor = e.deltaY < 0 ? 0.82 : 1.22
 
       if (isOverYAxis) {
         // Zoom Y-Axis (Amplitude)
@@ -1827,8 +2059,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         setFftManualYMin(newMin)
         setFftManualYMax(newMax)
         u.setScale("y", { min: newMin, max: newMax })
+        u.redraw()
       } else {
-        // Zoom X-Axis (Frequency)
+        // Zoom X-Axis (Frequency) centered exactly at cursor position
+        const plotW = u.over.clientWidth || 800
+        const cursorRatio = Math.max(0, Math.min(1, mouseX / (plotW || 1)))
+
         const fullMin = xScaleTypeRef.current === "log" ? 1 : 0
         const fullMax = mode === "timedomain" ? (timeSeriesChartDataRef.current?.duration || 1000) : 10000
 
@@ -1836,32 +2072,74 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         const curMax = sliderMaxRef.current
         const curSpan = curMax - curMin
 
-        let cursorFreq = u.posToVal(mouseX, "x")
-        if (cursorFreq == null || isNaN(cursorFreq) || cursorFreq < curMin || cursorFreq > curMax) {
-          cursorFreq = (curMin + curMax) / 2
-        }
-
         if (xScaleTypeRef.current === "log") {
-          const logCursor = Math.log10(Math.max(1, cursorFreq))
+          const logFullMin = Math.log10(Math.max(1, fullMin))
+          const logFullMax = Math.log10(Math.max(1, fullMax))
+          const maxLogSpan = logFullMax - logFullMin
+
           const logMin = Math.log10(Math.max(1, curMin))
           const logMax = Math.log10(Math.max(1, curMax))
-          const logSpan = Math.max(0.15, (logMax - logMin) * zoomFactor)
-          const ratio = (logCursor - logMin) / (logMax - logMin || 1)
-          const newLogMin = Math.max(Math.log10(fullMin), logCursor - logSpan * ratio)
-          const newLogMax = Math.min(Math.log10(fullMax), logCursor + logSpan * (1 - ratio))
-          if (newLogMax > newLogMin) {
-            setSliderMin(Math.pow(10, newLogMin))
-            setSliderMax(Math.pow(10, newLogMax))
+          const logSpan = logMax - logMin
+
+          // Target cursor frequency in log scale
+          const logCursor = logMin + cursorRatio * logSpan
+
+          // New log span (clamped between 0.15 decade and maxLogSpan)
+          const newLogSpan = Math.max(0.15, Math.min(maxLogSpan, logSpan * zoomFactor))
+
+          let targetLogMin = logCursor - cursorRatio * newLogSpan
+          let targetLogMax = targetLogMin + newLogSpan
+
+          if (targetLogMin < logFullMin) {
+            targetLogMin = logFullMin
+            targetLogMax = Math.min(logFullMax, logFullMin + newLogSpan)
+          }
+          if (targetLogMax > logFullMax) {
+            targetLogMax = logFullMax
+            targetLogMin = Math.max(logFullMin, logFullMax - newLogSpan)
+          }
+
+          if (targetLogMax > targetLogMin) {
+            const nextMin = Math.pow(10, targetLogMin)
+            const nextMax = Math.pow(10, targetLogMax)
+            sliderMinRef.current = nextMin
+            sliderMaxRef.current = nextMax
+            u.setScale("x", { min: nextMin, max: nextMax })
+            u.redraw()
+            updateSliderDOM(nextMin, nextMax)
+            setSliderMin(nextMin)
+            setSliderMax(nextMax)
           }
         } else {
-          const minRatio = (cursorFreq - curMin) / (curSpan || 1)
-          const maxRatio = (curMax - cursorFreq) / (curSpan || 1)
-          const newSpan = Math.max(1, curSpan * zoomFactor)
-          const newMin = Math.max(fullMin, cursorFreq - newSpan * minRatio)
-          const newMax = Math.min(fullMax, cursorFreq + newSpan * maxRatio)
-          if (newMax > newMin) {
-            setSliderMin(newMin)
-            setSliderMax(newMax)
+          // Linear frequency scale
+          const totalSpan = fullMax - fullMin || 1
+          const minSpan = Math.max(2, totalSpan * 0.002) // don't zoom smaller than 2 Hz
+          const newSpan = Math.max(minSpan, Math.min(totalSpan, curSpan * zoomFactor))
+
+          // The exact frequency currently located under the cursor:
+          const cursorFreq = curMin + cursorRatio * curSpan
+
+          // After zoom, cursorFreq must remain at cursorRatio:
+          let targetMin = cursorFreq - cursorRatio * newSpan
+          let targetMax = targetMin + newSpan
+
+          if (targetMin < fullMin) {
+            targetMin = fullMin
+            targetMax = Math.min(fullMax, fullMin + newSpan)
+          }
+          if (targetMax > fullMax) {
+            targetMax = fullMax
+            targetMin = Math.max(fullMin, fullMax - newSpan)
+          }
+
+          if (targetMax > targetMin) {
+            sliderMinRef.current = targetMin
+            sliderMaxRef.current = targetMax
+            u.setScale("x", { min: targetMin, max: targetMax })
+            u.redraw()
+            updateSliderDOM(targetMin, targetMax)
+            setSliderMin(targetMin)
+            setSliderMax(targetMax)
           }
         }
       }
@@ -2000,6 +2278,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           if (isDragging && uplotInstanceRef.current) {
             uplotInstanceRef.current.setScale("x", { min: currentXMin, max: currentXMax })
             uplotInstanceRef.current.setScale("y", { min: currentYMin, max: currentYMax })
+            uplotInstanceRef.current.redraw()
+            sliderMinRef.current = currentXMin
+            sliderMaxRef.current = currentXMax
+            updateSliderDOM(currentXMin, currentXMax)
           }
         })
       }
@@ -2300,12 +2582,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         {
           label: "Time (seconds)",
           labelSize: 16,
-          labelFont: "bold 10px Inter, system-ui, sans-serif",
-          font: "10px Inter, system-ui, sans-serif",
-          stroke: isDark ? "#71717a" : "#64748b",
-          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.12)", width: 1 },
+          labelFont: "500 11px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+          font: "10px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+          stroke: isDark ? "#a1a1aa" : "#475569",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.10)", width: 1 },
           ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.22)", width: 1, size: 4 },
-          gap: 4,
+          gap: 6,
           size: 40,
           values: (_u, ticks) => {
             const span = (ticks[ticks.length - 1] || 0) - (ticks[0] || 0)
@@ -2315,13 +2597,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         },
         {
           label: "Acceleration (g)",
-          labelSize: 18,
-          labelFont: "bold 10px Inter, system-ui, sans-serif",
-          font: "10px Inter, system-ui, sans-serif",
-          stroke: isDark ? "#71717a" : "#64748b",
-          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.12)", width: 1 },
+          labelSize: 20,
+          labelFont: "500 11px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+          font: "10px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+          stroke: isDark ? "#a1a1aa" : "#475569",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.10)", width: 1 },
           ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.22)", width: 1, size: 4 },
-          gap: 6,
+          gap: 8,
           size: 68,
           values: (_u, ticks) => ticks.map((t) => `${t.toFixed(2)}`),
         },
@@ -2573,15 +2855,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault()
       const u = timeUplotInstanceRef.current
-      if (!u) return
+      if (!u || !u.over) return
 
-      const rect = container.getBoundingClientRect()
-      const mouseX = e.clientX - rect.left
+      const overRect = u.over.getBoundingClientRect()
+      const mouseX = e.clientX - overRect.left
 
-      const bboxLeft = u.bbox?.left ?? 68
-      const isOverYAxis = mouseX < bboxLeft || (e.shiftKey && !e.ctrlKey)
+      const isOverYAxis = mouseX < 0 || (e.shiftKey && !e.ctrlKey)
 
-      const zoomFactor = e.deltaY < 0 ? 0.85 : 1.18
+      const zoomFactor = e.deltaY < 0 ? 0.82 : 1.22
 
       if (isOverYAxis) {
         // Zoom Y-Axis (Acceleration Amplitude)
@@ -2599,8 +2880,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
         setTimeYScale({ min: newMin, max: newMax })
         u.setScale("y", { min: newMin, max: newMax })
+        u.redraw()
       } else {
-        // Zoom X-Axis (Time in seconds)
+        // Zoom X-Axis (Time in seconds) centered exactly at cursor position
         const tData = timeSeriesChartDataRef.current
         const fullMin = 0
         const fullMax = tData?.duration || 1
@@ -2609,29 +2891,40 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         const curMax = curXScale?.max ?? (timeZoomRangeRef.current?.max ?? fullMax)
         const curSpan = curMax - curMin
 
-        let cursorTime = u.posToVal(mouseX, "x")
-        if (cursorTime == null || isNaN(cursorTime) || cursorTime < curMin || cursorTime > curMax) {
-          cursorTime = (curMin + curMax) / 2
+        const plotW = u.over.clientWidth || 800
+        const cursorRatio = Math.max(0, Math.min(1, mouseX / (plotW || 1)))
+
+        // Exact time directly under the cursor
+        const cursorTime = curMin + cursorRatio * curSpan
+
+        const totalSpan = fullMax - fullMin || 1
+        const minSpan = 0.0002
+        const newSpan = Math.max(minSpan, Math.min(totalSpan, curSpan * zoomFactor))
+
+        let targetMin = cursorTime - cursorRatio * newSpan
+        let targetMax = targetMin + newSpan
+
+        if (targetMin < fullMin) {
+          targetMin = fullMin
+          targetMax = Math.min(fullMax, fullMin + newSpan)
+        }
+        if (targetMax > fullMax) {
+          targetMax = fullMax
+          targetMin = Math.max(fullMin, fullMax - newSpan)
         }
 
-        const minRatio = (cursorTime - curMin) / (curSpan || 1)
-        const maxRatio = (curMax - cursorTime) / (curSpan || 1)
-        const newSpan = Math.max(0.0002, curSpan * zoomFactor)
-
-        const newMin = Math.max(fullMin, cursorTime - newSpan * minRatio)
-        const newMax = Math.min(fullMax, cursorTime + newSpan * maxRatio)
-
-        if (newMax - newMin > 0.0001) {
-          u.setScale("x", { min: newMin, max: newMax })
-          setTimeZoomRange({ min: newMin, max: newMax })
-          setManualStartSec(newMin.toFixed(4))
-          setManualEndSec(newMax.toFixed(4))
+        if (targetMax - targetMin > 0.0001) {
+          u.setScale("x", { min: targetMin, max: targetMax })
+          u.redraw()
+          setTimeZoomRange({ min: targetMin, max: targetMax })
+          setManualStartSec(targetMin.toFixed(4))
+          setManualEndSec(targetMax.toFixed(4))
 
           if (timeDebounceTimerRef.current) {
             clearTimeout(timeDebounceTimerRef.current)
           }
           timeDebounceTimerRef.current = setTimeout(() => {
-            handleApplyTimeZoom(newMin, newMax)
+            handleApplyTimeZoom(targetMin, targetMax)
           }, 350)
         }
       }
@@ -2783,11 +3076,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   }, [showTimeSeries, handleApplyTimeZoom])
 
 
-  // Compute slider percentage
+  // Compute slider percentage (supports both linear and logarithmic distribution)
   const sliderPercentage = useMemo(() => {
+    const isLog = xScaleType === "log" && (mode === "fft" || mode === "defects")
     const fullMin =
       mode === "fft" || mode === "defects"
-        ? (fftData?.frequencies[0] ?? 0)
+        ? (isLog ? Math.max(1, fftData?.frequencies[0] ?? 1) : (fftData?.frequencies[0] ?? 0))
         : (timeData?.times && timeData.times.length > 0 ? timeData.times[0] : 0)
     const fullMax =
       mode === "fft" || mode === "defects"
@@ -2798,10 +3092,21 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             : (timeData?.values.length ?? 1) / (timeData?.sample_rate || 26666.666)))
     const span = fullMax - fullMin || 1
 
+    if (isLog) {
+      const logMin = Math.log10(Math.max(1, fullMin))
+      const logMax = Math.log10(Math.max(1, fullMax))
+      const logSpan = logMax - logMin || 1
+      const logCurMin = Math.log10(Math.max(1, sliderMin || fullMin))
+      const logCurMax = Math.log10(Math.max(1, sliderMax || fullMax))
+      const left = Math.max(0, Math.min(100, ((logCurMin - logMin) / logSpan) * 100))
+      const right = Math.max(0, Math.min(100, ((logMax - logCurMax) / logSpan) * 100))
+      return { left, right }
+    }
+
     const left = Math.max(0, Math.min(100, ((sliderMin - fullMin) / span) * 100))
     const right = Math.max(0, Math.min(100, 100 - ((sliderMax - fullMin) / span) * 100))
     return { left, right }
-  }, [mode, fftData, timeData, sliderMin, sliderMax])
+  }, [mode, fftData, timeData, sliderMin, sliderMax, xScaleType])
 
   return (
     <div className="flex flex-col gap-1.5 h-full w-full overflow-hidden select-none animate-in fade-in duration-200">
@@ -3209,7 +3514,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             </div>
 
             {/* Column Headers */}
-            <div className="grid grid-cols-[24px_1fr_1fr_44px_24px] items-center px-1 py-1 bg-muted/20 border-b border-border/60 text-[9.5px] font-bold font-mono uppercase tracking-wider text-muted-foreground select-none shrink-0">
+            <div className="grid grid-cols-[20px_1fr_1fr_54px_22px] items-center px-1 py-1 bg-muted/20 border-b border-border/60 text-[9.5px] font-bold font-mono uppercase tracking-wider text-muted-foreground select-none shrink-0">
               <div className="text-center"></div>
               <div
                 onClick={() => {
@@ -3264,7 +3569,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             <div
               ref={tableScrollContainerRef}
               onScroll={handleTableScroll}
-              className="flex-1 overflow-y-auto min-h-0 relative select-none"
+              className="flex-1 overflow-y-auto custom-scrollbar min-h-0 relative select-none"
             >
               {filteredCheckpoints.length === 0 ? (
                 <div className="p-3 text-center text-xs text-muted-foreground font-mono">
@@ -3277,7 +3582,48 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     const isExpanded = !!expandedRows[cp.id]
                     const dt = formatTimestamp(cp.start)
                     const rmsVal = cp.accel_rms ?? cp.velocity_rms ?? null
-                    const isAlert = cp.iso_zone === "D" || (rmsVal != null && rmsVal > 15)
+
+                    // Determine severity for RMS status indicator (ISO 10816 / ISO 20816 vibration standards)
+                    const zone = cp.iso_zone?.toUpperCase()
+                    const isCritical =
+                      zone === "D" ||
+                      (cp.velocity_rms != null && cp.velocity_rms > 4.5) ||
+                      (cp.accel_rms != null && cp.accel_rms > 10.0) ||
+                      (rmsVal != null && rmsVal > 15.0)
+                    const isWarning =
+                      !isCritical &&
+                      (zone === "C" ||
+                        (cp.velocity_rms != null && cp.velocity_rms > 2.8) ||
+                        (cp.accel_rms != null && cp.accel_rms > 5.0) ||
+                        (rmsVal != null && rmsVal > 5.0))
+                    const isGood = !isCritical && !isWarning && (zone === "A" || zone === "B" || rmsVal != null)
+
+                    let statusDot = null
+                    let rmsTooltip = ""
+                    if (isCritical) {
+                      rmsTooltip = `Critical State${zone ? ` (ISO Zone ${zone})` : ""}: Immediate inspection recommended`
+                      statusDot = (
+                        <span className="relative flex h-2 w-2 items-center justify-center shrink-0" title={rmsTooltip}>
+                          <span className="animate-subtle-pulse absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-40" />
+                          <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-rose-500 shadow-[0_0_4px_rgba(244,63,94,0.6)]" />
+                        </span>
+                      )
+                    } else if (isWarning) {
+                      rmsTooltip = `Warning State${zone ? ` (ISO Zone ${zone})` : ""}: Elevated vibrations detected`
+                      statusDot = (
+                        <span className="relative flex h-2 w-2 items-center justify-center shrink-0" title={rmsTooltip}>
+                          <span className="animate-subtle-pulse absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-40" />
+                          <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-400 shadow-[0_0_4px_rgba(251,191,36,0.6)]" />
+                        </span>
+                      )
+                    } else if (isGood && rmsVal != null) {
+                      rmsTooltip = `Normal Operating State${zone ? ` (ISO Zone ${zone})` : ""}`
+                      statusDot = (
+                        <span className="relative flex h-1.5 w-1.5 items-center justify-center shrink-0" title={rmsTooltip}>
+                          <span className="inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500/80 dark:bg-emerald-400/80" />
+                        </span>
+                      )
+                    }
 
                     return (
                       <div
@@ -3295,7 +3641,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                         {/* Table Row Main */}
                         <div
                           onClick={() => setActiveCheckpointId(cp.id)}
-                          className="grid grid-cols-[24px_1fr_1fr_44px_24px] items-center px-1 py-1.5 cursor-pointer text-[11px] font-mono h-[30px]"
+                          className="grid grid-cols-[20px_1fr_1fr_54px_22px] items-center px-1 py-1.5 cursor-pointer text-[11px] font-mono h-[30px]"
                         >
                           {/* Selection Checkbox */}
                           <div className="flex items-center justify-center">
@@ -3321,12 +3667,25 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                           {/* Time */}
                           <div className="text-muted-foreground truncate">{dt.time}</div>
 
-                          {/* RMS */}
+                          {/* RMS with Status Indicator */}
                           <div
-                            className={`text-right font-semibold pr-1 ${isAlert ? "text-rose-500 font-bold" : "text-foreground"
-                              }`}
+                            className="flex items-center justify-end gap-1.5 pr-1"
+                            title={rmsTooltip}
                           >
-                            {rmsVal != null ? rmsVal.toFixed(1) : "—"}
+                            {statusDot}
+                            <span
+                              className={`font-semibold ${
+                                isCritical
+                                  ? "text-rose-500 font-bold"
+                                  : isWarning
+                                  ? "text-amber-500 dark:text-amber-400"
+                                  : rmsVal != null
+                                  ? "text-foreground"
+                                  : "text-muted-foreground"
+                              }`}
+                            >
+                              {rmsVal != null ? rmsVal.toFixed(1) : "—"}
+                            </span>
                           </div>
 
                           {/* Expand Accordion Button */}
@@ -3867,47 +4226,78 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 )}
               </div>
 
-              {/* Dual-Handle Client-Side Range Zoom Scrub Bar (Dense & Compact) */}
+              {/* Dual-Handle Client-Side Range Zoom Scrub Bar (Matched 1:1 with X-Axis Ticks) */}
               {chartSeriesData && (
-                <div className="pt-1 border-t border-border/50 flex items-center gap-2 shrink-0">
-                  {/* Range Slider Track */}
+                <div className="pt-1.5 pb-0.5 flex items-center gap-2 relative shrink-0">
+                  {/* Range Slider Track - Aligned Exactly with Chart X-Axis Ticks */}
                   <div
                     ref={sliderTrackRef}
                     onWheel={handleSliderWheel}
-                    className="relative flex-1 h-2 bg-muted/40 rounded cursor-ew-resize overflow-hidden group hover:bg-muted/60 transition-colors"
-                    title="Drag handles or scroll mouse wheel over track to zoom X-axis"
+                    style={{
+                      marginLeft: `${chartPlotBounds.left}px`,
+                    }}
+                    className="relative flex-1 h-1 bg-muted/70 dark:bg-muted/40 rounded-full cursor-ew-resize group transition-colors"
+                    title="Drag handles, blue bar to pan, or scroll mouse wheel over track to zoom X-axis"
                   >
-                    {/* Active Selection Fill */}
+                    {/* Active Selection Fill (Draggable to Pan) */}
                     <div
-                      className="absolute top-0 bottom-0 bg-sky-500/20 border-x border-sky-500/80"
+                      ref={selectionFillRef}
+                      onMouseDown={handleSliderPanStart}
+                      onTouchStart={handleSliderPanStart}
+                      className="absolute inset-y-0 bg-sky-500/30 dark:bg-sky-500/40 rounded-full cursor-grab active:cursor-grabbing"
                       style={{
                         left: `${sliderPercentage.left}%`,
                         right: `${sliderPercentage.right}%`,
                       }}
+                      title="Drag to pan frequency window"
                     />
 
-                    {/* Left Handle */}
+                    {/* Left Handle (Horizontal Chip) */}
                     <div
+                      ref={leftHandleRef}
                       onMouseDown={handleSliderDrag("min")}
                       onTouchStart={handleSliderDrag("min")}
-                      className="absolute top-0 bottom-0 w-2.5 bg-sky-500 rounded-l cursor-ew-resize flex items-center justify-center hover:bg-sky-400 transition-colors"
+                      className="absolute -top-[1.5px] w-2.5 h-1.5 bg-sky-500 dark:bg-sky-400 rounded-[1.5px] cursor-ew-resize hover:bg-sky-400 dark:hover:bg-sky-300 active:scale-95 transition-all shadow-xs z-10 group/handle"
                       style={{ left: `calc(${sliderPercentage.left}% - 5px)` }}
-                    />
+                      title={`Min: ${sliderMin >= 1000 ? (sliderMin / 1000).toFixed(1) + "k" : sliderMin.toFixed(0)} Hz`}
+                    >
+                      {/* Live Hover/Drag Tooltip Badge */}
+                      <div
+                        ref={leftTooltipRef}
+                        className={`absolute -top-5 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded bg-card/95 border border-border/80 text-[9px] font-mono text-foreground whitespace-nowrap shadow-xs pointer-events-none transition-opacity ${
+                          isDraggingSlider === "min" ? "opacity-100" : "opacity-0 group-hover/handle:opacity-100"
+                        }`}
+                      >
+                        {sliderMin >= 1000 ? `${(sliderMin / 1000).toFixed(1)}k` : `${sliderMin.toFixed(0)} Hz`}
+                      </div>
+                    </div>
 
-                    {/* Right Handle */}
+                    {/* Right Handle (Horizontal Chip) */}
                     <div
+                      ref={rightHandleRef}
                       onMouseDown={handleSliderDrag("max")}
                       onTouchStart={handleSliderDrag("max")}
-                      className="absolute top-0 bottom-0 w-2.5 bg-sky-500 rounded-r cursor-ew-resize flex items-center justify-center hover:bg-sky-400 transition-colors"
+                      className="absolute -top-[1.5px] w-2.5 h-1.5 bg-sky-500 dark:bg-sky-400 rounded-[1.5px] cursor-ew-resize hover:bg-sky-400 dark:hover:bg-sky-300 active:scale-95 transition-all shadow-xs z-10 group/handle"
                       style={{ right: `calc(${sliderPercentage.right}% - 5px)` }}
-                    />
+                      title={`Max: ${sliderMax >= 1000 ? (sliderMax / 1000).toFixed(1) + "k" : sliderMax.toFixed(0)} Hz`}
+                    >
+                      {/* Live Hover/Drag Tooltip Badge */}
+                      <div
+                        ref={rightTooltipRef}
+                        className={`absolute -top-5 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded bg-card/95 border border-border/80 text-[9px] font-mono text-foreground whitespace-nowrap shadow-xs pointer-events-none transition-opacity ${
+                          isDraggingSlider === "max" ? "opacity-100" : "opacity-0 group-hover/handle:opacity-100"
+                        }`}
+                      >
+                        {sliderMax >= 1000 ? `${(sliderMax / 1000).toFixed(1)}k` : `${sliderMax.toFixed(0)} Hz`}
+                      </div>
+                    </div>
                   </div>
 
-                  {/* Reset Button next to the slider */}
+                  {/* Reset Button on the Right */}
                   <button
                     type="button"
                     onClick={handleResetFftZoom}
-                    className="h-5 px-1.5 rounded text-[10px] font-mono text-muted-foreground hover:text-foreground hover:bg-muted/40 flex items-center gap-1 cursor-pointer transition-colors border border-border/60 shrink-0"
+                    className="h-4 px-1.5 rounded text-[9.5px] font-mono text-muted-foreground hover:text-foreground hover:bg-muted/50 flex items-center gap-1 cursor-pointer transition-colors border border-border/60 shrink-0 w-[52px] justify-center"
                     title="Reset Zoom & Scales to default"
                   >
                     <RotateCcw className="h-2.5 w-2.5" />

@@ -50,7 +50,7 @@ export default {
         },
       },
       fontFamily: {
-        sans: ["'Noto Sans Condensed'", "'Noto Sans'", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "sans-serif"],
+        sans: ["'Noto Sans'", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "sans-serif"],
         mono: ["'Noto Sans Mono'", "monospace"],
         condensed: ["'Noto Sans Condensed'", "'Noto Sans'", "sans-serif"],
       },
