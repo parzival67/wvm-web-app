@@ -38,6 +38,7 @@ class MasterTable(Base):
     sample_interval_sec = Column(Integer, default=600, nullable=True)  # Sampling cycle interval (seconds)
     sample_duration_sec = Column(Integer, default=5, nullable=True)    # Burst duration (seconds)
     measurement_axis = Column(String(10), default="Z", nullable=True)  # Axis: "Z", "X", or "Y"
+    accel_range_g = Column(Integer, default=4, nullable=True)          # Full-scale range: 2, 4, 8, 16 (±g)
 
     # Relationships
     machine = relationship("Machine", back_populates="master_tables")

@@ -36,6 +36,7 @@ export interface MasterTable {
   sample_interval_sec?: number | null
   sample_duration_sec?: number | null
   measurement_axis?: string | null
+  accel_range_g?: number | null
 }
 
 export interface MasterTableCreate {
@@ -50,6 +51,7 @@ export interface MasterTableCreate {
   sample_interval_sec?: number
   sample_duration_sec?: number
   measurement_axis?: string
+  accel_range_g?: number
 }
 
 export interface Checkpoint {
@@ -178,6 +180,36 @@ export interface DeviceConfigPayload {
   accel_range_g?: number
   measurement_axis?: string
   sample_duration_s?: number
+}
+
+export interface DeviceConfigResponse {
+  status: string
+  device_id: string
+  online: boolean
+  state: string
+  ip: string
+  port?: number
+  rssi?: number
+  battery_v?: number
+  last_seen?: string
+  last_seen_sec_ago?: number
+  settings: {
+    accel_range_g: number
+    measurement_axis: string
+    sampling_rate_hz: number
+    sensitivity_g_lsb: number
+    sample_duration_s?: number
+    sample_interval_s?: number
+  }
+  mapped_sensor_id?: number
+  measurement_point?: string
+  mqtt_connected: boolean
+  config_synced_at?: string
+  timestamp?: string
+  updated?: boolean
+  dispatched_commands?: string[]
+  db_synced?: boolean
+  message?: string
 }
 
 export interface OverviewParameter {
@@ -511,18 +543,81 @@ export const api = {
     }
   },
 
-  configureDevice: async (
+  getDeviceConfig: async (
     deviceId: string,
-    config: DeviceConfigPayload
-  ): Promise<{ status: string; device_id: string; config: DeviceConfigPayload }> => {
+    refresh = false
+  ): Promise<DeviceConfigResponse> => {
     try {
-      const res = await apiClient.post(`/devices/${deviceId}/config`, config)
+      const res = await apiClient.get<DeviceConfigResponse>(
+        `/devices/${deviceId}/config${refresh ? "?refresh=true" : ""}`
+      )
       return res.data
     } catch {
       return {
-        status: "config_updated",
+        status: "error",
         device_id: deviceId,
-        config,
+        online: false,
+        state: "OFFLINE",
+        ip: "",
+        mqtt_connected: false,
+        settings: {
+          accel_range_g: 4,
+          measurement_axis: "Z",
+          sampling_rate_hz: 26666.67,
+          sensitivity_g_lsb: 0.000122,
+        },
+        message: `Unable to reach node '${deviceId}'. MQTT broker may be offline.`,
+      }
+    }
+  },
+
+  refreshDeviceConfig: async (deviceId: string): Promise<DeviceConfigResponse> => {
+    try {
+      const res = await apiClient.post<DeviceConfigResponse>(
+        `/devices/${deviceId}/refresh-config`
+      )
+      return res.data
+    } catch {
+      return {
+        status: "error",
+        device_id: deviceId,
+        online: false,
+        state: "OFFLINE",
+        ip: "",
+        mqtt_connected: false,
+        settings: {
+          accel_range_g: 4,
+          measurement_axis: "Z",
+          sampling_rate_hz: 26666.67,
+          sensitivity_g_lsb: 0.000122,
+        },
+        message: `Failed to refresh node '${deviceId}'. Edge gateway unreachable.`,
+      }
+    }
+  },
+
+  configureDevice: async (
+    deviceId: string,
+    config: DeviceConfigPayload
+  ): Promise<DeviceConfigResponse> => {
+    try {
+      const res = await apiClient.post<DeviceConfigResponse>(`/devices/${deviceId}/config`, config)
+      return res.data
+    } catch {
+      return {
+        status: "error",
+        device_id: deviceId,
+        online: false,
+        state: "OFFLINE",
+        ip: "",
+        mqtt_connected: false,
+        settings: {
+          accel_range_g: config.accel_range_g || 4,
+          measurement_axis: config.measurement_axis || "Z",
+          sampling_rate_hz: 26666.67,
+          sensitivity_g_lsb: 0.000122,
+        },
+        message: "Failed to dispatch configuration commands to MQTT broker.",
       }
     }
   },

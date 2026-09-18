@@ -119,9 +119,10 @@ const BEARING_DEFECT_THEMES = {
 
 // Flat, Minimalist Palette for Industrial Diagnostics
 const THEME = {
-  accent: "#0284c7", // Precision Cerulean / Deep Sky Blue (High contrast, refined instrumentation feel)
-  baseline: "#e11d48", // Flat Subdued Rose (Baseline Reference)
-  dominant: "#38bdf8", // Subtle Sky/Cyan for dominant frequency cursor (1X)
+  accent: "#38bdf8", // Refined Ice Cyan (Luminous, crisp, eliminates dark-mode blue clutter)
+  accentLight: "#0284c7", // Precision Cerulean for light mode
+  baseline: "#f43f5e", // Rose-500 (Subdued Baseline Reference)
+  dominant: "#f59e0b", // Amber-500 for Dominant Frequency / Harmonic Cursors (1X..10X)
 }
 
 export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
@@ -1673,13 +1674,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   ctx.save()
                   ctx.beginPath()
                   ctx.setLineDash(order === 1 ? [4, 4] : [2, 3])
-                  ctx.strokeStyle = order === 1 ? (isDark ? THEME.dominant : "#0284c7") : (isDark ? "rgba(56, 189, 248, 0.45)" : "rgba(2, 132, 199, 0.45)")
+                  ctx.strokeStyle = order === 1 ? (isDark ? THEME.dominant : "#d97706") : (isDark ? "rgba(245, 158, 11, 0.45)" : "rgba(217, 119, 6, 0.45)")
                   ctx.lineWidth = order === 1 ? 1.3 : 0.8
                   ctx.moveTo(xPos, u.bbox.top)
                   ctx.lineTo(xPos, u.bbox.top + u.bbox.height)
                   ctx.stroke()
 
-                  ctx.fillStyle = order === 1 ? (isDark ? THEME.dominant : "#0284c7") : (isDark ? "rgba(56, 189, 248, 0.85)" : "rgba(2, 132, 199, 0.85)")
+                  ctx.fillStyle = order === 1 ? (isDark ? THEME.dominant : "#d97706") : (isDark ? "rgba(245, 158, 11, 0.85)" : "rgba(217, 119, 6, 0.85)")
                   ctx.font = order === 1 ? "600 9px 'Noto Sans Mono', monospace" : "500 8.5px 'Noto Sans Mono', monospace"
                   ctx.textAlign = "left"
                   ctx.fillText(
@@ -1909,15 +1910,15 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         {}, // X axis series
         {
           label: mode === "fft" || mode === "defects" ? (spectrumType === "psd" ? "Current PSD" : "Current Spectrum") : "Waveform",
-          stroke: THEME.accent,
-          width: 1.0,
+          stroke: isDark ? THEME.accent : THEME.accentLight,
+          width: 0.85,
         },
         ...(showBaseline
           ? [
             {
               label: spectrumType === "psd" ? "Baseline PSD" : "Baseline Reference",
               stroke: THEME.baseline,
-              width: 0.9,
+              width: 0.85,
               dash: [4, 3],
             },
           ]
@@ -2658,15 +2659,15 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         {}, // X axis
         {
           label: "Waveform Accel",
-          stroke: THEME.accent,
-          width: 1.0,
+          stroke: isDark ? THEME.accent : THEME.accentLight,
+          width: 0.85,
         },
         ...(showBaseline
           ? [
             {
               label: "Baseline Reference",
               stroke: THEME.baseline,
-              width: 0.9,
+              width: 0.85,
               dash: [4, 3],
             },
           ]

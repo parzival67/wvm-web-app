@@ -102,6 +102,14 @@ class MQTTDeviceScanner:
             firmware = payload.get("firmware", "")
 
             with self._lock:
+                prev = self._nodes.get(device_name, {})
+                axis_val = payload.get("axis") or prev.get("measurement_axis", "Z")
+                fs_val = payload.get("fs") or payload.get("range") or prev.get("accel_range_g", 4)
+                try:
+                    fs_val = int(fs_val)
+                except (TypeError, ValueError):
+                    fs_val = 4
+
                 self._nodes[device_name] = {
                     "device_id": device_name,
                     "ip": ip,
@@ -110,12 +118,83 @@ class MQTTDeviceScanner:
                     "rssi": rssi,
                     "battery_v": battery_v,
                     "firmware": firmware,
+                    "accel_range_g": fs_val,
+                    "measurement_axis": str(axis_val).upper(),
+                    "sampling_rate_hz": prev.get("sampling_rate_hz", 26666.67),
+                    "config_synced_at": prev.get("config_synced_at"),
                     "last_seen": datetime.now(timezone.utc).isoformat(),
                     "last_seen_epoch": time.time(),
                 }
 
         except Exception as e:
             logger.error(f"[DeviceScanner] Failed to parse MQTT status: {e}")
+
+    def send_raw_command(self, device_id: str, command: str) -> bool:
+        """Send a raw command to a node via MQTT."""
+        if not self._connected:
+            return False
+        topic = f"wvm/{device_id}/command"
+        payload = f"{self.passkey} {command}"
+        res = self._client.publish(topic, payload, qos=1)
+        if res.rc == mqtt.MQTT_ERR_SUCCESS:
+            logger.info(f"[DeviceScanner] Published to {topic} -> '{payload}'")
+            return True
+        else:
+            logger.warning(f"[DeviceScanner] Publish failed to {topic} (rc={res.rc})")
+            return False
+
+    def set_device_config(
+        self,
+        device_id: str,
+        accel_range_g: Optional[int] = None,
+        measurement_axis: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Dispatch SET_FS and SET_AXIS commands over MQTT and update cache."""
+        if not self._connected:
+            raise RuntimeError("MQTT broker is offline or disconnected.")
+
+        dispatched = []
+        errors = []
+
+        if accel_range_g is not None:
+            if accel_range_g not in (2, 4, 8, 16):
+                raise ValueError(f"Invalid full-scale range {accel_range_g}g. Must be 2, 4, 8, or 16.")
+            cmd = f"SET_FS {accel_range_g}"
+            if self.send_raw_command(device_id, cmd):
+                dispatched.append(cmd)
+            else:
+                errors.append(f"Failed to publish '{cmd}' over MQTT")
+
+        if measurement_axis is not None:
+            axis_clean = measurement_axis.upper().strip()
+            if axis_clean not in ("X", "Y", "Z", "ALL"):
+                raise ValueError(f"Invalid measurement axis '{measurement_axis}'. Must be X, Y, Z, or ALL.")
+            cmd = f"SET_AXIS {axis_clean}"
+            if self.send_raw_command(device_id, cmd):
+                dispatched.append(cmd)
+            else:
+                errors.append(f"Failed to publish '{cmd}' over MQTT")
+
+        # Update cache
+        with self._lock:
+            node = self._nodes.setdefault(device_id, {
+                "device_id": device_id,
+                "state": "IDLE",
+                "ip": "",
+                "last_seen": datetime.now(timezone.utc).isoformat(),
+                "last_seen_epoch": time.time(),
+            })
+            if accel_range_g is not None:
+                node["accel_range_g"] = accel_range_g
+            if measurement_axis is not None:
+                node["measurement_axis"] = measurement_axis.upper().strip()
+            node["config_synced_at"] = datetime.now(timezone.utc).isoformat()
+
+        return {
+            "dispatched": dispatched,
+            "errors": errors,
+            "success": len(errors) == 0 and len(dispatched) > 0,
+        }
 
     def get_discovered_nodes(self, max_stale_sec: float = 60.0) -> List[Dict[str, Any]]:
         """Return list of recently-seen nodes (within max_stale_sec)."""
@@ -345,3 +424,150 @@ def send_device_command(device_id: str, req: CommandRequest) -> Dict[str, Any]:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to send command: {e}")
+
+
+@router.get("/{device_id}/config")
+def get_device_config(
+    device_id: str,
+    refresh: bool = Query(False, description="Scan broker briefly for fresh heartbeat before returning"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Get the actual live configuration and hardware settings of a sensor node.
+    Reflects the active measurement axis, full-scale acceleration range, and broker telemetry.
+    """
+    scanner = get_scanner()
+    if refresh:
+        scanner.trigger_scan(scan_duration=1.0)
+
+    nodes = scanner.get_discovered_nodes(max_stale_sec=120.0)
+    node = next((n for n in nodes if n["device_id"] == device_id), None)
+
+    # Check database record if mapped
+    db_sensor = db.query(MasterTableModel).filter(MasterTableModel.device_id == device_id).first()
+    db_axis = db_sensor.measurement_axis if db_sensor and db_sensor.measurement_axis else "Z"
+    db_range = getattr(db_sensor, "accel_range_g", 4) if db_sensor else 4
+
+    accel_range = (node.get("accel_range_g") if node and node.get("accel_range_g") else db_range) or 4
+    measurement_axis = (node.get("measurement_axis") if node and node.get("measurement_axis") else db_axis) or "Z"
+
+    SENSITIVITIES = {2: 0.000061, 4: 0.000122, 8: 0.000244, 16: 0.000488}
+
+    return {
+        "status": "success",
+        "device_id": device_id,
+        "online": bool(node.get("online")) if node else False,
+        "state": node.get("state", "UNKNOWN") if node else "OFFLINE",
+        "ip": node.get("ip", "") if node else "",
+        "port": node.get("port", 12345) if node else 12345,
+        "rssi": node.get("rssi", 0) if node else 0,
+        "battery_v": node.get("battery_v", 0.0) if node else 0.0,
+        "last_seen": node.get("last_seen", "") if node else None,
+        "last_seen_sec_ago": node.get("last_seen_sec_ago", None) if node else None,
+        "settings": {
+            "accel_range_g": accel_range,
+            "measurement_axis": measurement_axis,
+            "sampling_rate_hz": 26666.67,
+            "sensitivity_g_lsb": SENSITIVITIES.get(accel_range, 0.000122),
+            "sample_duration_s": db_sensor.sample_duration_sec if db_sensor else 5,
+            "sample_interval_s": db_sensor.sample_interval_sec if db_sensor else 600,
+        },
+        "mapped_sensor_id": db_sensor.id if db_sensor else None,
+        "measurement_point": db_sensor.measurement_point if db_sensor else None,
+        "mqtt_connected": scanner.is_connected,
+        "config_synced_at": node.get("config_synced_at") if node else None,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.post("/{device_id}/config")
+def configure_device(
+    device_id: str,
+    req: DeviceConfigRequest,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Configure vibration sensor hardware settings over MQTT.
+    Dispatches 'SET_FS <range>' and/or 'SET_AXIS <axis>' to topic wvm/<device_id>/command.
+    Also synchronizes any mapped MasterTable entries in PostgreSQL.
+    """
+    scanner = get_scanner()
+    if not scanner.is_connected:
+        raise HTTPException(
+            status_code=503,
+            detail="MQTT broker (172.18.101.64) is currently offline or unreachable."
+        )
+
+    # Validate scale range
+    if req.accel_range_g is not None and req.accel_range_g not in (2, 4, 8, 16):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid full-scale range: ±{req.accel_range_g}g. Supported values are: 2, 4, 8, 16."
+        )
+
+    # Validate measurement axis
+    if req.measurement_axis is not None and req.measurement_axis.upper().strip() not in ("X", "Y", "Z", "ALL"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid measurement axis: '{req.measurement_axis}'. Supported values are: X, Y, Z, ALL."
+        )
+
+    try:
+        res = scanner.set_device_config(
+            device_id=device_id,
+            accel_range_g=req.accel_range_g,
+            measurement_axis=req.measurement_axis,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to dispatch hardware commands: {e}")
+
+    # Synchronize database if mapped
+    updated_db_records = 0
+    db_sensors = db.query(MasterTableModel).filter(MasterTableModel.device_id == device_id).all()
+    for s in db_sensors:
+        if req.measurement_axis is not None:
+            s.measurement_axis = req.measurement_axis.upper().strip()
+        if req.accel_range_g is not None:
+            s.accel_range_g = req.accel_range_g
+        if req.sample_duration_s is not None:
+            s.sample_duration_sec = int(req.sample_duration_s)
+        updated_db_records += 1
+
+    if updated_db_records > 0:
+        db.commit()
+
+    SENSITIVITIES = {2: 0.000061, 4: 0.000122, 8: 0.000244, 16: 0.000488}
+    current_range = req.accel_range_g or (db_sensors[0].accel_range_g if db_sensors else 4)
+    current_axis = (req.measurement_axis.upper().strip() if req.measurement_axis else (db_sensors[0].measurement_axis if db_sensors else "Z"))
+
+    dispatched_str = ", ".join(res["dispatched"]) if res["dispatched"] else "No changes dispatched"
+
+    return {
+        "status": "success",
+        "updated": True,
+        "device_id": device_id,
+        "dispatched_commands": res["dispatched"],
+        "settings": {
+            "accel_range_g": current_range,
+            "measurement_axis": current_axis,
+            "sampling_rate_hz": 26666.67,
+            "sensitivity_g_lsb": SENSITIVITIES.get(current_range, 0.000122),
+            "sample_duration_s": req.sample_duration_s or (db_sensors[0].sample_duration_sec if db_sensors else 5),
+        },
+        "db_synced": updated_db_records > 0,
+        "mqtt_connected": scanner.is_connected,
+        "message": f"Successfully updated sensor settings via MQTT ({dispatched_str}).",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.post("/{device_id}/refresh-config")
+def refresh_device_config(
+    device_id: str,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Force a live refresh from the MQTT broker and return verified actual sensor settings.
+    """
+    return get_device_config(device_id=device_id, refresh=True, db=db)
+

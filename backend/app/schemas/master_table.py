@@ -14,6 +14,7 @@ class MasterTableBase(BaseModel):
     sample_interval_sec: Optional[int] = 600
     sample_duration_sec: Optional[int] = 5
     measurement_axis: Optional[str] = "Z"
+    accel_range_g: Optional[int] = 4
 
 
 class MasterTableCreate(MasterTableBase):
@@ -32,6 +33,7 @@ class MasterTableUpdate(BaseModel):
     sample_interval_sec: Optional[int] = None
     sample_duration_sec: Optional[int] = None
     measurement_axis: Optional[str] = None
+    accel_range_g: Optional[int] = None
 
 
 class MasterTable(MasterTableBase):
