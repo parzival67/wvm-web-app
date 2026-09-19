@@ -38,7 +38,11 @@ def startup_event():
         # Non-destructive column additions for existing PostgreSQL / SQLite databases
         with engine.begin() as conn:
             # MasterTable trigger columns
-            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS trigger_mode VARCHAR(20) DEFAULT 'interval'"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS trigger_mode VARCHAR(64) DEFAULT 'interval'"))
+            try:
+                conn.execute(text("ALTER TABLE master_table ALTER COLUMN trigger_mode TYPE VARCHAR(64)"))
+            except Exception:
+                pass
             conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS state_node_id VARCHAR(64)"))
             conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS state_node_channel VARCHAR(10) DEFAULT 'ch0'"))
             conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_current_min DOUBLE PRECISION DEFAULT 1.5"))

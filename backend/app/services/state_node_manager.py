@@ -209,7 +209,7 @@ class StateNodeManager:
         try:
             # Query measurement points configured for threshold triggering mapped to this device_id
             pts = db.query(MasterTableModel).filter(
-                MasterTableModel.trigger_mode == "threshold",
+                MasterTableModel.trigger_mode.contains("threshold"),
                 MasterTableModel.state_node_id == device_id
             ).all()
 

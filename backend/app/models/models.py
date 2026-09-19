@@ -64,7 +64,7 @@ class MasterTable(Base):
     accel_range_g = Column(Integer, default=4, nullable=True)          # Full-scale range: 2, 4, 8, 16 (±g)
 
     # Triggering Configuration (Interval vs. Current Threshold vs. Machining vs. Manual)
-    trigger_mode = Column(String(20), default="interval", nullable=True)  # "interval", "threshold", "machining", "manual"
+    trigger_mode = Column(String(64), default="interval", nullable=True)  # Comma-separated multi-select: "interval,threshold,manual"
     state_node_id = Column(String(64), ForeignKey('state_node.device_id', ondelete='SET NULL'), nullable=True)
     state_node_channel = Column(String(10), default="ch0", nullable=True) # "ch0", "ch1", "ch2", "ch3"
     idle_current_min = Column(Float, default=1.5, nullable=True)          # Lower limit of idle window (Amperes)

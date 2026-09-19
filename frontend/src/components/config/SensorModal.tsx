@@ -136,6 +136,36 @@ const SENSITIVITY_BY_RANGE: Record<number, string> = {
   16: "0.000488 g/LSB",
 }
 
+function ToggleSwitch({
+  checked,
+  onChange,
+  id,
+}: {
+  checked: boolean
+  onChange: (checked: boolean) => void
+  id?: string
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      id={id}
+      aria-checked={checked}
+      onClick={(e) => {
+        e.stopPropagation()
+        onChange(!checked)
+      }}
+      className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${checked ? "bg-primary" : "bg-muted-foreground/30 hover:bg-muted-foreground/40"
+        }`}
+    >
+      <span
+        className={`pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${checked ? "translate-x-3" : "translate-x-0"
+          }`}
+      />
+    </button>
+  )
+}
+
 export const SensorModal: React.FC<SensorModalProps> = ({
   isOpen,
   onClose,
@@ -172,10 +202,28 @@ export const SensorModal: React.FC<SensorModalProps> = ({
   const [measurementAxis, setMeasurementAxis] = useState<string>(initialData?.measurement_axis || "Z")
   const [accelRangeG, setAccelRangeG] = useState<number>(initialData?.accel_range_g || 4)
 
-  // Triggering & State Node Configuration
-  const [triggerMode, setTriggerMode] = useState<"interval" | "threshold" | "manual" | "machining">(
-    (initialData?.trigger_mode as any) || "interval"
+  // Parse comma-separated multi-select trigger modes
+  const parseTriggerModes = (raw?: string | null): string[] => {
+    if (!raw) return ["interval"]
+    const parts = raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)
+    return parts.length > 0 ? parts : ["interval"]
+  }
+
+  // Triggering & State Node Configuration (Multi-select)
+  const [triggerModes, setTriggerModes] = useState<string[]>(() =>
+    parseTriggerModes(initialData?.trigger_mode)
   )
+  const [showFleetPicker, setShowFleetPicker] = useState<boolean>(!initialData?.device_id)
+
+  const toggleTriggerMode = (mode: string) => {
+    setTriggerModes((prev) => {
+      if (prev.includes(mode)) {
+        return prev.filter((m) => m !== mode)
+      } else {
+        return [...prev, mode]
+      }
+    })
+  }
   const [stateNodeId, setStateNodeId] = useState<string>(initialData?.state_node_id || "")
   const [stateNodeChannel, setStateNodeChannel] = useState<string>(initialData?.state_node_channel || "ch0")
   const [idleCurrentMin, setIdleCurrentMin] = useState<number>(initialData?.idle_current_min ?? 1.5)
@@ -233,7 +281,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       loadAvailableDevices()
-      api.getStateNodes().then((res) => setAvailableStateNodes(res || [])).catch(() => {})
+      api.getStateNodes().then((res) => setAvailableStateNodes(res || [])).catch(() => { })
     }
   }, [isOpen])
 
@@ -394,7 +442,8 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       setSampleDurationSec(initialData.sample_duration_sec || 5)
       setMeasurementAxis(initialData.measurement_axis || "Z")
       setAccelRangeG(initialData.accel_range_g || 4)
-      setTriggerMode((initialData.trigger_mode as any) || "interval")
+      setTriggerModes(parseTriggerModes(initialData.trigger_mode))
+      setShowFleetPicker(!initialData.device_id)
       setStateNodeId(initialData.state_node_id || "")
       setStateNodeChannel(initialData.state_node_channel || "ch0")
       setIdleCurrentMin(initialData.idle_current_min ?? 1.5)
@@ -424,7 +473,8 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       setSampleDurationSec(5)
       setMeasurementAxis("Z")
       setAccelRangeG(4)
-      setTriggerMode("interval")
+      setTriggerModes(["interval"])
+      setShowFleetPicker(true)
       setStateNodeId("")
       setStateNodeChannel("ch0")
       setIdleCurrentMin(1.5)
@@ -461,6 +511,10 @@ export const SensorModal: React.FC<SensorModalProps> = ({
     const finalPoint =
       selectedPoint === "Custom / Other" ? customPoint : selectedPoint
 
+    const isInterval = triggerModes.includes("interval")
+    const isThreshold = triggerModes.includes("threshold")
+    const finalTriggerMode = triggerModes.length > 0 ? triggerModes.join(",") : "interval"
+
     const payload: any = {
       machine_id: Number(machineId),
       device_id: deviceId || undefined,
@@ -474,13 +528,13 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       sample_duration_sec: Number(sampleDurationSec),
       measurement_axis: measurementAxis,
       accel_range_g: Number(accelRangeG),
-      trigger_mode: triggerMode,
-      state_node_id: triggerMode === "threshold" ? (stateNodeId || undefined) : undefined,
-      state_node_channel: triggerMode === "threshold" ? stateNodeChannel : undefined,
-      idle_current_min: triggerMode === "threshold" ? Number(idleCurrentMin) : undefined,
-      idle_current_max: triggerMode === "threshold" ? Number(idleCurrentMax) : undefined,
-      idle_dwell_sec: triggerMode === "threshold" ? Number(idleDwellSec) : undefined,
-      cooldown_sec: triggerMode === "threshold" ? Number(cooldownSec) : undefined,
+      trigger_mode: finalTriggerMode,
+      state_node_id: isThreshold ? (stateNodeId || undefined) : undefined,
+      state_node_channel: isThreshold ? stateNodeChannel : undefined,
+      idle_current_min: isThreshold ? Number(idleCurrentMin) : undefined,
+      idle_current_max: isThreshold ? Number(idleCurrentMax) : undefined,
+      idle_dwell_sec: isThreshold ? Number(idleDwellSec) : undefined,
+      cooldown_sec: isThreshold ? Number(cooldownSec) : undefined,
     }
 
     try {
@@ -510,6 +564,10 @@ export const SensorModal: React.FC<SensorModalProps> = ({
     short: measurementAxis,
     title: measurementAxis,
   }
+
+  const isInterval = triggerModes.includes("interval")
+  const isThreshold = triggerModes.includes("threshold")
+  const isManual = triggerModes.includes("manual")
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -738,32 +796,46 @@ export const SensorModal: React.FC<SensorModalProps> = ({
               </div>
             </div>
 
-            {/* ===== RIGHT COLUMN: Automated Sampling & Wireless Fleet ===== */}
+            {/* ===== RIGHT COLUMN: Sensor & Hardware + Trigger Strategy ===== */}
             <div className="flex flex-col gap-3">
-              {/* SECTION 3: Automated Sampling & Hardware Settings */}
+              {/* CARD 1: Sensor & Hardware Settings */}
               <div className="p-3.5 rounded-lg border border-border/60 bg-card/40 shadow-2xs space-y-2.5">
                 <div className="flex items-center justify-between border-b border-border/50 pb-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                    <Clock className="h-3.5 w-3.5 text-primary" />
-                    3. Sampling &amp; Sensor Hardware
-                  </span>
-                  {deviceId && (
-                    <button
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 font-sans">
+                      <Radio className="h-3.5 w-3.5 text-primary" />
+                      3. Sensor &amp; Hardware
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {deviceId && (
+                      <button
+                        type="button"
+                        onClick={handleRefreshSensorSettings}
+                        disabled={refreshingSettings}
+                        title="Sync live settings from sensor over MQTT"
+                        className="inline-flex items-center gap-1.5 text-[10px] font-medium text-primary hover:text-primary/80 transition-colors cursor-pointer disabled:opacity-50 font-sans"
+                      >
+                        <RefreshCw className={`h-2.5 w-2.5 ${refreshingSettings ? "animate-spin" : ""}`} />
+                        <span>{refreshingSettings ? "Syncing..." : "Refresh"}</span>
+                      </button>
+                    )}
+                    <Button
                       type="button"
-                      onClick={handleRefreshSensorSettings}
-                      disabled={refreshingSettings}
-                      title="Sync live settings from sensor over MQTT"
-                      className="inline-flex items-center gap-1.5 text-[10px] font-medium text-primary hover:text-primary/80 transition-colors cursor-pointer disabled:opacity-50"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowFleetPicker((prev) => !prev)}
+                      className="h-6 px-2 text-[10px] gap-1 rounded-md border-border/70 text-muted-foreground hover:text-foreground cursor-pointer font-sans"
                     >
-                      <RefreshCw className={`h-2.5 w-2.5 ${refreshingSettings ? "animate-spin" : ""}`} />
-                      <span>{refreshingSettings ? "Syncing..." : "Refresh from Sensor"}</span>
-                    </button>
-                  )}
+                      <span>{showFleetPicker ? "Close Fleet" : deviceId ? "Change Sensor" : "Pick Sensor"}</span>
+                    </Button>
+                  </div>
                 </div>
 
+                {/* Settings feedback banner */}
                 {settingsFeedback && (
                   <div
-                    className={`p-1.5 px-2.5 rounded-md text-[10px] flex items-center gap-2 ${settingsFeedback.type === "success"
+                    className={`p-1.5 px-2.5 rounded-md text-[10px] flex items-center gap-2 font-sans ${settingsFeedback.type === "success"
                       ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20"
                       : "bg-destructive/10 text-destructive border border-destructive/20"
                       }`}
@@ -777,52 +849,156 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                   </div>
                 )}
 
-                <div className="space-y-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <Label className="text-[11px] font-medium text-muted-foreground">Sample Interval</Label>
-                      <Select
-                        value={String(sampleIntervalSec)}
-                        onValueChange={(val) => setSampleIntervalSec(Number(val))}
-                      >
-                        <SelectTrigger className="h-8 text-xs rounded-md shadow-none bg-background px-3 border-border/70 w-full">
-                          <SelectValue placeholder="Select interval" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="60" className="text-xs">1 min</SelectItem>
-                          <SelectItem value="300" className="text-xs">5 mins</SelectItem>
-                          <SelectItem value="600" className="text-xs">10 mins</SelectItem>
-                          <SelectItem value="900" className="text-xs">15 mins</SelectItem>
-                          <SelectItem value="1800" className="text-xs">30 mins</SelectItem>
-                          <SelectItem value="3600" className="text-xs">1 hour</SelectItem>
-                        </SelectContent>
-                      </Select>
+                {/* Already Setup Sensor Display */}
+                {deviceId ? (
+                  <div className="p-2.5 rounded-md border border-border/70 bg-background/80 shadow-2xs flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="relative flex h-2.5 w-2.5 shrink-0">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-sans text-xs font-semibold text-foreground tracking-tight">
+                            {deviceId}
+                          </span>
+                          {availableDevices.find((d) => d.device_id === deviceId)?.ip && (
+                            <span className="text-[10px] font-mono tabular-nums text-muted-foreground bg-muted/50 px-1.5 py-0.5 rounded border border-border/40">
+                              {availableDevices.find((d) => d.device_id === deviceId)?.ip}
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="space-y-1">
-                      <Label className="text-[11px] font-medium text-muted-foreground">Burst Duration</Label>
-                      <Select
-                        value={String(sampleDurationSec)}
-                        onValueChange={(val) => setSampleDurationSec(Number(val))}
+                    <div className="flex items-center gap-2 shrink-0">
+                      {availableDevices.find((d) => d.device_id === deviceId)?.rssi != null && (
+                        <span className="text-[10px] font-mono tabular-nums text-muted-foreground flex items-center gap-1">
+                          <Wifi className="h-2.5 w-2.5 text-emerald-500" />
+                          <span>{availableDevices.find((d) => d.device_id === deviceId)?.rssi} dBm</span>
+                        </span>
+                      )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleTestConnection}
+                        disabled={testingConnection}
+                        title="Ping sensor node over MQTT"
+                        className={`h-5 px-1.5 text-[9.5px] gap-1 rounded border border-border/50 hover:bg-muted font-mono shadow-none cursor-pointer ${testResult && testResult.status === "connected"
+                          ? "text-emerald-600 dark:text-emerald-400 border-emerald-500/40 bg-emerald-500/10 font-bold"
+                          : ""
+                          }`}
                       >
-                        <SelectTrigger className="h-8 text-xs rounded-md shadow-none bg-background px-3 border-border/70 w-full">
-                          <SelectValue placeholder="Select duration" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="3" className="text-xs">3 sec</SelectItem>
-                          <SelectItem value="5" className="text-xs">5 sec</SelectItem>
-                          <SelectItem value="10" className="text-xs">10 sec</SelectItem>
-                        </SelectContent>
-                      </Select>
+                        <Wifi className={`h-2 w-2 ${testingConnection ? "animate-pulse text-primary" : ""}`} />
+                        <span>
+                          {testingConnection
+                            ? "..."
+                            : testResult && testResult.status === "connected"
+                              ? `${testResult.latency_ms}ms`
+                              : "Ping"}
+                        </span>
+                      </Button>
                     </div>
                   </div>
+                ) : (
+                  <div className="p-2.5 rounded-md border border-amber-500/30 bg-amber-500/5 text-xs text-amber-700 dark:text-amber-400 font-sans flex items-center justify-between">
+                    <span>No sensor node assigned. Select one from the fleet below.</span>
+                  </div>
+                )}
 
-                  {/* Segmented Controls with Inline Details */}
-                  <div className="grid grid-cols-2 gap-2 pt-0.5">
-                    {/* Measurement Axis Segmented Control - Radial / Axial shown inline and on buttons */}
+                {/* Collapsible Fleet Discovery List */}
+                {(showFleetPicker || !deviceId) && (
+                  <div className="p-2.5 rounded-md border border-border/60 bg-muted/20 space-y-2 animate-in fade-in duration-150">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10.5px] font-semibold text-muted-foreground flex items-center gap-1.5 font-sans">
+                        <Radio className="h-3 w-3 text-primary" />
+                        Select Sensor Node ({displayedDevices.length})
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={handleScanDiscovery}
+                        disabled={scanning}
+                        className="h-5 px-2 text-[9.5px] gap-1 rounded border-border/70 font-sans shadow-none cursor-pointer"
+                      >
+                        <RefreshCw className={`h-2 w-2 ${scanning ? "animate-spin text-primary" : ""}`} />
+                        <span>{scanning ? "Scanning..." : "Scan Fleet"}</span>
+                      </Button>
+                    </div>
+
+                    <div className="space-y-1 max-h-[140px] overflow-y-auto pr-1 custom-scrollbar">
+                      {displayedDevices.length === 0 && !scanning ? (
+                        <div className="py-3 px-2 text-center rounded border border-border/50 bg-background/50 text-muted-foreground text-xs font-sans">
+                          <WifiOff className="h-3.5 w-3.5 mx-auto mb-1 opacity-40" />
+                          <p className="font-medium text-foreground text-[11px]">No active sensors discovered</p>
+                          <p className="text-[10px] mt-0.5 text-muted-foreground">
+                            Click &ldquo;Scan Fleet&rdquo; to discover wireless sensors on MQTT.
+                          </p>
+                        </div>
+                      ) : scanning ? (
+                        <div className="py-3 px-2 text-center rounded border border-border/50 bg-background/50 flex items-center justify-center gap-2 text-xs text-muted-foreground font-mono">
+                          <RefreshCw className="h-3 w-3 animate-spin text-primary" />
+                          <span className="text-[10.5px]">Scanning for online sensor nodes...</span>
+                        </div>
+                      ) : (
+                        displayedDevices.map((dev) => {
+                          const isSelected = deviceId === dev.device_id
+                          return (
+                            <div
+                              key={dev.device_id}
+                              onClick={() => {
+                                setDeviceId(dev.device_id)
+                                setTestResult(null)
+                              }}
+                              className={`px-2 py-1.5 rounded border transition-all cursor-pointer flex items-center justify-between gap-2 text-xs ${isSelected
+                                ? "bg-primary/10 border-primary/60 text-foreground ring-1 ring-primary/30"
+                                : "bg-background/80 hover:bg-muted/40 border-border/60 text-muted-foreground hover:text-foreground"
+                                }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <div
+                                  className={`h-3 w-3 rounded-full border flex items-center justify-center shrink-0 transition-all ${isSelected
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "border-muted-foreground/40 bg-transparent"
+                                    }`}
+                                >
+                                  {isSelected && <div className="h-1.5 w-1.5 rounded-full bg-primary-foreground" />}
+                                </div>
+                                <span className="font-sans text-xs font-semibold text-foreground whitespace-nowrap">
+                                  {dev.device_id}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                                {dev.ip && (
+                                  <span className="text-[9.5px] font-mono tabular-nums text-muted-foreground bg-muted/50 px-1 py-0.5 rounded border border-border/40">
+                                    {dev.ip}
+                                  </span>
+                                )}
+                                {dev.rssi != null && dev.rssi !== 0 && (
+                                  <span className="text-[9.5px] font-mono tabular-nums text-muted-foreground flex items-center gap-0.5">
+                                    <Wifi className="h-2 w-2 text-emerald-500" />
+                                    <span>{dev.rssi} dBm</span>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Sensor Hardware Configuration: Axis & Scale Range */}
+                <div className="space-y-2 pt-1 border-t border-border/50">
+                  <div className="grid grid-cols-2 gap-2">
+                    {/* Measurement Axis */}
                     <div className="space-y-1">
                       <div className="flex items-center justify-between">
-                        <Label className="text-[11px] font-medium text-muted-foreground">Measurement Axis</Label>
+                        <Label className="text-[11px] font-medium text-muted-foreground font-sans">Measurement Axis</Label>
                         <span className="text-[10px] font-mono text-primary font-medium">
                           {selectedAxisDetail.label}
                         </span>
@@ -836,7 +1012,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                               type="button"
                               title={opt.title}
                               onClick={() => setMeasurementAxis(opt.id)}
-                              className={`flex-1 text-[10.5px] rounded transition-all font-medium flex items-center justify-center ${isActive
+                              className={`flex-1 text-[10.5px] rounded transition-all font-sans font-medium flex items-center justify-center cursor-pointer ${isActive
                                 ? "bg-background text-foreground shadow-2xs font-semibold ring-1 ring-border/80"
                                 : "text-muted-foreground hover:text-foreground"
                                 }`}
@@ -848,10 +1024,10 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Scale Range Segmented Control - Sensitivity shown inline */}
+                    {/* Scale Range */}
                     <div className="space-y-1">
                       <div className="flex items-center justify-between">
-                        <Label className="text-[11px] font-medium text-muted-foreground">Scale Range</Label>
+                        <Label className="text-[11px] font-medium text-muted-foreground font-sans">Scale Range</Label>
                         <span className="text-[10px] font-mono text-primary font-medium">
                           {SENSITIVITY_BY_RANGE[accelRangeG] || ""}
                         </span>
@@ -869,7 +1045,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                               key={opt.val}
                               type="button"
                               onClick={() => setAccelRangeG(opt.val)}
-                              className={`flex-1 text-[11px] rounded transition-all font-medium flex items-center justify-center ${isActive
+                              className={`flex-1 text-[11px] rounded transition-all font-medium flex items-center justify-center cursor-pointer ${isActive
                                 ? "bg-background text-foreground shadow-2xs font-bold ring-1 ring-border/80"
                                 : "text-muted-foreground hover:text-foreground"
                                 }`}
@@ -881,276 +1057,294 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                       </div>
                     </div>
                   </div>
+                </div>
+              </div>
 
-                  {/* Measurement Trigger Strategy */}
-                  <div className="pt-2 border-t border-border/50 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <Label className="text-[11px] font-semibold flex items-center gap-1.5">
-                        <Zap className="h-3 w-3 text-amber-400" />
-                        Measurement Trigger Strategy
-                      </Label>
-                      <span className="text-[10px] text-muted-foreground uppercase font-medium">
-                        {triggerMode}
-                      </span>
-                    </div>
+              {/* CARD 2: Trigger Strategy */}
+              <div className="p-3.5 rounded-lg border border-border/60 bg-card/40 shadow-2xs space-y-2.5">
+                <div className="flex items-center justify-between border-b border-border/50 pb-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 font-sans">
+                    <Zap className="h-3.5 w-3.5 text-amber-500" />
+                    4. Trigger Strategy
+                  </span>
+                  <span className="text-[10px] font-sans px-2 py-0.5 rounded-md bg-muted/60 text-muted-foreground font-medium">
+                    {triggerModes.length === 0
+                      ? "No strategy active"
+                      : `${triggerModes.length} active`}
+                  </span>
+                </div>
 
-                    {/* Trigger Mode Selector */}
-                    <div className="grid grid-cols-3 gap-1 p-0.5 rounded bg-muted/40 border border-border/60 text-xs">
-                      {[
-                        { id: "interval", label: "⏱ Interval" },
-                        { id: "threshold", label: "⚡ Idle Dry-Run" },
-                        { id: "manual", label: "✋ Manual" },
-                      ].map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => setTriggerMode(t.id as any)}
-                          className={`py-1 text-[10.5px] rounded transition-all font-medium flex items-center justify-center ${
-                            triggerMode === t.id
-                              ? "bg-background text-foreground shadow-2xs font-semibold ring-1 ring-border/80 text-sky-500"
-                              : "text-muted-foreground hover:text-foreground"
-                          }`}
+                <div className="space-y-2">
+                  {/* 1. Periodic Interval Strategy */}
+                  <div
+                    className={`rounded-md border transition-all duration-150 ${isInterval
+                      ? "border-primary/40 bg-background/90 shadow-2xs"
+                      : "border-border/50 bg-muted/20 hover:bg-muted/30"
+                      }`}
+                  >
+                    <div
+                      onClick={() => toggleTriggerMode("interval")}
+                      className="flex items-center justify-between p-2 cursor-pointer select-none"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div
+                          className={`h-6 w-6 rounded-md flex items-center justify-center shrink-0 ${isInterval ? "bg-primary/10 text-primary" : "bg-muted/50 text-muted-foreground"
+                            }`}
                         >
-                          {t.label}
-                        </button>
-                      ))}
+                          <Clock className="h-3.5 w-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-foreground font-sans">Periodic Interval</span>
+                            {isInterval ? (
+                              <span className="text-[10px] font-mono text-primary font-medium">
+                                Every {sampleIntervalSec >= 60 ? `${sampleIntervalSec / 60}m` : `${sampleIntervalSec}s`} · {sampleDurationSec}s
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-muted-foreground font-sans">Off</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <ToggleSwitch
+                        checked={isInterval}
+                        onChange={() => toggleTriggerMode("interval")}
+                      />
                     </div>
 
-                    {/* State Node Idle Current Threshold Settings */}
-                    {triggerMode === "threshold" && (
-                      <div className="p-2.5 rounded bg-amber-500/5 border border-amber-500/25 space-y-2 animate-in fade-in duration-150">
+                    {isInterval && (
+                      <div className="px-2.5 pb-2.5 pt-1 space-y-2 border-t border-border/40 animate-in fade-in duration-150">
                         <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <Label className="text-[10px] text-muted-foreground">Mapped State Node (CT)</Label>
-                            <select
-                              value={stateNodeId}
-                              onChange={(e) => setStateNodeId(e.target.value)}
-                              className="w-full h-7 text-xs rounded bg-background border border-border px-1.5 mt-0.5 text-foreground"
+                          <div className="space-y-1">
+                            <Label className="text-[10.5px] font-medium text-muted-foreground font-sans">Sample Interval</Label>
+                            <Select
+                              value={String(sampleIntervalSec)}
+                              onValueChange={(val) => setSampleIntervalSec(Number(val))}
                             >
-                              <option value="">Select State Node...</option>
-                              {availableStateNodes.map((sn) => (
-                                <option key={sn.device_id} value={sn.device_id}>
-                                  {sn.device_id} ({sn.is_online ? "Online" : "Offline"})
-                                </option>
-                              ))}
-                            </select>
+                              <SelectTrigger className="h-7 text-xs rounded-md shadow-none bg-background px-2.5 border-border/70 w-full font-sans">
+                                <SelectValue placeholder="Select interval" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="60" className="text-xs font-sans">1 min</SelectItem>
+                                <SelectItem value="300" className="text-xs font-sans">5 mins</SelectItem>
+                                <SelectItem value="600" className="text-xs font-sans">10 mins</SelectItem>
+                                <SelectItem value="900" className="text-xs font-sans">15 mins</SelectItem>
+                                <SelectItem value="1800" className="text-xs font-sans">30 mins</SelectItem>
+                                <SelectItem value="3600" className="text-xs font-sans">1 hour</SelectItem>
+                              </SelectContent>
+                            </Select>
                           </div>
 
-                          <div>
-                            <Label className="text-[10px] text-muted-foreground">Current Channel</Label>
-                            <select
-                              value={stateNodeChannel}
-                              onChange={(e) => setStateNodeChannel(e.target.value)}
-                              className="w-full h-7 text-xs rounded bg-background border border-border px-1.5 mt-0.5 text-foreground"
+                          <div className="space-y-1">
+                            <Label className="text-[10.5px] font-medium text-muted-foreground font-sans">Burst Duration</Label>
+                            <Select
+                              value={String(sampleDurationSec)}
+                              onValueChange={(val) => setSampleDurationSec(Number(val))}
                             >
-                              <option value="ch0">CH0 (GPIO 1)</option>
-                              <option value="ch1">CH1 (GPIO 2)</option>
-                              <option value="ch2">CH2 (GPIO 3)</option>
-                              <option value="ch3">CH3 (GPIO 4)</option>
-                            </select>
+                              <SelectTrigger className="h-7 text-xs rounded-md shadow-none bg-background px-2.5 border-border/70 w-full font-sans">
+                                <SelectValue placeholder="Select duration" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="3" className="text-xs font-sans">3 sec</SelectItem>
+                                <SelectItem value="5" className="text-xs font-sans">5 sec</SelectItem>
+                                <SelectItem value="10" className="text-xs font-sans">10 sec</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+                        <p className="text-[9.5px] text-muted-foreground leading-tight font-sans">
+                          Captures a {sampleDurationSec}s vibration recording every {sampleIntervalSec >= 60 ? `${sampleIntervalSec / 60}m` : `${sampleIntervalSec}s`}.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 2. Idle Dry-Run (State Node CT) Strategy */}
+                  <div
+                    className={`rounded-md border transition-all duration-150 ${isThreshold
+                      ? "border-amber-500/40 bg-background/90 shadow-2xs"
+                      : "border-border/50 bg-muted/20 hover:bg-muted/30"
+                      }`}
+                  >
+                    <div
+                      onClick={() => toggleTriggerMode("threshold")}
+                      className="flex items-center justify-between p-2 cursor-pointer select-none"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div
+                          className={`h-6 w-6 rounded-md flex items-center justify-center shrink-0 ${isThreshold ? "bg-amber-500/10 text-amber-500" : "bg-muted/50 text-muted-foreground"
+                            }`}
+                        >
+                          <Zap className="h-3.5 w-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-foreground font-sans">Idle Dry-Run (Current CT)</span>
+                            {isThreshold ? (
+                              <span className="text-[10px] font-mono text-amber-700 dark:text-amber-400 font-medium">
+                                {idleCurrentMin}A – {idleCurrentMax}A
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-muted-foreground font-sans">Off</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <ToggleSwitch
+                        checked={isThreshold}
+                        onChange={() => toggleTriggerMode("threshold")}
+                      />
+                    </div>
+
+                    {isThreshold && (
+                      <div className="px-2.5 pb-2.5 pt-1 space-y-2 border-t border-border/40 animate-in fade-in duration-150">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="space-y-1">
+                            <Label className="text-[10.5px] font-medium text-muted-foreground font-sans">
+                              Mapped State Node (CT)
+                            </Label>
+                            <Select
+                              value={stateNodeId}
+                              onValueChange={(val) => setStateNodeId(val)}
+                            >
+                              <SelectTrigger className="h-7 text-xs rounded-md shadow-none bg-background px-2 border-border/70 w-full font-sans">
+                                <SelectValue placeholder="Select State Node..." />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {availableStateNodes.map((sn) => (
+                                  <SelectItem key={sn.device_id} value={sn.device_id} className="text-xs font-sans">
+                                    {sn.device_id} ({sn.is_online ? "Online" : "Offline"})
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          <div className="space-y-1">
+                            <Label className="text-[10.5px] font-medium text-muted-foreground font-sans">
+                              Current Channel
+                            </Label>
+                            <Select
+                              value={stateNodeChannel}
+                              onValueChange={(val) => setStateNodeChannel(val)}
+                            >
+                              <SelectTrigger className="h-7 text-xs rounded-md shadow-none bg-background px-2 border-border/70 w-full font-sans">
+                                <SelectValue placeholder="Channel" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="ch0" className="text-xs font-sans">CH0 (GPIO 1)</SelectItem>
+                                <SelectItem value="ch1" className="text-xs font-sans">CH1 (GPIO 2)</SelectItem>
+                                <SelectItem value="ch2" className="text-xs font-sans">CH2 (GPIO 3)</SelectItem>
+                                <SelectItem value="ch3" className="text-xs font-sans">CH3 (GPIO 4)</SelectItem>
+                              </SelectContent>
+                            </Select>
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-4 gap-1.5 pt-1">
-                          <div>
-                            <Label className="text-[9.5px] text-muted-foreground">Idle Min (A)</Label>
+                        <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+                          <div className="space-y-0.5">
+                            <Label className="text-[9.5px] font-medium text-muted-foreground font-sans">Min (A)</Label>
                             <Input
                               type="number"
                               step={0.1}
                               value={idleCurrentMin}
                               onChange={(e) => setIdleCurrentMin(parseFloat(e.target.value) || 0)}
-                              className="h-6 text-[11px] mt-0.5 px-1.5"
+                              className="h-6 text-[11px] font-mono px-1.5 rounded bg-background"
                             />
                           </div>
-
-                          <div>
-                            <Label className="text-[9.5px] text-muted-foreground">Idle Max (A)</Label>
+                          <div className="space-y-0.5">
+                            <Label className="text-[9.5px] font-medium text-muted-foreground font-sans">Max (A)</Label>
                             <Input
                               type="number"
                               step={0.1}
                               value={idleCurrentMax}
                               onChange={(e) => setIdleCurrentMax(parseFloat(e.target.value) || 0)}
-                              className="h-6 text-[11px] mt-0.5 px-1.5"
+                              className="h-6 text-[11px] font-mono px-1.5 rounded bg-background"
                             />
                           </div>
-
-                          <div>
-                            <Label className="text-[9.5px] text-muted-foreground">Dwell (s)</Label>
+                          <div className="space-y-0.5">
+                            <Label className="text-[9.5px] font-medium text-muted-foreground font-sans">Dwell (s)</Label>
                             <Input
                               type="number"
                               step={0.5}
                               value={idleDwellSec}
                               onChange={(e) => setIdleDwellSec(parseFloat(e.target.value) || 0)}
-                              className="h-6 text-[11px] mt-0.5 px-1.5"
+                              className="h-6 text-[11px] font-mono px-1.5 rounded bg-background"
                             />
                           </div>
-
-                          <div>
-                            <Label className="text-[9.5px] text-muted-foreground">Cooldown (s)</Label>
+                          <div className="space-y-0.5">
+                            <Label className="text-[9.5px] font-medium text-muted-foreground font-sans">Cooldown (s)</Label>
                             <Input
                               type="number"
                               step={10}
                               value={cooldownSec}
                               onChange={(e) => setCooldownSec(parseInt(e.target.value) || 0)}
-                              className="h-6 text-[11px] mt-0.5 px-1.5"
+                              className="h-6 text-[11px] font-mono px-1.5 rounded bg-background"
                             />
                           </div>
                         </div>
-                        <p className="text-[9.5px] text-muted-foreground">
-                          Triggers capture when spindle current stays between {idleCurrentMin}A – {idleCurrentMax}A for {idleDwellSec}s.
+                        <p className="text-[9.5px] text-muted-foreground leading-tight font-sans">
+                          Triggers when spindle current stays between {idleCurrentMin}A – {idleCurrentMax}A for {idleDwellSec}s.
                         </p>
                       </div>
                     )}
                   </div>
 
-                  {/* Micro Trigger Info Strip */}
-                  <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-1.5 border-t border-border/50">
-                    <span>
-                      Trigger: {triggerMode === "threshold" ? `Idle Dry-Run (${idleCurrentMin}-${idleCurrentMax}A on ${stateNodeId || "node"})` : triggerMode === "manual" ? "Manual on-demand" : `Every ${sampleIntervalSec >= 60 ? `${sampleIntervalSec / 60}m` : `${sampleIntervalSec}s`}`} for {sampleDurationSec}s
-                    </span>
-                    <span className="font-mono text-muted-foreground font-medium shrink-0">
-                      {selectedAxisDetail.label} · ±{accelRangeG}g
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* SECTION 4: Sensor Node Fleet Discovery */}
-              <div className="p-3.5 rounded-lg border border-border/60 bg-card/40 shadow-2xs space-y-2 flex-1 flex flex-col">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between border-b border-border/50 pb-2">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                        <Radio className="h-3.5 w-3.5 text-primary" />
-                        4. Wireless Sensor Fleet
-                      </span>
-                      <span className="text-[10px] px-2 py-0.5 rounded-md bg-muted/60 text-muted-foreground font-mono tabular-nums">
-                        {displayedDevices.length} node{displayedDevices.length !== 1 ? "s" : ""}
-                      </span>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={handleScanDiscovery}
-                      disabled={scanning}
-                      className="h-6 px-2.5 text-[10px] gap-1.5 rounded-md border-border/70 shadow-none hover:bg-muted cursor-pointer"
+                  {/* 3. Manual On-Demand Strategy */}
+                  <div
+                    className={`rounded-md border transition-all duration-150 ${isManual
+                      ? "border-sky-500/40 bg-background/90 shadow-2xs"
+                      : "border-border/50 bg-muted/20 hover:bg-muted/30"
+                      }`}
+                  >
+                    <div
+                      onClick={() => toggleTriggerMode("manual")}
+                      className="flex items-center justify-between p-2 cursor-pointer select-none"
                     >
-                      <RefreshCw className={`h-2.5 w-2.5 ${scanning ? "animate-spin text-primary" : ""}`} />
-                      <span>{scanning ? "Scanning..." : "Scan Fleet"}</span>
-                    </Button>
-                  </div>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div
+                          className={`h-6 w-6 rounded-md flex items-center justify-center shrink-0 ${isManual ? "bg-sky-500/10 text-sky-500" : "bg-muted/50 text-muted-foreground"
+                            }`}
+                        >
+                          <Radio className="h-3.5 w-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-foreground font-sans">Manual On-Demand</span>
+                            {isManual ? (
+                              <span className="text-[10px] text-sky-600 dark:text-sky-400 font-sans font-medium">Active</span>
+                            ) : (
+                              <span className="text-[10px] text-muted-foreground font-sans">Off</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
 
-                  {/* Scrollable Device List with clean typography */}
-                  <div className="space-y-1.5 max-h-[175px] overflow-y-auto pr-1 pt-1 custom-scrollbar">
-                    {displayedDevices.length === 0 && !scanning ? (
-                      <div className="py-4 px-3 text-center border rounded-md bg-muted/10 text-muted-foreground text-xs">
-                        <WifiOff className="h-4 w-4 mx-auto mb-1 opacity-40" />
-                        <p className="font-medium text-foreground text-[11px]">No active sensor nodes discovered</p>
-                        <p className="text-[10px] mt-0.5 text-muted-foreground">
-                          Click &ldquo;Scan Fleet&rdquo; to discover wireless sensors on MQTT.
+                      <ToggleSwitch
+                        checked={isManual}
+                        onChange={() => toggleTriggerMode("manual")}
+                      />
+                    </div>
+
+                    {isManual && (
+                      <div className="px-2.5 pb-2 pt-0.5 border-t border-border/40 animate-in fade-in duration-150">
+                        <p className="text-[10px] text-muted-foreground font-sans">
+                          Workstation operators can trigger vibration recordings on demand anytime from the dashboard.
                         </p>
                       </div>
-                    ) : scanning ? (
-                      <div className="py-4 px-3 text-center border rounded-md bg-muted/10 flex items-center justify-center gap-2 text-xs text-muted-foreground font-mono">
-                        <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
-                        <span className="text-[11px]">Querying MQTT broker for online sensor nodes...</span>
-                      </div>
-                    ) : (
-                      displayedDevices.map((dev) => {
-                        const isSelected = deviceId === dev.device_id
-                        const isOnline =
-                          dev.state === "ONLINE" ||
-                          dev.state === "STREAMING" ||
-                          dev.state === "IDLE" ||
-                          (dev as any).online === true
-
-                        return (
-                          <div
-                            key={dev.device_id}
-                            onClick={() => {
-                              setDeviceId(dev.device_id)
-                              setTestResult(null)
-                            }}
-                            className={`px-2.5 py-1.5 rounded-md border transition-all cursor-pointer flex items-center justify-between gap-2.5 text-xs ${isSelected
-                              ? "bg-primary/10 border-primary/60 text-foreground ring-1 ring-primary/30"
-                              : "bg-background/80 hover:bg-muted/40 border-border/60 text-muted-foreground hover:text-foreground"
-                              }`}
-                          >
-                            <div className="flex items-center gap-2 shrink-0 min-w-0">
-                              {/* Selection Radio */}
-                              <div
-                                className={`h-3.5 w-3.5 rounded-full border flex items-center justify-center shrink-0 transition-all ${isSelected
-                                  ? "border-primary bg-primary text-primary-foreground"
-                                  : "border-muted-foreground/40 bg-transparent"
-                                  }`}
-                              >
-                                {isSelected && <div className="h-1.5 w-1.5 rounded-full bg-primary-foreground" />}
-                              </div>
-
-                              {/* Node ID */}
-                              <span className="font-sans text-xs font-semibold text-foreground whitespace-nowrap">
-                                {dev.device_id}
-                              </span>
-                            </div>
-
-                            {/* Node Metadata & Ping */}
-                            <div className="flex items-center gap-2 shrink-0 ml-auto">
-                              {dev.ip && (
-                                <span className="text-[10px] font-mono tabular-nums text-muted-foreground bg-muted/50 px-1.5 py-0.5 rounded border border-border/40">
-                                  {dev.ip}
-                                </span>
-                              )}
-                              {dev.rssi != null && dev.rssi !== 0 && (
-                                <span className="text-[10px] font-mono tabular-nums text-muted-foreground flex items-center gap-1">
-                                  <Wifi
-                                    className={`h-2.5 w-2.5 ${dev.rssi > -65
-                                      ? "text-emerald-500"
-                                      : dev.rssi > -80
-                                        ? "text-amber-500"
-                                        : "text-destructive"
-                                      }`}
-                                  />
-                                  <span>{dev.rssi} dBm</span>
-                                </span>
-                              )}
-                              {dev.battery_v != null && dev.battery_v > 0 && (
-                                <span className="text-[10px] font-mono tabular-nums text-muted-foreground bg-muted/40 px-1 rounded">
-                                  {dev.battery_v.toFixed(1)}V
-                                </span>
-                              )}
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  setDeviceId(dev.device_id)
-                                  handleTestConnection()
-                                }}
-                                disabled={testingConnection}
-                                title="Ping sensor node over MQTT"
-                                className={`h-5 px-1.5 text-[9px] gap-1 rounded border border-border/50 hover:bg-muted/80 font-mono shadow-none cursor-pointer ${testResult && isSelected && testResult.status === "connected"
-                                  ? "text-emerald-600 dark:text-emerald-400 border-emerald-500/40 bg-emerald-500/10 font-bold"
-                                  : ""
-                                  }`}
-                              >
-                                <Wifi className={`h-2 w-2 ${testingConnection && isSelected ? "animate-pulse text-primary" : ""}`} />
-                                <span>
-                                  {testingConnection && isSelected
-                                    ? "..."
-                                    : testResult && isSelected && testResult.status === "connected"
-                                      ? `${testResult.latency_ms}ms`
-                                      : "Ping"}
-                                </span>
-                              </Button>
-                            </div>
-                          </div>
-                        )
-                      })
                     )}
                   </div>
                 </div>
+
+                {/* Warning if no trigger mode is selected */}
+                {triggerModes.length === 0 && (
+                  <div className="p-2 rounded-md border border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-700 dark:text-amber-400 flex items-center gap-2 font-sans">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>Please enable at least one trigger strategy so the sensor collects data.</span>
+                  </div>
+                )}
               </div>
             </div>
 
