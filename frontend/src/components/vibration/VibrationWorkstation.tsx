@@ -12,7 +12,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Download,
   Filter,
   Gauge,
   GripHorizontal,
@@ -123,6 +122,65 @@ const THEME = {
   accentLight: "#0284c7", // Precision Cerulean for light mode
   baseline: "#f43f5e", // Rose-500 (Subdued Baseline Reference)
   dominant: "#f59e0b", // Amber-500 for Dominant Frequency / Harmonic Cursors (1X..10X)
+}
+
+/**
+ * Calculates default Y-axis bounds for time-domain waveform:
+ * Ensures a minimum scale of [-1.0, +1.0] g if signal values are within this range.
+ * If peak values exceed this range, scales dynamically to fit the data with padding.
+ */
+function computeTimeDomainYRange(
+  data?: (number[] | null | undefined)[] | number[] | null,
+  fallbackMin?: number | null,
+  fallbackMax?: number | null
+): [number, number] {
+  let minY = Infinity
+  let maxY = -Infinity
+
+  if (Array.isArray(data) && data.length > 0) {
+    if (typeof data[0] === "number") {
+      const numArr = data as number[]
+      for (let i = 0; i < numArr.length; i++) {
+        const v = numArr[i]
+        if (v < minY) minY = v
+        if (v > maxY) maxY = v
+      }
+    } else {
+      const multiArr = data as (number[] | null | undefined)[]
+      for (let s = 1; s < multiArr.length; s++) {
+        const arr = multiArr[s]
+        if (arr && arr.length > 0) {
+          for (let i = 0; i < arr.length; i++) {
+            const v = arr[i]
+            if (v < minY) minY = v
+            if (v > maxY) maxY = v
+          }
+        }
+      }
+    }
+  }
+
+  if (!isFinite(minY) || !isFinite(maxY)) {
+    if (
+      fallbackMin != null &&
+      fallbackMax != null &&
+      isFinite(fallbackMin) &&
+      isFinite(fallbackMax)
+    ) {
+      minY = fallbackMin
+      maxY = fallbackMax
+    }
+  }
+
+  if (isFinite(minY) && isFinite(maxY)) {
+    const pad = Math.max(0.01, (maxY - minY) * 0.1)
+    const paddedMin = minY - pad
+    const paddedMax = maxY + pad
+    // Minimum span of [-1.0, +1.0] g; expand if data exceeds
+    return [Math.min(-1.0, paddedMin), Math.max(1.0, paddedMax)]
+  }
+
+  return [-1.0, 1.0]
 }
 
 export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
@@ -849,14 +907,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       setHpCutoffFreq(2.0)
       setWindowFunction("hann")
       setFftLines(2500)
-      setAmplitudeScaling("linear")
+      setYScaleType("linear")
       setShowDominant(true)
     } else if (preset === "bearing") {
       setSelectedUnit("accel")
       setHpCutoffFreq(2.0)
       setWindowFunction("hann")
       setFftLines(6400)
-      setAmplitudeScaling("linear")
+      setYScaleType("linear")
       setShowDefects(true)
       setFaultBPFO(true)
       setFaultBPFI(true)
@@ -867,7 +925,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       setHpCutoffFreq(0.0)
       setWindowFunction("rectangular")
       setFftLines(6400)
-      setAmplitudeScaling("linear")
+      setYScaleType("linear")
     }
   }
 
@@ -1844,7 +1902,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               if (yScaleType === "log") {
                 const yMin = fftManualYMinRef.current && fftManualYMinRef.current > 0
                   ? fftManualYMinRef.current
-                  : Math.max(1e-6, yMax * 1e-4)
+                  : Math.max(1e-8, yMax * (spectrumType === "psd" ? 1e-6 : 1e-4))
                 return [yMin, yMax]
               }
               const yMin = mode !== "timedomain" ? Math.max(0, fftManualYMinRef.current ?? 0) : (fftManualYMinRef.current ?? 0)
@@ -1863,7 +1921,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   const val = ySeries[i]
                   if (val != null && isFinite(val)) {
                     if (val > curYMax) curYMax = val
-                    if (val > 0 && val < curYMin) curYMin = val
+                    if (val > 1e-9 && val < curYMin) curYMin = val
                   }
                 }
               }
@@ -1876,7 +1934,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   const val = baseSeries[i]
                   if (val != null && isFinite(val)) {
                     if (val > curYMax) curYMax = val
-                    if (val > 0 && val < curYMin) curYMin = val
+                    if (val > 1e-9 && val < curYMin) curYMin = val
                   }
                 }
               }
@@ -1884,12 +1942,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
             if (yScaleType === "log" && (mode === "fft" || mode === "defects")) {
               if (!isFinite(curYMax) || curYMax <= 0) curYMax = 1.0
-              if (!isFinite(curYMin) || curYMin <= 0 || curYMin >= curYMax) curYMin = curYMax * 1e-3
+              if (!isFinite(curYMin) || curYMin <= 0 || curYMin >= curYMax) curYMin = curYMax * (spectrumType === "psd" ? 1e-6 : 1e-3)
 
               // Calculate clean log decade boundaries
+              // PSD (power = amp^2) requires a wider dynamic range (6-7 decades) than linear amplitude FFT (4 decades)
               const floorDecade = Math.pow(10, Math.floor(Math.log10(curYMin)))
               const ceilDecade = Math.pow(10, Math.ceil(Math.log10(curYMax * 1.15)))
-              const minDecade = Math.max(floorDecade, ceilDecade * 1e-4)
+              const dynamicFloorLimit = spectrumType === "psd" ? ceilDecade * 1e-6 : ceilDecade * 1e-4
+              const minDecade = Math.max(floorDecade, dynamicFloorLimit)
               return [minDecade, Math.max(minDecade * 10, ceilDecade)]
             }
 
@@ -2632,25 +2692,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               return [timeYScaleRef.current.min, timeYScaleRef.current.max]
             }
             const cur = timeSeriesChartDataRef.current
-            if (cur?.series && cur.series[1]?.length > 0) {
-              const yArr = cur.series[1] as number[]
-              let minY = Infinity
-              let maxY = -Infinity
-              for (let i = 0; i < yArr.length; i++) {
-                const v = yArr[i]
-                if (v < minY) minY = v
-                if (v > maxY) maxY = v
-              }
-              if (isFinite(minY) && isFinite(maxY) && minY !== maxY) {
-                const pad = Math.max(0.01, (maxY - minY) * 0.1)
-                return [minY - pad, maxY + pad]
-              }
-            }
-            if (min != null && max != null && isFinite(min) && isFinite(max) && min !== max) {
-              const pad = Math.max(0.01, (max - min) * 0.1)
-              return [min - pad, max + pad]
-            }
-            return [-1, 1]
+            return computeTimeDomainYRange(cur?.series, min, max)
           },
         },
       },
@@ -2729,18 +2771,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       if (timeYScaleRef.current != null) {
         plot.setScale("y", { min: timeYScaleRef.current.min, max: timeYScaleRef.current.max })
       } else if (initTimeData[1]?.length > 0) {
-        let minY = Infinity
-        let maxY = -Infinity
-        const yArr = initTimeData[1]
-        for (let i = 0; i < yArr.length; i++) {
-          const v = yArr[i]
-          if (v < minY) minY = v
-          if (v > maxY) maxY = v
-        }
-        if (isFinite(minY) && isFinite(maxY) && minY !== maxY) {
-          const pad = Math.max(0.01, (maxY - minY) * 0.1)
-          plot.setScale("y", { min: minY - pad, max: maxY + pad })
-        }
+        const [yMin, yMax] = computeTimeDomainYRange(initTimeData)
+        plot.setScale("y", { min: yMin, max: yMax })
       }
       plot.redraw()
     }
@@ -2789,20 +2821,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               max: timeYScaleRef.current.max,
             })
           } else {
-            const ySeries = curData.series[1] as number[]
-            if (ySeries && ySeries.length > 0) {
-              let minY = Infinity
-              let maxY = -Infinity
-              for (let i = 0; i < ySeries.length; i++) {
-                const v = ySeries[i]
-                if (v < minY) minY = v
-                if (v > maxY) maxY = v
-              }
-              if (isFinite(minY) && isFinite(maxY) && minY !== maxY) {
-                const pad = Math.max(0.01, (maxY - minY) * 0.1)
-                timeUplotInstanceRef.current.setScale("y", { min: minY - pad, max: maxY + pad })
-              }
-            }
+            const [yMin, yMax] = computeTimeDomainYRange(curData.series)
+            timeUplotInstanceRef.current.setScale("y", { min: yMin, max: yMax })
           }
         }
         timeUplotInstanceRef.current.redraw()
@@ -2884,22 +2904,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     if (timeYScale != null) {
       u.setScale("y", { min: timeYScale.min, max: timeYScale.max })
     } else {
-      const ySeries = timeSeriesChartData.series[1] as number[]
-      if (ySeries && ySeries.length > 0) {
-        let minY = Infinity
-        let maxY = -Infinity
-        for (let i = 0; i < ySeries.length; i++) {
-          const v = ySeries[i]
-          if (v < minY) minY = v
-          if (v > maxY) maxY = v
-        }
-        if (isFinite(minY) && isFinite(maxY) && minY !== maxY) {
-          const pad = Math.max(0.01, (maxY - minY) * 0.1)
-          u.setScale("y", { min: minY - pad, max: maxY + pad })
-        } else {
-          u.setScale("y", { min: -1, max: 1 })
-        }
-      }
+      const [yMin, yMax] = computeTimeDomainYRange(timeSeriesChartData.series)
+      u.setScale("y", { min: yMin, max: yMax })
     }
 
     u.redraw()
@@ -3247,73 +3253,34 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
         {/* Action Controls Right */}
         <div className="flex items-center gap-1.5">
-          {/* Baseline Overlay Toggle Button */}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setShowBaseline((prev) => !prev)}
-            className={`h-7 px-2.5 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${showBaseline
-              ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/35 hover:bg-rose-500/25"
-              : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
-              }`}
-            title="Overlay Baseline Spectrum/Waveform on Graphs"
-          >
-            <Target className={`h-3 w-3 ${showBaseline ? "text-rose-500" : "text-muted-foreground"}`} />
-            Baseline Overlay: {showBaseline ? "ON" : "OFF"}
-          </Button>
-
-          {/* Time Series Toggle Button */}
+          {/* Time Series Toggle Button (Minimal) */}
           <Button
             variant="outline"
             size="sm"
             onClick={() => setShowTimeSeries((prev) => !prev)}
-            className={`h-7 px-2.5 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${showTimeSeries
+            className={`h-7 px-2 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${showTimeSeries
               ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/25"
               : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
               }`}
-            title="Toggle Bottom Time Series Waveform"
+            title={`Toggle Time Series Waveform (${showTimeSeries ? "Visible" : "Hidden"})`}
           >
             <Activity className={`h-3 w-3 ${showTimeSeries ? "text-sky-500" : "text-muted-foreground"}`} />
-            Time Series: {showTimeSeries ? "ON" : "OFF"}
+            <span>Time Series</span>
           </Button>
 
-          {/* Top KPI Telemetry Banner Toggle Button */}
+          {/* Top KPI Telemetry Banner Toggle Button (Minimal) */}
           <Button
             variant="outline"
             size="sm"
             onClick={() => setShowKpiBanner((prev) => !prev)}
-            className={`h-7 px-2.5 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${showKpiBanner
+            className={`h-7 px-2 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${showKpiBanner
               ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/25"
               : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
               }`}
-            title="Toggle Top Vibration Metrics & Bearing Kinematics Card"
+            title={`Toggle Vibration KPIs Card (${showKpiBanner ? "Visible" : "Hidden"})`}
           >
             <Gauge className={`h-3 w-3 ${showKpiBanner ? "text-sky-500" : "text-muted-foreground"}`} />
-            KPIs: {showKpiBanner ? "ON" : "OFF"}
-          </Button>
-
-          {/* Refresh Button */}
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={fetchData}
-            disabled={loading}
-            className="h-7 w-7 rounded text-muted-foreground hover:text-foreground hover:bg-muted/40 cursor-pointer"
-            title="Reload Spectrum Telemetry"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin text-sky-500" : ""}`} />
-          </Button>
-
-          {/* Export CSV */}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleExportCSV}
-            disabled={!chartSeriesData}
-            className="h-7 px-2.5 text-xs gap-1 rounded border-border/70 bg-muted/20 hover:bg-muted/40 text-muted-foreground hover:text-foreground cursor-pointer"
-          >
-            <Download className="h-3 w-3" />
-            CSV
+            <span>KPIs</span>
           </Button>
 
           {/* Professional Analyzer Settings Toggle */}

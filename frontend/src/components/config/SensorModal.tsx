@@ -175,7 +175,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
     type: "success" | "error" | "info"
     message: string
   } | null>(null)
-  const feedbackTimerRef = useRef<NodeJS.Timeout | null>(null)
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const showSettingsFeedback = (
     feedback: { type: "success" | "error" | "info"; message: string },

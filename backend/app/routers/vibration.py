@@ -144,7 +144,7 @@ def compute_fft_plot_internal(
         mag_g_peak[0] /= 2.0  # DC bin
 
     nyquist = sample_rate / 2.0
-    max_limit = min(nyquist, 10000.0)
+    max_limit = nyquist
     if freq_max is None or not isinstance(freq_max, (int, float)) or freq_max > max_limit:
         freq_max = max_limit
     if freq_min < 0:
