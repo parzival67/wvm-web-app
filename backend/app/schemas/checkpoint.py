@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Optional, Any, Dict
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
@@ -17,6 +17,8 @@ class CheckpointBase(BaseModel):
     kurtosis: Optional[float] = None
     velocity_rms: Optional[float] = None
     iso_zone: Optional[str] = None
+    trigger_type: Optional[str] = "interval"  # "interval", "threshold", "machining", "manual"
+    trigger_details: Optional[Dict[str, Any]] = None
 
 
 class CheckpointCreate(CheckpointBase):
@@ -37,6 +39,8 @@ class CheckpointUpdate(BaseModel):
     kurtosis: Optional[float] = None
     velocity_rms: Optional[float] = None
     iso_zone: Optional[str] = None
+    trigger_type: Optional[str] = None
+    trigger_details: Optional[Dict[str, Any]] = None
 
 
 class Checkpoint(CheckpointBase):

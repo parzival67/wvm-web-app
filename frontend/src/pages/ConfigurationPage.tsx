@@ -1,10 +1,11 @@
 import React, { useState } from "react"
-import { Sliders, Calculator, Plus, Search } from "lucide-react"
+import { Sliders, Calculator, Plus, Search, Zap } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { UnifiedConfigurationTable } from "@/components/config/UnifiedConfigurationTable"
 import { DefectCalculatorView } from "@/components/config/DefectCalculatorView"
+import { StateNodesTab } from "@/components/config/StateNodesTab"
 import { Machine, MasterTable } from "@/services/api"
 
 interface ConfigurationPageProps {
@@ -69,6 +70,13 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
               <span>Asset Configuration</span>
             </TabsTrigger>
             <TabsTrigger
+              value="state_nodes"
+              className="h-7 px-3 text-xs gap-1.5 rounded-[2px] data-[state=active]:text-primary data-[state=active]:bg-white dark:data-[state=active]:bg-card data-[state=active]:font-semibold data-[state=active]:shadow-xs transition-colors"
+            >
+              <Zap className="h-3.5 w-3.5 text-amber-500" />
+              <span>Current State Nodes</span>
+            </TabsTrigger>
+            <TabsTrigger
               value="defects"
               className="h-7 px-3 text-xs gap-1.5 rounded-[2px] data-[state=active]:text-primary data-[state=active]:bg-white dark:data-[state=active]:bg-card data-[state=active]:font-semibold data-[state=active]:shadow-xs transition-colors"
             >
@@ -128,7 +136,12 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
           />
         </TabsContent>
 
-        {/* Tab 2: Bearing Defect Diagnostic Calculator */}
+        {/* Tab 2: ESP32-S3 Current State Nodes & Spindle Monitoring */}
+        <TabsContent value="state_nodes" className="space-y-3 pt-1">
+          <StateNodesTab searchQuery={searchQuery} />
+        </TabsContent>
+
+        {/* Tab 3: Bearing Defect Diagnostic Calculator */}
         <TabsContent value="defects" className="space-y-3 pt-1">
           <DefectCalculatorView
             machines={machines}

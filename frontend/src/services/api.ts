@@ -37,6 +37,15 @@ export interface MasterTable {
   sample_duration_sec?: number | null
   measurement_axis?: string | null
   accel_range_g?: number | null
+
+  // Triggering Configuration
+  trigger_mode?: "interval" | "threshold" | "machining" | "manual" | string | null
+  state_node_id?: string | null
+  state_node_channel?: string | null
+  idle_current_min?: number | null
+  idle_current_max?: number | null
+  idle_dwell_sec?: number | null
+  cooldown_sec?: number | null
 }
 
 export interface MasterTableCreate {
@@ -52,6 +61,15 @@ export interface MasterTableCreate {
   sample_duration_sec?: number
   measurement_axis?: string
   accel_range_g?: number
+
+  // Triggering Configuration
+  trigger_mode?: "interval" | "threshold" | "machining" | "manual" | string
+  state_node_id?: string
+  state_node_channel?: string
+  idle_current_min?: number
+  idle_current_max?: number
+  idle_dwell_sec?: number
+  cooldown_sec?: number
 }
 
 export interface Checkpoint {
@@ -69,6 +87,10 @@ export interface Checkpoint {
   kurtosis?: number | null
   velocity_rms?: number | null
   iso_zone?: string | null
+
+  // Trigger origin & metadata
+  trigger_type?: "interval" | "threshold" | "machining" | "manual" | string | null
+  trigger_details?: any
 }
 
 export interface BearingDefectResults {
@@ -144,6 +166,42 @@ export interface CheckpointBrief {
   start: string | null
   is_base: boolean
   velocity_rms?: number | null
+  trigger_type?: "interval" | "threshold" | "machining" | "manual" | string | null
+}
+
+export interface StateNodeChannelConfig {
+  enabled?: boolean
+  scale_factor?: number
+  bias_mv?: number
+  noise_cutoff?: number
+}
+
+export interface StateNodeRemoteConfig {
+  device_id?: string
+  publish_interval_ms?: number
+  wifi?: {
+    ssid?: string
+    password?: string
+  }
+  mqtt?: {
+    uri?: string
+    client_id?: string
+    username?: string
+    password?: string
+  }
+  channels?: Record<string, StateNodeChannelConfig>
+}
+
+export interface StateNode {
+  device_id: string
+  name?: string | null
+  ip?: string | null
+  publish_interval_ms?: number
+  channels_config?: Record<string, StateNodeChannelConfig>
+  last_readings?: Record<string, number>
+  last_seen?: string | null
+  last_seen_sec_ago?: number
+  is_online: boolean
 }
 
 export interface DeviceNode {
@@ -741,9 +799,10 @@ export const api = {
     return res.data
   },
 
-  getCheckpointsBrief: async (masterId?: number): Promise<CheckpointBrief[]> => {
+  getCheckpointsBrief: async (masterId?: number, triggerType?: string): Promise<CheckpointBrief[]> => {
     const params: Record<string, any> = {}
     if (masterId != null) params.master_id = masterId
+    if (triggerType && triggerType !== "all") params.trigger_type = triggerType
     const res = await apiClient.get<CheckpointBrief[]>("/checkpoint/brief", { params })
     return res.data
   },
@@ -777,7 +836,8 @@ export const api = {
     limit?: number,
     skip?: number,
     startTime?: string,
-    endTime?: string
+    endTime?: string,
+    triggerType?: string
   ): Promise<Checkpoint[]> => {
     const params: Record<string, any> = {}
     if (masterId != null) params.master_id = masterId
@@ -786,7 +846,59 @@ export const api = {
     if (skip != null) params.skip = skip
     if (startTime) params.start_time = startTime
     if (endTime) params.end_time = endTime
+    if (triggerType && triggerType !== "all") params.trigger_type = triggerType
     const res = await apiClient.get<Checkpoint[]>("/checkpoint/", { params })
+    return res.data
+  },
+
+  // ESP32-S3 State Node (AC Current Monitoring) APIs
+  getStateNodes: async (): Promise<StateNode[]> => {
+    try {
+      const res = await apiClient.get<StateNode[]>("/state-nodes/")
+      return res.data
+    } catch {
+      return []
+    }
+  },
+
+  getStateNode: async (deviceId: string): Promise<StateNode | null> => {
+    try {
+      const res = await apiClient.get<StateNode>(`/state-nodes/${deviceId}`)
+      return res.data
+    } catch {
+      return null
+    }
+  },
+
+  retrieveStateNodeConfig: async (deviceId: string): Promise<StateNode | null> => {
+    try {
+      const res = await apiClient.post<StateNode>(`/state-nodes/${deviceId}/retrieve-config`, {})
+      return res.data
+    } catch {
+      return null
+    }
+  },
+
+  updateStateNodeConfig: async (
+    deviceId: string,
+    config: StateNodeRemoteConfig
+  ): Promise<{ success: boolean; message: string; dispatched_payload?: any }> => {
+    const res = await apiClient.put(`/state-nodes/${deviceId}/config`, config)
+    return res.data
+  },
+
+  broadcastStateNodeConfig: async (
+    config: StateNodeRemoteConfig
+  ): Promise<{ success: boolean; message: string }> => {
+    const res = await apiClient.post("/state-nodes/broadcast/config", config)
+    return res.data
+  },
+
+  simulateStateNodeReading: async (
+    deviceId: string,
+    readings: Record<string, number>
+  ): Promise<{ status: string; device_id: string; injected: Record<string, number> }> => {
+    const res = await apiClient.post(`/state-nodes/${deviceId}/simulate-reading`, readings)
     return res.data
   },
 }

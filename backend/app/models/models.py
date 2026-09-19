@@ -1,6 +1,29 @@
-from sqlalchemy import Column, Integer, String, DateTime, Boolean, Float, ForeignKey, LargeBinary
+from sqlalchemy import Column, Integer, String, DateTime, Boolean, Float, ForeignKey, LargeBinary, JSON
 from sqlalchemy.orm import relationship
 from app.db import Base
+
+
+class StateNode(Base):
+    """
+    ESP32-S3 Multi-Channel AC Current Monitor Node (SCT-013).
+    Captures True-RMS spindle current at 5,000 smp/s, streams at 1 Hz over MQTT,
+    and enables dry-run idle threshold triggering for vibration telemetry.
+    """
+    __tablename__ = 'state_node'
+
+    id = Column(Integer, primary_key=True, index=True)
+    device_id = Column(String(64), unique=True, nullable=False, index=True)  # MAC ID, e.g. "s3-a73c30"
+    name = Column(String(100), nullable=True)                                # Friendly alias e.g. "Spindle Current Monitor"
+    ip = Column(String(45), nullable=True)
+    publish_interval_ms = Column(Integer, default=1000, nullable=True)
+    channels_config = Column(JSON, nullable=True)                            # Dict of per-channel calibration & enable flags
+    last_readings = Column(JSON, nullable=True)                              # Live True-RMS Amps e.g. {"ch0": 3.42, "ch2": 12.18}
+    last_seen = Column(DateTime, nullable=True)
+    is_online = Column(Boolean, default=False, nullable=True)
+    created_at = Column(DateTime, nullable=True)
+
+    # Relationships
+    master_tables = relationship("MasterTable", back_populates="state_node")
 
 
 class Machine(Base):
@@ -40,8 +63,18 @@ class MasterTable(Base):
     measurement_axis = Column(String(10), default="Z", nullable=True)  # Axis: "Z", "X", or "Y"
     accel_range_g = Column(Integer, default=4, nullable=True)          # Full-scale range: 2, 4, 8, 16 (±g)
 
+    # Triggering Configuration (Interval vs. Current Threshold vs. Machining vs. Manual)
+    trigger_mode = Column(String(20), default="interval", nullable=True)  # "interval", "threshold", "machining", "manual"
+    state_node_id = Column(String(64), ForeignKey('state_node.device_id', ondelete='SET NULL'), nullable=True)
+    state_node_channel = Column(String(10), default="ch0", nullable=True) # "ch0", "ch1", "ch2", "ch3"
+    idle_current_min = Column(Float, default=1.5, nullable=True)          # Lower limit of idle window (Amperes)
+    idle_current_max = Column(Float, default=4.5, nullable=True)          # Upper limit of idle window (Amperes)
+    idle_dwell_sec = Column(Float, default=3.0, nullable=True)            # Stable time required in window (seconds)
+    cooldown_sec = Column(Integer, default=300, nullable=True)            # Cooldown between triggers (seconds)
+
     # Relationships
     machine = relationship("Machine", back_populates="master_tables")
+    state_node = relationship("StateNode", back_populates="master_tables")
     checkpoints = relationship("Checkpoint", back_populates="master_table", cascade="all, delete-orphan")
 
 
@@ -62,6 +95,10 @@ class Checkpoint(Base):
     kurtosis = Column(Float, nullable=True)
     velocity_rms = Column(Float, nullable=True)
     iso_zone = Column(String(10), nullable=True)
+
+    # Trigger metadata tag & snapshot
+    trigger_type = Column(String(20), default="interval", nullable=True, index=True)  # "interval", "threshold", "machining", "manual"
+    trigger_details = Column(JSON, nullable=True)                                     # Runtime context e.g. {"current_a": 3.82, "node": "s3-a73c30"}
 
     # Relationships
     master_table = relationship("MasterTable", back_populates="checkpoints")

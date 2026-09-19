@@ -21,6 +21,7 @@ def create_checkpoint(checkpoint: CheckpointCreate, db: Session = Depends(get_db
 def get_checkpoints(
     master_id: Optional[int] = Query(None, description="Filter by master_table ID"),
     machine_id: Optional[int] = Query(None, description="Filter by machine ID"),
+    trigger_type: Optional[str] = Query(None, description="Filter by trigger type (interval, threshold, machining, manual)"),
     skip: int = Query(0, ge=0),
     limit: Optional[int] = Query(None, ge=1, le=10000, description="Max rows to fetch, None for all"),
     start_time: Optional[str] = Query(None, description="ISO start datetime"),
@@ -33,6 +34,9 @@ def get_checkpoints(
     elif machine_id is not None:
         query = query.join(MasterTableModel, CheckpointModel.master_id == MasterTableModel.id)\
                      .filter(MasterTableModel.machine_id == machine_id)
+
+    if trigger_type is not None and trigger_type.lower() != "all":
+        query = query.filter(CheckpointModel.trigger_type == trigger_type.lower())
                      
     if start_time:
         query = query.filter(CheckpointModel.start >= start_time)
@@ -60,8 +64,8 @@ def get_recent_base_checkpoint(master_id: Optional[int] = None, db: Session = De
     checkpoint = query.order_by(CheckpointModel.start.desc()).first()
     if not checkpoint:
         detail = (
-            f"No base checkpoint found for master_id={master_id}"
-            if master_id is not None
+            f"No base checkpoint found for master_id {master_id}"
+            if master_id
             else "No base checkpoint found"
         )
         raise HTTPException(status_code=404, detail=detail)
@@ -69,14 +73,26 @@ def get_recent_base_checkpoint(master_id: Optional[int] = None, db: Session = De
 
 
 @router.get("/brief")
-def get_checkpoints_brief(master_id: Optional[int] = None, db: Session = Depends(get_db)):
+def get_checkpoints_brief(
+    master_id: Optional[int] = None,
+    trigger_type: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
     """
-    Returns a list of checkpoints containing id, start, is_base, and velocity_rms.
-    Optionally filter by master_id.
+    Returns a list of checkpoints containing id, start, is_base, velocity_rms, and trigger_type.
+    Optionally filter by master_id and trigger_type.
     """
-    query = db.query(CheckpointModel.id, CheckpointModel.start, CheckpointModel.is_base, CheckpointModel.velocity_rms)
+    query = db.query(
+        CheckpointModel.id,
+        CheckpointModel.start,
+        CheckpointModel.is_base,
+        CheckpointModel.velocity_rms,
+        CheckpointModel.trigger_type
+    )
     if master_id is not None:
         query = query.filter(CheckpointModel.master_id == master_id)
+    if trigger_type is not None and trigger_type.lower() != "all":
+        query = query.filter(CheckpointModel.trigger_type == trigger_type.lower())
     
     results = query.order_by(CheckpointModel.start.desc()).all()
     return [
@@ -84,7 +100,8 @@ def get_checkpoints_brief(master_id: Optional[int] = None, db: Session = Depends
             "id": r.id, 
             "start": r.start.isoformat() if r.start else None,
             "is_base": bool(r.is_base),
-            "velocity_rms": r.velocity_rms
+            "velocity_rms": r.velocity_rms,
+            "trigger_type": getattr(r, "trigger_type", "interval") or "interval"
         } 
         for r in results
     ]

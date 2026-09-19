@@ -3,8 +3,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 
+from sqlalchemy import text
 from app.db import engine, Base
-from app.models.models import Machine, MasterTable, Checkpoint, TrendMetric, WaveformChunk
+from app.models.models import Machine, MasterTable, Checkpoint, TrendMetric, WaveformChunk, StateNode
 from app.routers import (
     machine,
     master_table,
@@ -16,8 +17,10 @@ from app.routers import (
     overview,
     devices,
     vibration,
-    timedomain
+    timedomain,
+    state_nodes
 )
+from app.services.state_node_manager import get_state_node_manager
 
 app = FastAPI(
     title="WVM Condition Monitoring & Predictive Maintenance API",
@@ -31,10 +34,27 @@ def startup_event():
     try:
         # Create tables on startup if they don't exist
         Base.metadata.create_all(bind=engine)
-        
-        logger.info("PostgreSQL Database schema initialized successfully.")
+
+        # Non-destructive column additions for existing PostgreSQL / SQLite databases
+        with engine.begin() as conn:
+            # MasterTable trigger columns
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS trigger_mode VARCHAR(20) DEFAULT 'interval'"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS state_node_id VARCHAR(64)"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS state_node_channel VARCHAR(10) DEFAULT 'ch0'"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_current_min DOUBLE PRECISION DEFAULT 1.5"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_current_max DOUBLE PRECISION DEFAULT 4.5"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_dwell_sec DOUBLE PRECISION DEFAULT 3.0"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS cooldown_sec INTEGER DEFAULT 300"))
+
+            # Checkpoint trigger columns
+            conn.execute(text("ALTER TABLE checkpoint ADD COLUMN IF NOT EXISTS trigger_type VARCHAR(20) DEFAULT 'interval'"))
+            conn.execute(text("ALTER TABLE checkpoint ADD COLUMN IF NOT EXISTS trigger_details JSON"))
+
+        logger.info("Database schema initialized and columns verified.")
+        # Eagerly initialize State Node MQTT manager
+        get_state_node_manager()
     except Exception as e:
-        logger.warning(f"Database connection note: {e}")
+        logger.warning(f"Database schema initialization note: {e}")
 
 
 # Configure CORS
@@ -58,6 +78,7 @@ app.include_router(defects.router)
 app.include_router(devices.router)
 app.include_router(vibration.router)
 app.include_router(timedomain.router)
+app.include_router(state_nodes.router)
 
 
 @app.get("/")

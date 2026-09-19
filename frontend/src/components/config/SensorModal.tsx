@@ -36,6 +36,7 @@ import {
   WifiOff,
   Clock,
   Check,
+  Zap,
 } from "lucide-react"
 
 interface SensorModalProps {
@@ -170,6 +171,19 @@ export const SensorModal: React.FC<SensorModalProps> = ({
   const [sampleDurationSec, setSampleDurationSec] = useState<number>(initialData?.sample_duration_sec || 5)
   const [measurementAxis, setMeasurementAxis] = useState<string>(initialData?.measurement_axis || "Z")
   const [accelRangeG, setAccelRangeG] = useState<number>(initialData?.accel_range_g || 4)
+
+  // Triggering & State Node Configuration
+  const [triggerMode, setTriggerMode] = useState<"interval" | "threshold" | "manual" | "machining">(
+    (initialData?.trigger_mode as any) || "interval"
+  )
+  const [stateNodeId, setStateNodeId] = useState<string>(initialData?.state_node_id || "")
+  const [stateNodeChannel, setStateNodeChannel] = useState<string>(initialData?.state_node_channel || "ch0")
+  const [idleCurrentMin, setIdleCurrentMin] = useState<number>(initialData?.idle_current_min ?? 1.5)
+  const [idleCurrentMax, setIdleCurrentMax] = useState<number>(initialData?.idle_current_max ?? 4.5)
+  const [idleDwellSec, setIdleDwellSec] = useState<number>(initialData?.idle_dwell_sec ?? 3.0)
+  const [cooldownSec, setCooldownSec] = useState<number>(initialData?.cooldown_sec ?? 300)
+  const [availableStateNodes, setAvailableStateNodes] = useState<any[]>([])
+
   const [refreshingSettings, setRefreshingSettings] = useState<boolean>(false)
   const [settingsFeedback, setSettingsFeedback] = useState<{
     type: "success" | "error" | "info"
@@ -215,10 +229,11 @@ export const SensorModal: React.FC<SensorModalProps> = ({
     return list
   }, [availableDevices, deviceId])
 
-  // Load available devices when modal opens
+  // Load available devices and state nodes when modal opens
   useEffect(() => {
     if (isOpen) {
       loadAvailableDevices()
+      api.getStateNodes().then((res) => setAvailableStateNodes(res || [])).catch(() => {})
     }
   }, [isOpen])
 
@@ -379,6 +394,13 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       setSampleDurationSec(initialData.sample_duration_sec || 5)
       setMeasurementAxis(initialData.measurement_axis || "Z")
       setAccelRangeG(initialData.accel_range_g || 4)
+      setTriggerMode((initialData.trigger_mode as any) || "interval")
+      setStateNodeId(initialData.state_node_id || "")
+      setStateNodeChannel(initialData.state_node_channel || "ch0")
+      setIdleCurrentMin(initialData.idle_current_min ?? 1.5)
+      setIdleCurrentMax(initialData.idle_current_max ?? 4.5)
+      setIdleDwellSec(initialData.idle_dwell_sec ?? 3.0)
+      setCooldownSec(initialData.cooldown_sec ?? 300)
     } else {
       setMachineId(preselectedMachineId || (machines[0]?.id ?? 1))
       setDeviceId("")
@@ -402,6 +424,13 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       setSampleDurationSec(5)
       setMeasurementAxis("Z")
       setAccelRangeG(4)
+      setTriggerMode("interval")
+      setStateNodeId("")
+      setStateNodeChannel("ch0")
+      setIdleCurrentMin(1.5)
+      setIdleCurrentMax(4.5)
+      setIdleDwellSec(3.0)
+      setCooldownSec(300)
     }
   }, [initialData, preselectedMachineId, isOpen, machines])
 
@@ -432,7 +461,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
     const finalPoint =
       selectedPoint === "Custom / Other" ? customPoint : selectedPoint
 
-    const payload = {
+    const payload: any = {
       machine_id: Number(machineId),
       device_id: deviceId || undefined,
       measurement_point: finalPoint,
@@ -445,6 +474,13 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       sample_duration_sec: Number(sampleDurationSec),
       measurement_axis: measurementAxis,
       accel_range_g: Number(accelRangeG),
+      trigger_mode: triggerMode,
+      state_node_id: triggerMode === "threshold" ? (stateNodeId || undefined) : undefined,
+      state_node_channel: triggerMode === "threshold" ? stateNodeChannel : undefined,
+      idle_current_min: triggerMode === "threshold" ? Number(idleCurrentMin) : undefined,
+      idle_current_max: triggerMode === "threshold" ? Number(idleCurrentMax) : undefined,
+      idle_dwell_sec: triggerMode === "threshold" ? Number(idleDwellSec) : undefined,
+      cooldown_sec: triggerMode === "threshold" ? Number(cooldownSec) : undefined,
     }
 
     try {
@@ -846,10 +882,131 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                     </div>
                   </div>
 
+                  {/* Measurement Trigger Strategy */}
+                  <div className="pt-2 border-t border-border/50 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-[11px] font-semibold flex items-center gap-1.5">
+                        <Zap className="h-3 w-3 text-amber-400" />
+                        Measurement Trigger Strategy
+                      </Label>
+                      <span className="text-[10px] text-muted-foreground uppercase font-medium">
+                        {triggerMode}
+                      </span>
+                    </div>
+
+                    {/* Trigger Mode Selector */}
+                    <div className="grid grid-cols-3 gap-1 p-0.5 rounded bg-muted/40 border border-border/60 text-xs">
+                      {[
+                        { id: "interval", label: "⏱ Interval" },
+                        { id: "threshold", label: "⚡ Idle Dry-Run" },
+                        { id: "manual", label: "✋ Manual" },
+                      ].map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setTriggerMode(t.id as any)}
+                          className={`py-1 text-[10.5px] rounded transition-all font-medium flex items-center justify-center ${
+                            triggerMode === t.id
+                              ? "bg-background text-foreground shadow-2xs font-semibold ring-1 ring-border/80 text-sky-500"
+                              : "text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* State Node Idle Current Threshold Settings */}
+                    {triggerMode === "threshold" && (
+                      <div className="p-2.5 rounded bg-amber-500/5 border border-amber-500/25 space-y-2 animate-in fade-in duration-150">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <Label className="text-[10px] text-muted-foreground">Mapped State Node (CT)</Label>
+                            <select
+                              value={stateNodeId}
+                              onChange={(e) => setStateNodeId(e.target.value)}
+                              className="w-full h-7 text-xs rounded bg-background border border-border px-1.5 mt-0.5 text-foreground"
+                            >
+                              <option value="">Select State Node...</option>
+                              {availableStateNodes.map((sn) => (
+                                <option key={sn.device_id} value={sn.device_id}>
+                                  {sn.device_id} ({sn.is_online ? "Online" : "Offline"})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <Label className="text-[10px] text-muted-foreground">Current Channel</Label>
+                            <select
+                              value={stateNodeChannel}
+                              onChange={(e) => setStateNodeChannel(e.target.value)}
+                              className="w-full h-7 text-xs rounded bg-background border border-border px-1.5 mt-0.5 text-foreground"
+                            >
+                              <option value="ch0">CH0 (GPIO 1)</option>
+                              <option value="ch1">CH1 (GPIO 2)</option>
+                              <option value="ch2">CH2 (GPIO 3)</option>
+                              <option value="ch3">CH3 (GPIO 4)</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-1.5 pt-1">
+                          <div>
+                            <Label className="text-[9.5px] text-muted-foreground">Idle Min (A)</Label>
+                            <Input
+                              type="number"
+                              step={0.1}
+                              value={idleCurrentMin}
+                              onChange={(e) => setIdleCurrentMin(parseFloat(e.target.value) || 0)}
+                              className="h-6 text-[11px] mt-0.5 px-1.5"
+                            />
+                          </div>
+
+                          <div>
+                            <Label className="text-[9.5px] text-muted-foreground">Idle Max (A)</Label>
+                            <Input
+                              type="number"
+                              step={0.1}
+                              value={idleCurrentMax}
+                              onChange={(e) => setIdleCurrentMax(parseFloat(e.target.value) || 0)}
+                              className="h-6 text-[11px] mt-0.5 px-1.5"
+                            />
+                          </div>
+
+                          <div>
+                            <Label className="text-[9.5px] text-muted-foreground">Dwell (s)</Label>
+                            <Input
+                              type="number"
+                              step={0.5}
+                              value={idleDwellSec}
+                              onChange={(e) => setIdleDwellSec(parseFloat(e.target.value) || 0)}
+                              className="h-6 text-[11px] mt-0.5 px-1.5"
+                            />
+                          </div>
+
+                          <div>
+                            <Label className="text-[9.5px] text-muted-foreground">Cooldown (s)</Label>
+                            <Input
+                              type="number"
+                              step={10}
+                              value={cooldownSec}
+                              onChange={(e) => setCooldownSec(parseInt(e.target.value) || 0)}
+                              className="h-6 text-[11px] mt-0.5 px-1.5"
+                            />
+                          </div>
+                        </div>
+                        <p className="text-[9.5px] text-muted-foreground">
+                          Triggers capture when spindle current stays between {idleCurrentMin}A – {idleCurrentMax}A for {idleDwellSec}s.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
                   {/* Micro Trigger Info Strip */}
                   <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-1.5 border-t border-border/50">
                     <span>
-                      Telemetry trigger: Bursts every {sampleIntervalSec >= 60 ? `${sampleIntervalSec / 60}m` : `${sampleIntervalSec}s`} for {sampleDurationSec}s
+                      Trigger: {triggerMode === "threshold" ? `Idle Dry-Run (${idleCurrentMin}-${idleCurrentMax}A on ${stateNodeId || "node"})` : triggerMode === "manual" ? "Manual on-demand" : `Every ${sampleIntervalSec >= 60 ? `${sampleIntervalSec / 60}m` : `${sampleIntervalSec}s`}`} for {sampleDurationSec}s
                     </span>
                     <span className="font-mono text-muted-foreground font-medium shrink-0">
                       {selectedAxisDetail.label} · ±{accelRangeG}g

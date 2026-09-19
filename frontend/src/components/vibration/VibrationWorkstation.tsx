@@ -210,6 +210,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({})
   const [timestampFilterPreset, setTimestampFilterPreset] = useState<"all" | "today" | "latest10" | "high_rms">("all")
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>("all")
+  const [triggerTypeFilter, setTriggerTypeFilter] = useState<"all" | "interval" | "threshold" | "manual" | "machining">("all")
 
   // Diagnostics Controls
   const [mode, setMode] = useState<AnalysisMode>("fft")
@@ -582,10 +583,18 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       }
     }
 
-    return list
-  }, [checkpoints, selectedDateFilter, timestampFilterPreset, sortField, sortDirection, formatTimestamp])
+    // Filter by trigger type
+    if (triggerTypeFilter !== "all") {
+      list = list.filter((cp) => {
+        const t = cp.trigger_type || "interval"
+        return t === triggerTypeFilter
+      })
+    }
 
-  const isFilterActive = timestampFilterPreset !== "all" || selectedDateFilter !== "all"
+    return list
+  }, [checkpoints, selectedDateFilter, timestampFilterPreset, triggerTypeFilter, sortField, sortDirection, formatTimestamp])
+
+  const isFilterActive = timestampFilterPreset !== "all" || selectedDateFilter !== "all" || triggerTypeFilter !== "all"
 
   // Auto-expand when a filter is applied, auto-collapse when cleared
   useEffect(() => {
@@ -596,6 +605,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const resetFilters = useCallback(() => {
     setTimestampFilterPreset("all")
     setSelectedDateFilter("all")
+    setTriggerTypeFilter("all")
   }, [])
 
   // Table Virtualization for Tens of Thousands of Rows (60 FPS DOM Windowing)
@@ -3573,6 +3583,34 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 )}
               </div>
 
+              {/* Trigger Filter Tabs */}
+              <div className="flex items-center gap-1 px-1.5 py-1 bg-muted/15 border-b border-border/50 text-[10px] overflow-x-auto custom-scrollbar">
+                {[
+                  { id: "all", label: "ALL" },
+                  { id: "interval", label: "INT" },
+                  { id: "threshold", label: "IDLE" },
+                  { id: "manual", label: "MAN" },
+                  { id: "machining", label: "CUT" },
+                ].map((tab) => {
+                  const active = triggerTypeFilter === tab.id
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setTriggerTypeFilter(tab.id as any)}
+                      className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold tracking-wide transition-colors ${
+                        active
+                          ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border border-sky-500/30"
+                          : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                      }`}
+                      title={`Filter by ${tab.label} triggers`}
+                    >
+                      {tab.label}
+                    </button>
+                  )
+                })}
+              </div>
+
               {/* Column Headers */}
               <div className="grid grid-cols-[20px_1fr_1fr_54px_22px] items-center px-1 py-1 bg-muted/20 border-b border-border/60 text-[9.5px] font-bold font-mono uppercase tracking-wider text-muted-foreground select-none shrink-0">
                 <div className="text-center"></div>
@@ -3722,6 +3760,19 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                                   BASE
                                 </span>
                               )}
+                              {cp.trigger_type === "threshold" ? (
+                                <span className="text-[7.5px] px-1 py-0.2 rounded bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-bold shrink-0" title="Triggered by Spindle Idle Current Dwell">
+                                  IDLE
+                                </span>
+                              ) : cp.trigger_type === "manual" ? (
+                                <span className="text-[7.5px] px-1 py-0.2 rounded bg-purple-500/20 text-purple-600 dark:text-purple-400 border border-purple-500/30 font-bold shrink-0" title="Manually Triggered">
+                                  MAN
+                                </span>
+                              ) : cp.trigger_type === "machining" ? (
+                                <span className="text-[7.5px] px-1 py-0.2 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30 font-bold shrink-0" title="Triggered in Machining / Cutting Cycle">
+                                  CUT
+                                </span>
+                              ) : null}
                             </div>
 
                             {/* Time */}
@@ -3816,6 +3867,17 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                                   </span>
                                 ) : null}
                               </div>
+
+                              {cp.trigger_type && (
+                                <div className="border-t border-dashed border-border/60 pt-1 text-[9.5px] text-muted-foreground flex items-center justify-between">
+                                  <span>Trigger: <strong className="text-foreground uppercase">{cp.trigger_type}</strong></span>
+                                  {cp.trigger_details?.current_rms != null && (
+                                    <span className="text-emerald-500 font-medium">
+                                      I_rms: {cp.trigger_details.current_rms.toFixed(2)}A
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>

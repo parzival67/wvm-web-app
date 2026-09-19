@@ -16,6 +16,15 @@ class MasterTableBase(BaseModel):
     measurement_axis: Optional[str] = "Z"
     accel_range_g: Optional[int] = 4
 
+    # Triggering Configuration
+    trigger_mode: Optional[str] = "interval"  # "interval", "threshold", "machining", "manual"
+    state_node_id: Optional[str] = None
+    state_node_channel: Optional[str] = "ch0"
+    idle_current_min: Optional[float] = 1.5
+    idle_current_max: Optional[float] = 4.5
+    idle_dwell_sec: Optional[float] = 3.0
+    cooldown_sec: Optional[int] = 300
+
 
 class MasterTableCreate(MasterTableBase):
     pass
@@ -34,6 +43,13 @@ class MasterTableUpdate(BaseModel):
     sample_duration_sec: Optional[int] = None
     measurement_axis: Optional[str] = None
     accel_range_g: Optional[int] = None
+    trigger_mode: Optional[str] = None
+    state_node_id: Optional[str] = None
+    state_node_channel: Optional[str] = None
+    idle_current_min: Optional[float] = None
+    idle_current_max: Optional[float] = None
+    idle_dwell_sec: Optional[float] = None
+    cooldown_sec: Optional[int] = None
 
 
 class MasterTable(MasterTableBase):
