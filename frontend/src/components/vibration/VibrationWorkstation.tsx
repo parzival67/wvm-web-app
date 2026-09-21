@@ -183,6 +183,43 @@ function computeTimeDomainYRange(
   return [-1.0, 1.0]
 }
 
+export const getCheckpointTag = (cp: { trigger_type?: string | null; is_base?: boolean }) => {
+  if (cp.is_base) {
+    return {
+      tag: "BAS",
+      className: "bg-rose-500/15 text-rose-500 border-rose-500/30 font-bold",
+      title: "Baseline Reference",
+    }
+  }
+  const raw = (cp.trigger_type || "interval").toLowerCase().trim()
+  if (raw === "idle" || raw === "threshold") {
+    return {
+      tag: "IDL",
+      className: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
+      title: "Idle State CT Threshold Trigger",
+    }
+  }
+  if (raw === "manual") {
+    return {
+      tag: "MAN",
+      className: "bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30",
+      title: "Manual On-Demand Trigger",
+    }
+  }
+  if (raw === "machining" || raw === "production" || raw === "cut") {
+    return {
+      tag: "CUT",
+      className: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
+      title: "Machining / Production Trigger",
+    }
+  }
+  return {
+    tag: "INT",
+    className: "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30",
+    title: "Periodic Interval Capture",
+  }
+}
+
 export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   machines,
   masterTables,
@@ -205,12 +242,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   // Left Side Panel UI States
   const [leftPanelCollapsed, setLeftPanelCollapsed] = useState<boolean>(false)
   const [isFilterOpen, setIsFilterOpen] = useState<boolean>(false)
-  const [sortField, setSortField] = useState<"date" | "time" | "rms">("date")
+  const [sortField, setSortField] = useState<"date" | "time" | "rms" | "tag">("date")
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc")
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({})
   const [timestampFilterPreset, setTimestampFilterPreset] = useState<"all" | "today" | "latest10" | "high_rms">("all")
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>("all")
-  const [triggerTypeFilter, setTriggerTypeFilter] = useState<"all" | "interval" | "threshold" | "manual" | "machining">("all")
+  const [triggerTypeFilter, setTriggerTypeFilter] = useState<"all" | "interval" | "idle" | "threshold" | "manual" | "machining" | "production">("all")
 
   // Diagnostics Controls
   const [mode, setMode] = useState<AnalysisMode>("fft")
@@ -544,8 +581,60 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
   // Filtered & Sorted Checkpoints for Left Panel Table
   const filteredCheckpoints = useMemo(() => {
-    // Sort first (always sort by date desc by default before applying preset filters)
     let list = [...checkpoints]
+
+    // 1. Date filter (Dropdown specific date takes precedence, then preset "today")
+    if (selectedDateFilter !== "all") {
+      list = list.filter((cp) => {
+        const dt = formatTimestamp(cp.start)
+        return dt.date === selectedDateFilter
+      })
+    } else if (timestampFilterPreset === "today") {
+      const now = new Date()
+      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
+      list = list.filter((cp) => {
+        const dt = formatTimestamp(cp.start)
+        return dt.date === todayStr
+      })
+    }
+
+    // 2. Trigger type filter (INT, IDLE, MAN, CUT)
+    if (triggerTypeFilter !== "all") {
+      list = list.filter((cp) => {
+        const raw = (cp.trigger_type || "interval").toLowerCase().trim()
+        if (triggerTypeFilter === "idle" || triggerTypeFilter === "threshold") {
+          return raw === "idle" || raw === "threshold"
+        }
+        if (triggerTypeFilter === "interval") {
+          return raw === "interval" || !cp.trigger_type
+        }
+        if (triggerTypeFilter === "manual") {
+          return raw === "manual"
+        }
+        if (triggerTypeFilter === "machining" || triggerTypeFilter === "production") {
+          return raw === "machining" || raw === "production" || raw === "cut"
+        }
+        return raw === triggerTypeFilter
+      })
+    }
+
+    // 3. Condition / High RMS filter (ISO 10816 Zone C/D or elevated vibration)
+    if (timestampFilterPreset === "high_rms") {
+      list = list.filter((cp) => {
+        const vRms = cp.velocity_rms ?? null
+        const aRms = cp.accel_rms ?? null
+        const zone = cp.iso_zone?.toUpperCase()
+        return (
+          zone === "C" ||
+          zone === "D" ||
+          (vRms != null && vRms >= 2.8) ||
+          (aRms != null && aRms >= 1.0) ||
+          (cp.accel_peak != null && cp.accel_peak >= 2.0)
+        )
+      })
+    }
+
+    // 4. Sort (date, time, rms, tag)
     list.sort((a, b) => {
       if (sortField === "date" || sortField === "time") {
         const timeA = a.start ? new Date(a.start).getTime() : 0
@@ -555,52 +644,33 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         const rmsA = a.accel_rms ?? a.velocity_rms ?? 0
         const rmsB = b.accel_rms ?? b.velocity_rms ?? 0
         return sortDirection === "asc" ? rmsA - rmsB : rmsB - rmsA
+      } else if (sortField === "tag") {
+        const tagA = getCheckpointTag(a).tag
+        const tagB = getCheckpointTag(b).tag
+        return sortDirection === "asc" ? tagA.localeCompare(tagB) : tagB.localeCompare(tagA)
       }
       return 0
     })
 
-    // Date dropdown filter takes precedence
-    if (selectedDateFilter !== "all") {
-      list = list.filter((cp) => {
-        const dt = formatTimestamp(cp.start)
-        return dt.date === selectedDateFilter
-      })
-    } else {
-      // Apply preset filter
-      if (timestampFilterPreset === "today") {
-        const todayStr = new Date().toISOString().slice(0, 10)
-        list = list.filter((cp) => {
-          const dt = formatTimestamp(cp.start)
-          return dt.date === todayStr
-        })
-      } else if (timestampFilterPreset === "latest10") {
-        list = list.slice(0, 10)
-      } else if (timestampFilterPreset === "high_rms") {
-        list = list.filter((cp) => {
-          const rms = cp.accel_rms ?? cp.velocity_rms ?? 0
-          return rms > 0.05 || (cp.accel_peak ?? 0) > 0.5 || (cp.iso_zone && cp.iso_zone !== "A")
-        })
-      }
-    }
-
-    // Filter by trigger type
-    if (triggerTypeFilter !== "all") {
-      list = list.filter((cp) => {
-        const t = cp.trigger_type || "interval"
-        return t === triggerTypeFilter
-      })
+    // 5. Preset "latest10" slice applied after all criteria filters
+    if (timestampFilterPreset === "latest10") {
+      list = list.slice(0, 10)
     }
 
     return list
   }, [checkpoints, selectedDateFilter, timestampFilterPreset, triggerTypeFilter, sortField, sortDirection, formatTimestamp])
 
-  const isFilterActive = timestampFilterPreset !== "all" || selectedDateFilter !== "all" || triggerTypeFilter !== "all"
+  const isDateOrPresetFilterActive = timestampFilterPreset !== "all" || selectedDateFilter !== "all"
+  const isFilterActive = isDateOrPresetFilterActive || triggerTypeFilter !== "all"
 
-  // Auto-expand when a filter is applied, auto-collapse when cleared
+  // Automatically keep activeCheckpointId synchronized with visible filtered checkpoints
   useEffect(() => {
-    if (isFilterActive) setIsFilterOpen(true)
-    else setIsFilterOpen(false)
-  }, [isFilterActive])
+    if (filteredCheckpoints.length > 0) {
+      if (!activeCheckpointId || !filteredCheckpoints.some((c) => c.id === activeCheckpointId)) {
+        setActiveCheckpointId(filteredCheckpoints[0].id)
+      }
+    }
+  }, [filteredCheckpoints, activeCheckpointId])
 
   const resetFilters = useCallback(() => {
     setTimestampFilterPreset("all")
@@ -3461,20 +3531,30 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 className="w-full px-2.5 py-1.5 flex items-center justify-between hover:bg-muted/20 transition-colors"
               >
                 <div className="flex items-center gap-1.5">
-                  <Filter className={`h-3 w-3 ${isFilterActive ? "text-sky-500" : "text-muted-foreground"}`} />
+                  <Filter className={`h-3 w-3 ${isDateOrPresetFilterActive ? "text-sky-500" : "text-muted-foreground"}`} />
                   <span className="text-[10.5px] font-bold font-mono uppercase tracking-wider text-muted-foreground">Filter</span>
-                  {isFilterActive && (
-                    <span className="px-1 py-0 rounded text-[9px] font-semibold bg-sky-500/15 text-sky-500">
-                      {timestampFilterPreset !== "all" ? timestampFilterPreset.replace("_", " ") : selectedDateFilter}
+                  {isDateOrPresetFilterActive && (
+                    <span className="px-1 py-0 rounded text-[9px] font-semibold bg-sky-500/15 text-sky-500 font-mono">
+                      {selectedDateFilter !== "all"
+                        ? selectedDateFilter
+                        : timestampFilterPreset === "high_rms"
+                          ? "HIGH RMS"
+                          : timestampFilterPreset === "latest10"
+                            ? "LATEST 10"
+                            : "TODAY"}
                     </span>
                   )}
                 </div>
                 <div className="flex items-center gap-1.5">
-                  {isFilterActive && (
+                  {isDateOrPresetFilterActive && (
                     <button
                       type="button"
-                      onClick={(e) => { e.stopPropagation(); resetFilters(); }}
-                      className="flex items-center gap-0.5 px-1 py-0.5 rounded text-[9px] font-semibold text-rose-400 hover:bg-rose-500/10 transition-colors"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setTimestampFilterPreset("all")
+                        setSelectedDateFilter("all")
+                      }}
+                      className="flex items-center gap-0.5 px-1 py-0.5 rounded text-[9px] font-semibold text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                     >
                       <X className="h-2.5 w-2.5" />
                       Reset
@@ -3505,7 +3585,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                           setTimestampFilterPreset(key)
                           setSelectedDateFilter("all")
                         }}
-                        className={`h-6 px-1 rounded text-[9.5px] font-semibold transition-all ${timestampFilterPreset === key && selectedDateFilter === "all"
+                        className={`h-6 px-1 rounded text-[9.5px] font-semibold transition-all cursor-pointer ${timestampFilterPreset === key && selectedDateFilter === "all"
                           ? key === "high_rms"
                             ? "bg-amber-500/20 text-amber-500 border border-amber-500/40"
                             : "bg-sky-500/20 text-sky-500 border border-sky-500/40"
@@ -3517,15 +3597,34 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     ))}
                   </div>
 
-                  {/* Calendar date picker — icon only */}
-                  <div className="px-1.5 pb-1.5 flex items-center gap-1.5">
-                    <span className="text-[10px] text-muted-foreground font-mono flex-1">
-                      {selectedDateFilter !== "all" ? selectedDateFilter : "Pick a specific date"}
-                    </span>
-                    <div className="relative shrink-0">
+                  {/* Date Selector Row with Available Dates dropdown and calendar picker */}
+                  <div className="px-1.5 pb-1.5 flex items-center gap-1">
+                    <Select
+                      value={selectedDateFilter}
+                      onValueChange={(val) => {
+                        setSelectedDateFilter(val)
+                        if (val !== "all") setTimestampFilterPreset("all")
+                      }}
+                    >
+                      <SelectTrigger className="h-6 text-[10px] bg-background/80 border-border/80 font-mono flex-1 px-2">
+                        <SelectValue placeholder="All Dates" />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-[220px]">
+                        <SelectItem value="all" className="text-[10px] font-mono">
+                          All Dates ({checkpoints.length})
+                        </SelectItem>
+                        {availableDatesWithCounts.map(([d, count]) => (
+                          <SelectItem key={d} value={d} className="text-[10px] font-mono">
+                            {d} ({count})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+
+                    {/* Native Calendar Picker Input */}
+                    <div className="relative shrink-0" title="Custom calendar date">
                       <input
                         type="date"
-                        title="Pick a specific date"
                         value={selectedDateFilter !== "all" ? selectedDateFilter : ""}
                         onChange={(e) => {
                           const v = e.target.value
@@ -3549,6 +3648,17 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                         <Calendar className="h-3 w-3" />
                       </button>
                     </div>
+
+                    {selectedDateFilter !== "all" && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDateFilter("all")}
+                        className="h-6 w-6 flex items-center justify-center rounded border border-border/60 hover:bg-muted/50 text-muted-foreground hover:text-foreground cursor-pointer"
+                        title="Clear date filter"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -3576,7 +3686,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   <button
                     type="button"
                     onClick={() => setActiveCheckpointId(null)}
-                    className="text-[10px] font-semibold text-sky-500 hover:text-sky-400 hover:underline"
+                    className="text-[10px] font-semibold text-sky-500 hover:text-sky-400 hover:underline cursor-pointer"
                   >
                     Clear
                   </button>
@@ -3586,24 +3696,27 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               {/* Trigger Filter Tabs */}
               <div className="flex items-center gap-1 px-1.5 py-1 bg-muted/15 border-b border-border/50 text-[10px] overflow-x-auto custom-scrollbar">
                 {[
-                  { id: "all", label: "ALL" },
-                  { id: "interval", label: "INT" },
-                  { id: "threshold", label: "IDLE" },
-                  { id: "manual", label: "MAN" },
-                  { id: "machining", label: "CUT" },
+                  { id: "all", label: "ALL", title: "All trigger types" },
+                  { id: "interval", label: "INT", title: "Periodic interval captures" },
+                  { id: "idle", label: "IDL", title: "Idle state CT threshold captures" },
+                  { id: "manual", label: "MAN", title: "Manual on-demand captures" },
+                  { id: "machining", label: "CUT", title: "Machining / Production captures" },
                 ].map((tab) => {
-                  const active = triggerTypeFilter === tab.id
+                  const active =
+                    triggerTypeFilter === tab.id ||
+                    (tab.id === "idle" && triggerTypeFilter === "threshold") ||
+                    (tab.id === "machining" && triggerTypeFilter === "production")
                   return (
                     <button
                       key={tab.id}
                       type="button"
                       onClick={() => setTriggerTypeFilter(tab.id as any)}
-                      className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold tracking-wide transition-colors ${
+                      className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold tracking-wide transition-colors cursor-pointer ${
                         active
-                          ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border border-sky-500/30"
+                          ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border border-sky-500/30 font-bold"
                           : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
                       }`}
-                      title={`Filter by ${tab.label} triggers`}
+                      title={tab.title}
                     >
                       {tab.label}
                     </button>
@@ -3612,7 +3725,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               </div>
 
               {/* Column Headers */}
-              <div className="grid grid-cols-[20px_1fr_1fr_54px_22px] items-center px-1 py-1 bg-muted/20 border-b border-border/60 text-[9.5px] font-bold font-mono uppercase tracking-wider text-muted-foreground select-none shrink-0">
+              <div className="grid grid-cols-[18px_1fr_1fr_34px_48px_18px] items-center px-1 py-1 bg-muted/20 border-b border-border/60 text-[9.5px] font-bold font-mono uppercase tracking-wider text-muted-foreground select-none shrink-0">
                 <div className="text-center"></div>
                 <div
                   onClick={() => {
@@ -3622,7 +3735,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       setSortDirection("desc")
                     }
                   }}
-                  className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 text-sky-600 dark:text-sky-400"
+                  className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 text-sky-600 dark:text-sky-400 truncate"
                 >
                   <span>DATE</span>
                   {sortField === "date" ? (
@@ -3639,7 +3752,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       setSortDirection("desc")
                     }
                   }}
-                  className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500"
+                  className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 truncate"
                 >
                   <span>TIME</span>
                   {sortField === "time" ? (
@@ -3650,13 +3763,31 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 </div>
                 <div
                   onClick={() => {
+                    if (sortField === "tag") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                    else {
+                      setSortField("tag")
+                      setSortDirection("asc")
+                    }
+                  }}
+                  className="flex items-center justify-center gap-0.5 cursor-pointer hover:text-sky-500 text-center"
+                  title="Filter / trigger tag (3 letters)"
+                >
+                  <span>TAG</span>
+                  {sortField === "tag" ? (
+                    sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
+                  ) : (
+                    <ArrowUpDown className="h-2 w-2 opacity-30" />
+                  )}
+                </div>
+                <div
+                  onClick={() => {
                     if (sortField === "rms") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
                     else {
                       setSortField("rms")
                       setSortDirection("desc")
                     }
                   }}
-                  className="text-right cursor-pointer hover:text-sky-500 pr-1"
+                  className="text-right cursor-pointer hover:text-sky-500 pr-1 truncate"
                 >
                   RMS
                 </div>
@@ -3680,6 +3811,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       const isExpanded = !!expandedRows[cp.id]
                       const dt = formatTimestamp(cp.start)
                       const rmsVal = cp.accel_rms ?? cp.velocity_rms ?? null
+                      const tagInfo = getCheckpointTag(cp)
 
                       // Determine severity for RMS status indicator (ISO 10816 / ISO 20816 vibration standards)
                       const zone = cp.iso_zone?.toUpperCase()
@@ -3739,7 +3871,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                           {/* Table Row Main */}
                           <div
                             onClick={() => setActiveCheckpointId(cp.id)}
-                            className="grid grid-cols-[20px_1fr_1fr_54px_22px] items-center px-1 py-1.5 cursor-pointer text-[11px] font-mono h-[30px]"
+                            className="grid grid-cols-[18px_1fr_1fr_34px_48px_18px] items-center px-1 py-1.5 cursor-pointer text-[11px] font-mono h-[30px]"
                           >
                             {/* Selection Checkbox */}
                             <div className="flex items-center justify-center">
@@ -3756,31 +3888,29 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                             <div className="font-semibold text-foreground flex items-center gap-1 truncate">
                               <span className="truncate">{dt.date}</span>
                               {cp.is_base && (
-                                <span className="text-[7.5px] px-1 py-0.2 rounded bg-rose-500/20 text-rose-500 border border-rose-500/30 font-bold shrink-0">
-                                  BASE
-                                </span>
+                                <span
+                                  className="inline-block h-1.5 w-1.5 rounded-full bg-rose-500 shrink-0"
+                                  title="Baseline Reference"
+                                />
                               )}
-                              {cp.trigger_type === "threshold" ? (
-                                <span className="text-[7.5px] px-1 py-0.2 rounded bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-bold shrink-0" title="Triggered by Spindle Idle Current Dwell">
-                                  IDLE
-                                </span>
-                              ) : cp.trigger_type === "manual" ? (
-                                <span className="text-[7.5px] px-1 py-0.2 rounded bg-purple-500/20 text-purple-600 dark:text-purple-400 border border-purple-500/30 font-bold shrink-0" title="Manually Triggered">
-                                  MAN
-                                </span>
-                              ) : cp.trigger_type === "machining" ? (
-                                <span className="text-[7.5px] px-1 py-0.2 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30 font-bold shrink-0" title="Triggered in Machining / Cutting Cycle">
-                                  CUT
-                                </span>
-                              ) : null}
                             </div>
 
                             {/* Time */}
                             <div className="text-muted-foreground truncate">{dt.time}</div>
 
+                            {/* Tag (3 letters) */}
+                            <div className="flex items-center justify-center">
+                              <span
+                                className={`text-[7.5px] px-1 py-0.2 rounded border font-bold font-mono tracking-tight shrink-0 ${tagInfo.className}`}
+                                title={tagInfo.title}
+                              >
+                                {tagInfo.tag}
+                              </span>
+                            </div>
+
                             {/* RMS with Status Indicator */}
                             <div
-                              className="flex items-center justify-end gap-1.5 pr-1"
+                              className="flex items-center justify-end gap-1 pr-1"
                               title={rmsTooltip}
                             >
                               {statusDot}

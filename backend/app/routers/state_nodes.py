@@ -132,6 +132,16 @@ def update_state_node_config(
                     ch_cfg["noise_cutoff"] = round(float(ch_cfg["noise_cutoff"]), 3)
                 if "bias_mv" in ch_cfg and ch_cfg["bias_mv"] is not None:
                     ch_cfg["bias_mv"] = round(float(ch_cfg["bias_mv"]), 1)
+                if "idle_threshold" in ch_cfg and ch_cfg["idle_threshold"] is not None:
+                    try:
+                        ch_cfg["idle_threshold"] = round(float(ch_cfg["idle_threshold"]), 2)
+                    except (ValueError, TypeError):
+                        pass
+                if "production_threshold" in ch_cfg and ch_cfg["production_threshold"] is not None:
+                    try:
+                        ch_cfg["production_threshold"] = round(float(ch_cfg["production_threshold"]), 2)
+                    except (ValueError, TypeError):
+                        pass
 
     payload = config.model_dump(exclude_unset=True)
 
@@ -182,6 +192,16 @@ def broadcast_state_node_config(config: StateNodeRemoteConfig):
                     ch_cfg["noise_cutoff"] = round(float(ch_cfg["noise_cutoff"]), 3)
                 if "bias_mv" in ch_cfg and ch_cfg["bias_mv"] is not None:
                     ch_cfg["bias_mv"] = round(float(ch_cfg["bias_mv"]), 1)
+                if "idle_threshold" in ch_cfg and ch_cfg["idle_threshold"] is not None:
+                    try:
+                        ch_cfg["idle_threshold"] = round(float(ch_cfg["idle_threshold"]), 2)
+                    except (ValueError, TypeError):
+                        pass
+                if "production_threshold" in ch_cfg and ch_cfg["production_threshold"] is not None:
+                    try:
+                        ch_cfg["production_threshold"] = round(float(ch_cfg["production_threshold"]), 2)
+                    except (ValueError, TypeError):
+                        pass
 
     payload = config.model_dump(exclude_unset=True)
     try:

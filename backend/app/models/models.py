@@ -67,9 +67,12 @@ class MasterTable(Base):
     trigger_mode = Column(String(64), default="interval", nullable=True)  # Comma-separated multi-select: "interval,threshold,manual"
     state_node_id = Column(String(64), ForeignKey('state_node.device_id', ondelete='SET NULL'), nullable=True)
     state_node_channel = Column(String(10), default="ch0", nullable=True) # "ch0", "ch1", "ch2", "ch3"
+    idle_current = Column(Float, default=3.0, nullable=True)              # Target idle current (Amperes)
+    idle_tolerance_pct = Column(Float, default=10.0, nullable=True)       # Idle tolerance percentage (e.g. 10.0%)
+    idle_dwell_sec = Column(Float, default=3.0, nullable=True)            # Stable time required in window (seconds)
+    idle_duration_sec = Column(Integer, default=5, nullable=True)         # Vibration recording duration during idle (seconds)
     idle_current_min = Column(Float, default=1.5, nullable=True)          # Lower limit of idle window (Amperes)
     idle_current_max = Column(Float, default=4.5, nullable=True)          # Upper limit of idle window (Amperes)
-    idle_dwell_sec = Column(Float, default=3.0, nullable=True)            # Stable time required in window (seconds)
     cooldown_sec = Column(Integer, default=300, nullable=True)            # Cooldown between triggers (seconds)
 
     # Relationships

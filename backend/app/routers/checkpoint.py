@@ -36,7 +36,15 @@ def get_checkpoints(
                      .filter(MasterTableModel.machine_id == machine_id)
 
     if trigger_type is not None and trigger_type.lower() != "all":
-        query = query.filter(CheckpointModel.trigger_type == trigger_type.lower())
+        tt = trigger_type.lower()
+        if tt in ("idle", "threshold"):
+            query = query.filter(CheckpointModel.trigger_type.in_(["idle", "threshold"]))
+        elif tt in ("machining", "production", "cut"):
+            query = query.filter(CheckpointModel.trigger_type.in_(["machining", "production", "cut"]))
+        elif tt in ("interval", "int"):
+            query = query.filter((CheckpointModel.trigger_type.in_(["interval", "int"])) | (CheckpointModel.trigger_type.is_(None)))
+        else:
+            query = query.filter(CheckpointModel.trigger_type == tt)
                      
     if start_time:
         query = query.filter(CheckpointModel.start >= start_time)
@@ -92,7 +100,15 @@ def get_checkpoints_brief(
     if master_id is not None:
         query = query.filter(CheckpointModel.master_id == master_id)
     if trigger_type is not None and trigger_type.lower() != "all":
-        query = query.filter(CheckpointModel.trigger_type == trigger_type.lower())
+        tt = trigger_type.lower()
+        if tt in ("idle", "threshold"):
+            query = query.filter(CheckpointModel.trigger_type.in_(["idle", "threshold"]))
+        elif tt in ("machining", "production", "cut"):
+            query = query.filter(CheckpointModel.trigger_type.in_(["machining", "production", "cut"]))
+        elif tt in ("interval", "int"):
+            query = query.filter((CheckpointModel.trigger_type.in_(["interval", "int"])) | (CheckpointModel.trigger_type.is_(None)))
+        else:
+            query = query.filter(CheckpointModel.trigger_type == tt)
     
     results = query.order_by(CheckpointModel.start.desc()).all()
     return [

@@ -99,7 +99,7 @@ export const StateNodesTab: React.FC<StateNodesTabProps> = ({ searchQuery = "" }
           </div>
           <p className="text-xs text-muted-foreground max-w-sm mx-auto">
             Nodes automatically appear when connected to MQTT on{" "}
-            <code className="text-sky-500 dark:text-sky-400 font-mono text-[11px]">
+            <code className="text-foreground font-sans font-medium text-[11px] bg-slate-100 dark:bg-zinc-800 px-1 py-0.5 rounded border border-slate-200 dark:border-zinc-700">
               state-node/&lt;device_id&gt;/readings
             </code>.
           </p>
@@ -146,6 +146,8 @@ export const StateNodesTab: React.FC<StateNodesTabProps> = ({ searchQuery = "" }
                       const isEnabled = channelsCfg[chKey]?.enabled !== false
                       const scaleFactor = channelsCfg[chKey]?.scale_factor || 0.03
                       const rating = scaleFactor >= 0.045 ? "60A" : "30A"
+                      const idleThresh = channelsCfg[chKey]?.idle_threshold
+                      const prodThresh = channelsCfg[chKey]?.production_threshold
 
                       return (
                         <div
@@ -165,16 +167,27 @@ export const StateNodesTab: React.FC<StateNodesTabProps> = ({ searchQuery = "" }
                                   : "bg-muted-foreground/30"
                               }`}
                             />
-                            <span
-                              className={`font-medium text-xs ${
-                                isEnabled ? "text-foreground" : "text-muted-foreground"
-                              }`}
-                            >
-                              CH{idx}
-                            </span>
-                            <span className="text-[10px] text-muted-foreground font-normal">
-                              ({rating})
-                            </span>
+                            <div className="flex flex-col min-w-0">
+                              <div className="flex items-center gap-1">
+                                <span
+                                  className={`font-semibold text-xs ${
+                                    isEnabled ? "text-foreground" : "text-muted-foreground"
+                                  }`}
+                                >
+                                  CH{idx}
+                                </span>
+                                <span className="text-[10px] text-muted-foreground font-normal">
+                                  ({rating})
+                                </span>
+                              </div>
+                              {isEnabled && (idleThresh != null || prodThresh != null) && (
+                                <span className="text-[9.5px] text-muted-foreground/75 font-sans leading-none mt-0.5">
+                                  {idleThresh != null && `Idle: ${idleThresh}A`}
+                                  {idleThresh != null && prodThresh != null && " · "}
+                                  {prodThresh != null && `Prod: ${prodThresh}A`}
+                                </span>
+                              )}
+                            </div>
                           </div>
 
                           {/* True-RMS current reading */}

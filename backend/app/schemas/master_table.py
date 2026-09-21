@@ -20,9 +20,12 @@ class MasterTableBase(BaseModel):
     trigger_mode: Optional[str] = "interval"  # "interval", "threshold", "machining", "manual"
     state_node_id: Optional[str] = None
     state_node_channel: Optional[str] = "ch0"
+    idle_current: Optional[float] = 3.0
+    idle_tolerance_pct: Optional[float] = 10.0
+    idle_dwell_sec: Optional[float] = 3.0
+    idle_duration_sec: Optional[int] = 5
     idle_current_min: Optional[float] = 1.5
     idle_current_max: Optional[float] = 4.5
-    idle_dwell_sec: Optional[float] = 3.0
     cooldown_sec: Optional[int] = 300
 
 
@@ -46,9 +49,12 @@ class MasterTableUpdate(BaseModel):
     trigger_mode: Optional[str] = None
     state_node_id: Optional[str] = None
     state_node_channel: Optional[str] = None
+    idle_current: Optional[float] = None
+    idle_tolerance_pct: Optional[float] = None
+    idle_dwell_sec: Optional[float] = None
+    idle_duration_sec: Optional[int] = None
     idle_current_min: Optional[float] = None
     idle_current_max: Optional[float] = None
-    idle_dwell_sec: Optional[float] = None
     cooldown_sec: Optional[int] = None
 
 

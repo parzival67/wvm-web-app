@@ -10,7 +10,13 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { StateNode, StateNodeRemoteConfig, api } from "@/services/api"
-import { Sliders, CheckCircle2, AlertTriangle, RefreshCw, ChevronDown, Download } from "lucide-react"
+import {
+  Sliders,
+  CheckCircle2,
+  AlertTriangle,
+  RefreshCw,
+  ChevronDown,
+} from "lucide-react"
 
 interface StateNodeConfigModalProps {
   node: StateNode | null
@@ -49,6 +55,8 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
         scale_factor: string
         bias_mv: number
         noise_cutoff: string
+        idle_threshold: string
+        production_threshold: string
       }
     >
   >(() => {
@@ -57,15 +65,24 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
       const c = existingConfig[ch] || {}
       const scale = c.scale_factor != null ? Number(c.scale_factor) : 0.030
       const cutoff = c.noise_cutoff != null ? Number(c.noise_cutoff) : 0.050
+      const idle = c.idle_threshold != null ? Number(c.idle_threshold) : undefined
+      const prod = c.production_threshold != null ? Number(c.production_threshold) : undefined
       init[ch] = {
         enabled: c.enabled !== false,
         scale_factor: (Number.isFinite(scale) ? scale : 0.030).toFixed(3),
         bias_mv: Math.round(c.bias_mv != null ? Number(c.bias_mv) : 1650.0),
         noise_cutoff: (Number.isFinite(cutoff) ? cutoff : 0.050).toFixed(3),
+        idle_threshold: idle != null && Number.isFinite(idle) ? idle.toFixed(2) : "",
+        production_threshold: prod != null && Number.isFinite(prod) ? prod.toFixed(2) : "",
       }
     })
     return init
   })
+
+  // Live readings state, polled every 500ms while the modal is open
+  const [liveReadings, setLiveReadings] = useState<Record<string, number>>(
+    node.last_readings || {}
+  )
 
   const [wifiSsid, setWifiSsid] = useState("")
   const [wifiPass, setWifiPass] = useState("")
@@ -86,11 +103,15 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
         const c = cfgs[ch] || {}
         const scale = c.scale_factor != null ? Number(c.scale_factor) : 0.030
         const cutoff = c.noise_cutoff != null ? Number(c.noise_cutoff) : 0.050
+        const idle = c.idle_threshold != null ? Number(c.idle_threshold) : undefined
+        const prod = c.production_threshold != null ? Number(c.production_threshold) : undefined
         updated[ch] = {
           enabled: c.enabled !== false,
           scale_factor: (Number.isFinite(scale) ? scale : 0.030).toFixed(3),
           bias_mv: Math.round(c.bias_mv != null ? Number(c.bias_mv) : 1650.0),
           noise_cutoff: (Number.isFinite(cutoff) ? cutoff : 0.050).toFixed(3),
+          idle_threshold: idle != null && Number.isFinite(idle) ? idle.toFixed(2) : "",
+          production_threshold: prod != null && Number.isFinite(prod) ? prod.toFixed(2) : "",
         }
       })
       setChannels(updated)
@@ -102,12 +123,14 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
     if (!isOpen || !node?.device_id) return
     let active = true
 
-    // Immediately apply existing cached interval and config
     if (node.publish_interval_ms) {
       setPublishInterval(node.publish_interval_ms)
     }
     if (node.channels_config && Object.keys(node.channels_config).length > 0) {
       applyConfig(node.channels_config, node.publish_interval_ms)
+    }
+    if (node.last_readings) {
+      setLiveReadings(node.last_readings)
     }
 
     setLoadingConfig(true)
@@ -116,7 +139,6 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
       try {
         let fresh: StateNode | null = null
         if (node.is_online) {
-          // Query physical ESP32 via MQTT config/get
           fresh = await api.retrieveStateNodeConfig(node.device_id)
         }
         if (!fresh || !fresh.channels_config || Object.keys(fresh.channels_config).length === 0) {
@@ -128,6 +150,9 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
           }
           if (fresh.channels_config && Object.keys(fresh.channels_config).length > 0) {
             applyConfig(fresh.channels_config, fresh.publish_interval_ms)
+          }
+          if (fresh.last_readings) {
+            setLiveReadings(fresh.last_readings)
           }
         }
       } catch (err) {
@@ -144,9 +169,38 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
     }
   }, [isOpen, node?.device_id, node?.is_online])
 
+  // 500ms live polling for real-time True-RMS telemetry while modal is open
+  useEffect(() => {
+    if (!isOpen || !node?.device_id) return
+    let active = true
+
+    const pollLive = async () => {
+      try {
+        const fresh = await api.getStateNode(node.device_id)
+        if (active && fresh?.last_readings) {
+          setLiveReadings(fresh.last_readings)
+        }
+      } catch {
+        // silent catch during polling
+      }
+    }
+
+    const interval = setInterval(pollLive, 500)
+    return () => {
+      active = false
+      clearInterval(interval)
+    }
+  }, [isOpen, node?.device_id])
+
   const handleChannelChange = (
     ch: string,
-    field: "enabled" | "scale_factor" | "bias_mv" | "noise_cutoff",
+    field:
+      | "enabled"
+      | "scale_factor"
+      | "bias_mv"
+      | "noise_cutoff"
+      | "idle_threshold"
+      | "production_threshold",
     value: any
   ) => {
     setChannels((prev) => ({
@@ -158,14 +212,31 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
     }))
   }
 
+  const handleFillFromLive = (
+    ch: string,
+    field: "idle_threshold" | "production_threshold"
+  ) => {
+    const liveVal = liveReadings[ch] != null ? liveReadings[ch] : 0.0
+    handleChannelChange(ch, field, liveVal.toFixed(2))
+  }
+
   const handleBlurRound = (
     ch: string,
-    field: "scale_factor" | "noise_cutoff",
-    fallback: number
+    field: "scale_factor" | "noise_cutoff" | "idle_threshold" | "production_threshold",
+    fallback?: number
   ) => {
     setChannels((prev) => {
-      const val = parseFloat(String(prev[ch]?.[field]))
-      const formatted = (Number.isFinite(val) ? val : fallback).toFixed(3)
+      const raw = prev[ch]?.[field]
+      if (raw === "" || raw == null) {
+        return prev
+      }
+      const val = parseFloat(String(raw))
+      const decimals = field === "scale_factor" || field === "noise_cutoff" ? 3 : 2
+      const formatted = Number.isFinite(val)
+        ? val.toFixed(decimals)
+        : fallback != null
+          ? fallback.toFixed(decimals)
+          : ""
       return {
         ...prev,
         [ch]: {
@@ -188,11 +259,24 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
       Object.entries(channels).forEach(([ch, cfg]) => {
         const scale = parseFloat(String(cfg.scale_factor))
         const cutoff = parseFloat(String(cfg.noise_cutoff))
+        const idle =
+          cfg.idle_threshold !== "" && cfg.idle_threshold != null
+            ? parseFloat(String(cfg.idle_threshold))
+            : null
+        const prod =
+          cfg.production_threshold !== "" && cfg.production_threshold != null
+            ? parseFloat(String(cfg.production_threshold))
+            : null
+
         cleanChannels[ch] = {
           enabled: cfg.enabled,
           scale_factor: Number((Number.isFinite(scale) ? scale : 0.030).toFixed(3)),
           bias_mv: Math.round(Number(cfg.bias_mv) || 1650),
           noise_cutoff: Number((Number.isFinite(cutoff) ? cutoff : 0.050).toFixed(3)),
+          idle_threshold:
+            idle != null && Number.isFinite(idle) ? Number(idle.toFixed(2)) : null,
+          production_threshold:
+            prod != null && Number.isFinite(prod) ? Number(prod.toFixed(2)) : null,
         }
       })
 
@@ -223,14 +307,15 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-4xl bg-card border-border text-foreground shadow-2xl p-5 pt-4">
-        <DialogHeader className="pb-3 border-b border-border/50">
+      <DialogContent className="max-w-4xl bg-card border border-slate-200 dark:border-zinc-700 text-foreground shadow-xl p-4 sm:rounded-md">
+        {/* Header */}
+        <DialogHeader className="pb-2.5 border-b border-slate-200 dark:border-zinc-700">
           <div className="flex items-center justify-between gap-3 pr-7 min-h-6">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Sliders className="h-4 w-4 text-sky-500 shrink-0" />
-              <DialogTitle className="text-base font-semibold text-foreground truncate leading-none">
+            <div className="flex items-center gap-2 min-w-0">
+              <Sliders className="h-4 w-4 text-slate-500 dark:text-zinc-400 shrink-0" />
+              <DialogTitle className="text-sm font-semibold text-foreground truncate leading-none">
                 Configure State Node:{" "}
-                <span className="font-bold text-sky-600 dark:text-sky-400">
+                <span className="font-sans text-[15px] font-bold text-sky-600 dark:text-sky-400 ml-0.5">
                   {node.device_id}
                 </span>
               </DialogTitle>
@@ -239,19 +324,19 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
             <div className="flex items-center gap-2 shrink-0">
               {loadingConfig && (
                 <div className="shrink-0 flex items-center gap-1.5 text-[11px] text-muted-foreground animate-in fade-in">
-                  <RefreshCw className="h-3 w-3 animate-spin text-sky-500 shrink-0" />
+                  <RefreshCw className="h-3 w-3 animate-spin text-slate-500 shrink-0" />
                   <span>Reading...</span>
                 </div>
               )}
 
               {node.is_online ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 shrink-0">
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60 shrink-0">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   Online
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-muted text-muted-foreground border border-border shrink-0">
-                  <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/40" />
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-500 dark:bg-zinc-800 dark:text-zinc-400 border border-slate-200 dark:border-zinc-700 shrink-0">
+                  <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
                   Offline
                 </span>
               )}
@@ -260,134 +345,234 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
         </DialogHeader>
 
         {errorMessage && (
-          <div className="p-2.5 rounded text-xs flex items-center gap-2 border font-medium bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400">
+          <div className="p-2 rounded text-xs flex items-center gap-2 border font-medium bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span>{errorMessage}</span>
           </div>
         )}
 
-        <div className="space-y-3 py-1">
-          {/* Rate Control Row */}
-          <div className="flex items-center gap-3 p-2.5 rounded-md bg-muted/20 border border-border/60 text-xs">
-            <span className="font-medium text-foreground whitespace-nowrap">
-              MQTT Telemetry Interval
-            </span>
-            <div className="h-4 w-px bg-border shrink-0" />
-            <div className="flex items-center gap-1.5">
-              {[
-                { label: "0.5s", ms: 500 },
-                { label: "1s", ms: 1000 },
-                { label: "2s", ms: 2000 },
-              ].map((chip) => (
-                <button
-                  key={chip.ms}
-                  type="button"
-                  onClick={() => setPublishInterval(chip.ms)}
-                  className={`h-6 px-2.5 text-xs rounded border transition-colors cursor-pointer ${
-                    publishInterval === chip.ms
-                      ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-2xs"
-                      : "bg-muted/40 text-muted-foreground border-border/60 hover:text-foreground hover:bg-muted/60"
-                  }`}
-                >
-                  {chip.label}
-                </button>
-              ))}
+        <div className="space-y-2.5 py-1">
+          {/* Telemetry Interval & Status Strip */}
+          <div className="flex items-center justify-between gap-3 px-3 py-1.5 rounded border border-slate-200 dark:border-zinc-700 bg-slate-50/50 dark:bg-zinc-900/50 text-xs">
+            <div className="flex items-center gap-2.5">
+              <span className="text-xs font-medium text-slate-700 dark:text-zinc-300 whitespace-nowrap">
+                Telemetry Interval:
+              </span>
+              <div className="inline-flex rounded border border-slate-200 dark:border-zinc-700 p-0.5 bg-slate-100 dark:bg-zinc-800 text-xs">
+                {[
+                  { label: "0.5s", ms: 500 },
+                  { label: "1s", ms: 1000 },
+                  { label: "2s", ms: 2000 },
+                ].map((chip) => (
+                  <button
+                    key={chip.ms}
+                    type="button"
+                    onClick={() => setPublishInterval(chip.ms)}
+                    className={`px-2 py-0.5 text-xs rounded-xs transition-all cursor-pointer ${publishInterval === chip.ms
+                        ? "bg-white dark:bg-zinc-700 text-foreground font-semibold shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground"
+                      }`}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          {/* Table-based Channels Configuration */}
-          <div className="border border-border/70 rounded-md overflow-x-auto bg-card">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-muted/30 border-b border-border/60 text-xs font-medium text-muted-foreground">
+          {/* Clean, Precision Table */}
+          <div className="border border-slate-200 dark:border-zinc-700 rounded overflow-x-auto bg-card">
+            <table className="w-full text-left text-xs border-collapse font-sans">
+              <thead className="bg-slate-50 dark:bg-zinc-900 border-b border-slate-200 dark:border-zinc-700 text-[11px] font-semibold text-slate-600 dark:text-zinc-400">
                 <tr>
-                  <th className="py-2 px-3 text-left">Channel</th>
-                  <th className="py-2 px-2 text-center">State</th>
-                  <th className="py-2 px-2 text-center">CT Preset</th>
-                  <th className="py-2 px-2 text-center">Scale (A/mV)</th>
-                  <th className="py-2 px-2 text-center">Bias (mV)</th>
-                  <th className="py-2 px-2 text-center">Cutoff (A)</th>
+                  <th className="py-2 px-2.5 text-left border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap font-medium">
+                    Channel
+                  </th>
+                  <th className="py-2 px-2 text-center border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap font-medium">
+                    State
+                  </th>
+                  <th className="py-2 px-2.5 text-center border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap font-medium">
+                    Live Reading
+                  </th>
+                  <th className="py-2 px-2.5 text-center border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap font-medium">
+                    Idle Thresh
+                  </th>
+                  <th className="py-2 px-2.5 text-center border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap font-medium">
+                    Prod Thresh
+                  </th>
+                  <th className="py-2 px-2 text-center border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap font-medium">
+                    CT Preset
+                  </th>
+                  <th className="py-2 px-2 text-center border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap font-medium">
+                    Scale (A/mV)
+                  </th>
+                  <th className="py-2 px-2 text-center border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap font-medium">
+                    Cutoff (A)
+                  </th>
+                  <th className="py-2 px-2 text-center whitespace-nowrap font-medium">
+                    Bias (mV)
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/40 text-xs">
+              <tbody className="divide-y divide-slate-200 dark:divide-zinc-700/70 text-xs">
                 {CHANNELS.map((ch) => {
                   const cfg = channels[ch]
                   const scaleVal = parseFloat(String(cfg.scale_factor)) || 0
                   const isPreset30 = Math.abs(scaleVal - 0.030) < 0.005
                   const isPreset60 = Math.abs(scaleVal - 0.060) < 0.005
+                  const currentAmp =
+                    liveReadings[ch] != null ? liveReadings[ch] : 0.0
 
                   return (
                     <tr
                       key={ch}
-                      className={`transition-colors ${
-                        !cfg.enabled ? "opacity-45 bg-muted/5" : "hover:bg-muted/15"
-                      }`}
+                      className={`transition-colors border-b border-slate-200 dark:border-zinc-700/70 ${!cfg.enabled ? "opacity-45 bg-muted/5" : "hover:bg-muted/15"
+                        }`}
                     >
-                      {/* Channel Label */}
-                      <td className="py-2 px-3 font-medium text-foreground whitespace-nowrap">
+                      {/* 1. Channel Label */}
+                      <td className="py-1.5 px-2.5 font-semibold text-foreground whitespace-nowrap border-r border-slate-200 dark:border-zinc-700/70">
                         {CHANNEL_LABELS[ch]}
                       </td>
 
-                      {/* Enable/Disable Segmented Toggle Pill */}
-                      <td className="py-2 px-2 text-center">
-                        <div className="inline-flex p-0.5 rounded bg-muted/50 border border-border/70 text-xs">
+                      {/* 2. Enable/Disable Minimal Segmented Switch */}
+                      <td className="py-1.5 px-2 text-center border-r border-slate-200 dark:border-zinc-700/70">
+                        <div className="inline-flex rounded border border-slate-200 dark:border-zinc-700 p-0.5 bg-slate-100 dark:bg-zinc-800 text-xs">
                           <button
                             type="button"
                             onClick={() => handleChannelChange(ch, "enabled", true)}
-                            className={`px-2 py-0.5 text-xs rounded transition-all cursor-pointer ${
-                              cfg.enabled
-                                ? "bg-sky-600 text-white font-semibold shadow-2xs"
+                            className={`px-2 py-0.5 text-xs rounded-xs transition-all cursor-pointer ${cfg.enabled
+                                ? "bg-white dark:bg-zinc-700 text-foreground font-semibold shadow-2xs"
                                 : "text-muted-foreground hover:text-foreground"
-                            }`}
+                              }`}
                           >
                             On
                           </button>
                           <button
                             type="button"
                             onClick={() => handleChannelChange(ch, "enabled", false)}
-                            className={`px-2 py-0.5 text-xs rounded transition-all cursor-pointer ${
-                              !cfg.enabled
-                                ? "bg-muted-foreground/30 text-foreground font-semibold shadow-2xs"
+                            className={`px-2 py-0.5 text-xs rounded-xs transition-all cursor-pointer ${!cfg.enabled
+                                ? "bg-white dark:bg-zinc-700 text-foreground font-semibold shadow-2xs"
                                 : "text-muted-foreground hover:text-foreground"
-                            }`}
+                              }`}
                           >
                             Off
                           </button>
                         </div>
                       </td>
 
-                      {/* Sensor Preset Pills (30A/1V and 60A/1V) */}
-                      <td className="py-2 px-2 text-center">
-                        <div className="flex items-center justify-center gap-1">
+                      {/* 3. Live Reading (True-RMS Current) */}
+                      <td className="py-1.5 px-2.5 text-center border-r border-slate-200 dark:border-zinc-700/70 whitespace-nowrap">
+                        <div className="flex items-center justify-center gap-1.5 font-sans tabular-nums">
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full shrink-0 ${cfg.enabled && node.is_online
+                                ? "bg-emerald-500 animate-pulse"
+                                : "bg-muted-foreground/30"
+                              }`}
+                          />
+                          <span className="font-semibold text-xs text-foreground">
+                            {currentAmp.toFixed(2)}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground font-normal">
+                            A RMS
+                          </span>
+                        </div>
+                      </td>
+
+                      {/* 4. Idle Threshold (A) with docked Live button */}
+                      <td className="py-1.5 px-2 text-center border-r border-slate-200 dark:border-zinc-700/70 whitespace-nowrap">
+                        <div className="inline-flex items-center border border-slate-200 dark:border-zinc-700 rounded bg-background overflow-hidden focus-within:ring-1 focus-within:ring-slate-400">
+                          <input
+                            type="number"
+                            step={0.01}
+                            placeholder="0.00"
+                            value={cfg.idle_threshold}
+                            onChange={(e) =>
+                              handleChannelChange(ch, "idle_threshold", e.target.value)
+                            }
+                            onBlur={() => handleBlurRound(ch, "idle_threshold")}
+                            disabled={!cfg.enabled}
+                            className="w-12 h-6 px-1 text-xs text-right font-sans tabular-nums bg-transparent border-0 focus:outline-none disabled:opacity-40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          />
+                          <span className="text-[10px] text-muted-foreground pr-1 font-sans">
+                            A
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleFillFromLive(ch, "idle_threshold")}
+                            disabled={!cfg.enabled}
+                            title={`Set to live reading (${currentAmp.toFixed(2)} A)`}
+                            className="h-6 px-1.5 text-[10px] font-medium border-l border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700 text-slate-600 dark:text-zinc-300 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                          >
+                            Live
+                          </button>
+                        </div>
+                      </td>
+
+                      {/* 5. Production Threshold (A) with docked Live button */}
+                      <td className="py-1.5 px-2 text-center border-r border-slate-200 dark:border-zinc-700/70 whitespace-nowrap">
+                        <div className="inline-flex items-center border border-slate-200 dark:border-zinc-700 rounded bg-background overflow-hidden focus-within:ring-1 focus-within:ring-slate-400">
+                          <input
+                            type="number"
+                            step={0.01}
+                            placeholder="0.00"
+                            value={cfg.production_threshold}
+                            onChange={(e) =>
+                              handleChannelChange(
+                                ch,
+                                "production_threshold",
+                                e.target.value
+                              )
+                            }
+                            onBlur={() => handleBlurRound(ch, "production_threshold")}
+                            disabled={!cfg.enabled}
+                            className="w-12 h-6 px-1 text-xs text-right font-sans tabular-nums bg-transparent border-0 focus:outline-none disabled:opacity-40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          />
+                          <span className="text-[10px] text-muted-foreground pr-1 font-sans">
+                            A
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleFillFromLive(ch, "production_threshold")}
+                            disabled={!cfg.enabled}
+                            title={`Set to live reading (${currentAmp.toFixed(2)} A)`}
+                            className="h-6 px-1.5 text-[10px] font-medium border-l border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700 text-slate-600 dark:text-zinc-300 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                          >
+                            Live
+                          </button>
+                        </div>
+                      </td>
+
+                      {/* 6. CT Preset (30A / 60A Minimal Toggle) */}
+                      <td className="py-1.5 px-2 text-center border-r border-slate-200 dark:border-zinc-700/70">
+                        <div className="inline-flex rounded border border-slate-200 dark:border-zinc-700 p-0.5 bg-slate-100 dark:bg-zinc-800 text-xs">
                           <button
                             type="button"
                             onClick={() => handlePreset(ch, "30A")}
                             disabled={!cfg.enabled}
-                            className={`h-6 px-1.5 text-xs rounded border transition-colors cursor-pointer disabled:cursor-not-allowed ${
-                              isPreset30
-                                ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 font-medium shadow-2xs"
-                                : "text-muted-foreground border-border/60 hover:text-foreground hover:bg-muted/40"
-                            }`}
+                            className={`px-1.5 py-0.5 text-xs rounded-xs transition-all cursor-pointer disabled:cursor-not-allowed ${isPreset30
+                                ? "bg-white dark:bg-zinc-700 text-foreground font-semibold shadow-2xs"
+                                : "text-muted-foreground hover:text-foreground"
+                              }`}
                           >
-                            30A/1V
+                            30A
                           </button>
                           <button
                             type="button"
                             onClick={() => handlePreset(ch, "60A")}
                             disabled={!cfg.enabled}
-                            className={`h-6 px-1.5 text-xs rounded border transition-colors cursor-pointer disabled:cursor-not-allowed ${
-                              isPreset60
-                                ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 font-medium shadow-2xs"
-                                : "text-muted-foreground border-border/60 hover:text-foreground hover:bg-muted/40"
-                            }`}
+                            className={`px-1.5 py-0.5 text-xs rounded-xs transition-all cursor-pointer disabled:cursor-not-allowed ${isPreset60
+                                ? "bg-white dark:bg-zinc-700 text-foreground font-semibold shadow-2xs"
+                                : "text-muted-foreground hover:text-foreground"
+                              }`}
                           >
-                            60A/1V
+                            60A
                           </button>
                         </div>
                       </td>
 
-                      {/* Scale Factor (3 decimal places: 0.030, 0.060, etc.) */}
-                      <td className="py-2 px-2 text-center">
-                        <Input
+                      {/* 7. Scale Factor */}
+                      <td className="py-1.5 px-2 text-center border-r border-slate-200 dark:border-zinc-700/70">
+                        <input
                           type="number"
                           step={0.001}
                           value={cfg.scale_factor}
@@ -396,13 +581,28 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
                           }
                           onBlur={() => handleBlurRound(ch, "scale_factor", 0.030)}
                           disabled={!cfg.enabled}
-                          className="h-7 w-[68px] text-xs text-center mx-auto px-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          className="h-6 w-14 text-xs text-center mx-auto px-1 border border-slate-200 dark:border-zinc-700 rounded bg-background font-sans tabular-nums disabled:opacity-40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                         />
                       </td>
 
-                      {/* Bias mV */}
-                      <td className="py-2 px-2 text-center">
-                        <Input
+                      {/* 8. Cutoff A */}
+                      <td className="py-1.5 px-2 text-center border-r border-slate-200 dark:border-zinc-700/70">
+                        <input
+                          type="number"
+                          step={0.001}
+                          value={cfg.noise_cutoff}
+                          onChange={(e) =>
+                            handleChannelChange(ch, "noise_cutoff", e.target.value)
+                          }
+                          onBlur={() => handleBlurRound(ch, "noise_cutoff", 0.050)}
+                          disabled={!cfg.enabled}
+                          className="h-6 w-14 text-xs text-center mx-auto px-1 border border-slate-200 dark:border-zinc-700 rounded bg-background font-sans tabular-nums disabled:opacity-40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        />
+                      </td>
+
+                      {/* 9. Bias mV */}
+                      <td className="py-1.5 px-2 text-center">
+                        <input
                           type="number"
                           step={10}
                           value={cfg.bias_mv}
@@ -414,22 +614,7 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
                             )
                           }
                           disabled={!cfg.enabled}
-                          className="h-7 w-[68px] text-xs text-center mx-auto px-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                        />
-                      </td>
-
-                      {/* Cutoff A (3 decimal places: 0.050, etc.) */}
-                      <td className="py-2 px-2 text-center">
-                        <Input
-                          type="number"
-                          step={0.001}
-                          value={cfg.noise_cutoff}
-                          onChange={(e) =>
-                            handleChannelChange(ch, "noise_cutoff", e.target.value)
-                          }
-                          onBlur={() => handleBlurRound(ch, "noise_cutoff", 0.050)}
-                          disabled={!cfg.enabled}
-                          className="h-7 w-[68px] text-xs text-center mx-auto px-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          className="h-6 w-14 text-xs text-center mx-auto px-1 border border-slate-200 dark:border-zinc-700 rounded bg-background font-sans tabular-nums disabled:opacity-40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                         />
                       </td>
                     </tr>
@@ -444,25 +629,24 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
             <button
               type="button"
               onClick={() => setShowNetwork(!showNetwork)}
-              className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+              className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
             >
               <ChevronDown
-                className={`h-3.5 w-3.5 transition-transform ${
-                  showNetwork ? "rotate-180" : ""
-                }`}
+                className={`h-3.5 w-3.5 transition-transform ${showNetwork ? "rotate-180" : ""
+                  }`}
               />
               <span>Network Settings (Optional)</span>
             </button>
 
             {showNetwork && (
-              <div className="grid grid-cols-3 gap-2.5 mt-2 p-3 rounded-md bg-muted/20 border border-border/50 text-xs">
+              <div className="grid grid-cols-3 gap-2.5 mt-2 p-2.5 rounded border border-slate-200 dark:border-zinc-700 bg-slate-50/50 dark:bg-zinc-900/50 text-xs">
                 <div>
                   <Label className="text-xs text-muted-foreground">Wi-Fi SSID</Label>
                   <Input
                     placeholder="Leave unchanged"
                     value={wifiSsid}
                     onChange={(e) => setWifiSsid(e.target.value)}
-                    className="h-7 text-xs mt-1"
+                    className="h-7 text-xs mt-1 rounded"
                   />
                 </div>
                 <div>
@@ -472,7 +656,7 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
                     placeholder="Leave unchanged"
                     value={wifiPass}
                     onChange={(e) => setWifiPass(e.target.value)}
-                    className="h-7 text-xs mt-1"
+                    className="h-7 text-xs mt-1 rounded"
                   />
                 </div>
                 <div>
@@ -481,7 +665,7 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
                     placeholder="mqtt://172.18.101.64:1883"
                     value={mqttUri}
                     onChange={(e) => setMqttUri(e.target.value)}
-                    className="h-7 text-xs mt-1"
+                    className="h-7 text-xs mt-1 rounded"
                   />
                 </div>
               </div>
@@ -489,10 +673,11 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
           </div>
         </div>
 
-        <DialogFooter className="pt-2 border-t border-border/50 flex items-center justify-between sm:justify-between">
+        {/* Footer */}
+        <DialogFooter className="pt-2 border-t border-slate-200 dark:border-zinc-700 flex items-center justify-between sm:justify-between">
           <div className="text-xs text-muted-foreground flex items-center gap-1.5">
             <span>Topic:</span>
-            <span className="text-sky-600 dark:text-sky-400 font-medium">
+            <span className="font-sans text-xs font-medium text-slate-700 dark:text-zinc-300">
               state-node/{node.device_id}/config/set
             </span>
           </div>
@@ -501,7 +686,7 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
               variant="outline"
               size="sm"
               onClick={onClose}
-              className="h-7 px-3 text-xs"
+              className="h-7 px-3 text-xs rounded border-slate-200 dark:border-zinc-700 hover:bg-muted font-medium"
             >
               Cancel
             </Button>
@@ -509,11 +694,10 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
               size="sm"
               onClick={handleSave}
               disabled={saveStatus !== "idle"}
-              className={`h-7 px-3 text-xs gap-1.5 font-medium transition-all min-w-[105px] justify-center ${
-                saveStatus === "success"
+              className={`h-7 px-4 text-xs gap-1.5 font-medium transition-all rounded ${saveStatus === "success"
                   ? "bg-emerald-600 hover:bg-emerald-600 text-white"
-                  : "bg-sky-600 hover:bg-sky-500 text-white"
-              }`}
+                  : "bg-primary text-primary-foreground hover:bg-primary/90"
+                }`}
             >
               {saveStatus === "saving" && (
                 <>
@@ -524,7 +708,7 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
               {saveStatus === "success" && (
                 <>
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  <span>Successful</span>
+                  <span>Deployed</span>
                 </>
               )}
               {saveStatus === "idle" && <span>Deploy Config</span>}

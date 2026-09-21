@@ -42,9 +42,12 @@ export interface MasterTable {
   trigger_mode?: "interval" | "threshold" | "machining" | "manual" | string | null
   state_node_id?: string | null
   state_node_channel?: string | null
+  idle_current?: number | null
+  idle_tolerance_pct?: number | null
+  idle_dwell_sec?: number | null
+  idle_duration_sec?: number | null
   idle_current_min?: number | null
   idle_current_max?: number | null
-  idle_dwell_sec?: number | null
   cooldown_sec?: number | null
 }
 
@@ -66,9 +69,12 @@ export interface MasterTableCreate {
   trigger_mode?: "interval" | "threshold" | "machining" | "manual" | string
   state_node_id?: string
   state_node_channel?: string
+  idle_current?: number
+  idle_tolerance_pct?: number
+  idle_dwell_sec?: number
+  idle_duration_sec?: number
   idle_current_min?: number
   idle_current_max?: number
-  idle_dwell_sec?: number
   cooldown_sec?: number
 }
 
@@ -174,6 +180,8 @@ export interface StateNodeChannelConfig {
   scale_factor?: number
   bias_mv?: number
   noise_cutoff?: number
+  idle_threshold?: number
+  production_threshold?: number
 }
 
 export interface StateNodeRemoteConfig {

@@ -45,6 +45,9 @@ def startup_event():
                 pass
             conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS state_node_id VARCHAR(64)"))
             conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS state_node_channel VARCHAR(10) DEFAULT 'ch0'"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_current DOUBLE PRECISION DEFAULT 3.0"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_tolerance_pct DOUBLE PRECISION DEFAULT 10.0"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_duration_sec INTEGER DEFAULT 5"))
             conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_current_min DOUBLE PRECISION DEFAULT 1.5"))
             conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_current_max DOUBLE PRECISION DEFAULT 4.5"))
             conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_dwell_sec DOUBLE PRECISION DEFAULT 3.0"))

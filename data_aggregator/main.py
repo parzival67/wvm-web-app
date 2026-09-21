@@ -44,6 +44,25 @@ def startup_event():
     # 1. Create standard relational tables
     Base.metadata.create_all(bind=engine)
     
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS trigger_mode VARCHAR(64) DEFAULT 'interval'"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS state_node_id VARCHAR(64)"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS state_node_channel VARCHAR(10) DEFAULT 'ch0'"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_current DOUBLE PRECISION DEFAULT 3.0"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_tolerance_pct DOUBLE PRECISION DEFAULT 10.0"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_dwell_sec DOUBLE PRECISION DEFAULT 3.0"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_duration_sec INTEGER DEFAULT 5"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_current_min DOUBLE PRECISION DEFAULT 1.5"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_current_max DOUBLE PRECISION DEFAULT 4.5"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS cooldown_sec INTEGER DEFAULT 300"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS accel_range_g INTEGER DEFAULT 4"))
+
+            conn.execute(text("ALTER TABLE checkpoint ADD COLUMN IF NOT EXISTS trigger_type VARCHAR(20) DEFAULT 'interval'"))
+            conn.execute(text("ALTER TABLE checkpoint ADD COLUMN IF NOT EXISTS trigger_details JSON"))
+    except Exception as e:
+        logger.warning(f"Column migration notice: {e}")
+
     # 2. TimescaleDB hypertable setup (optional acceleration)
     try:
         with engine.begin() as conn:

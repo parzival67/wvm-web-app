@@ -151,8 +151,8 @@ class StateNodeManager:
             if "free_heap" in payload:
                 node["free_heap"] = payload["free_heap"]
 
-        # Evaluate threshold triggers for any mapped measurement points
-        self._evaluate_triggers(device_id, channels)
+        # Note: Threshold and idle burst orchestration is handled exclusively by edge Data Aggregator daemon.
+        # self._evaluate_triggers(device_id, channels)
 
         # On first reading from a node, automatically request its configuration once
         if device_id not in self._config_requested_nodes:
@@ -190,6 +190,16 @@ class StateNodeManager:
                             if "noise_cutoff" in ch_cfg and ch_cfg["noise_cutoff"] is not None:
                                 try:
                                     ch_cfg["noise_cutoff"] = round(float(ch_cfg["noise_cutoff"]), 3)
+                                except (ValueError, TypeError):
+                                    pass
+                            if "idle_threshold" in ch_cfg and ch_cfg["idle_threshold"] is not None:
+                                try:
+                                    ch_cfg["idle_threshold"] = round(float(ch_cfg["idle_threshold"]), 2)
+                                except (ValueError, TypeError):
+                                    pass
+                            if "production_threshold" in ch_cfg and ch_cfg["production_threshold"] is not None:
+                                try:
+                                    ch_cfg["production_threshold"] = round(float(ch_cfg["production_threshold"]), 2)
                                 except (ValueError, TypeError):
                                     pass
                 node["channels_config"] = chans

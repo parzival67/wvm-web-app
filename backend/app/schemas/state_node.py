@@ -8,6 +8,8 @@ class ChannelConfig(BaseModel):
     scale_factor: float = Field(0.030, description="Amps per mV (e.g. 0.030 for 30A/1V, 0.060 for 60A/1V)")
     bias_mv: float = Field(1650.0, description="Hardware DC offset in mV (default 1.65V)")
     noise_cutoff: float = Field(0.050, description="Noise floor cutoff in Amperes")
+    idle_threshold: Optional[float] = Field(None, description="Idle threshold current in Amperes")
+    production_threshold: Optional[float] = Field(None, description="Production threshold current in Amperes")
 
 
 class StateNodeWifiConfig(BaseModel):

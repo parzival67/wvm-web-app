@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, Boolean, Float, ForeignKey, LargeBinary
+from sqlalchemy import Column, Integer, String, DateTime, Boolean, Float, ForeignKey, LargeBinary, JSON
 from sqlalchemy.orm import relationship
 from db import Base
 
@@ -39,6 +39,19 @@ class MasterTable(Base):
     sample_interval_sec = Column(Integer, default=600, nullable=True)
     sample_duration_sec = Column(Integer, default=5, nullable=True)
     measurement_axis = Column(String(10), default="Z", nullable=True)
+    accel_range_g = Column(Integer, default=4, nullable=True)
+
+    # Triggering Configuration
+    trigger_mode = Column(String(64), default="interval", nullable=True)
+    state_node_id = Column(String(64), nullable=True)
+    state_node_channel = Column(String(10), default="ch0", nullable=True)
+    idle_current = Column(Float, default=3.0, nullable=True)
+    idle_tolerance_pct = Column(Float, default=10.0, nullable=True)
+    idle_dwell_sec = Column(Float, default=3.0, nullable=True)
+    idle_duration_sec = Column(Integer, default=5, nullable=True)
+    idle_current_min = Column(Float, default=1.5, nullable=True)
+    idle_current_max = Column(Float, default=4.5, nullable=True)
+    cooldown_sec = Column(Integer, default=300, nullable=True)
 
     # Relationships
     machine = relationship("Machine", back_populates="master_tables")
@@ -62,6 +75,10 @@ class Checkpoint(Base):
     kurtosis = Column(Float, nullable=True)
     velocity_rms = Column(Float, nullable=True)
     iso_zone = Column(String(10), nullable=True)
+
+    # Trigger Status & Context
+    trigger_type = Column(String(20), default="interval", nullable=True)
+    trigger_details = Column(JSON, nullable=True)
 
     # Relationships
     master_table = relationship("MasterTable", back_populates="checkpoints")

@@ -325,6 +325,14 @@ class VibrationDataAggregator:
         self.discovered_nodes: Dict[str, Dict[str, Any]] = {}
         self.nodes_lock = threading.Lock()
         
+        # Idle State Trigger trackers: {master_id: {"in_window_since": float, "triggered_this_session": bool}}
+        self._idle_trackers: Dict[int, Dict[str, Any]] = {}
+        self._idle_lock = threading.Lock()
+
+        # Pending burst metadata for tagging Checkpoints: {device_id: {"trigger_type": str, "trigger_details": dict}}
+        self._pending_burst_meta: Dict[str, Dict[str, Any]] = {}
+        self._meta_lock = threading.Lock()
+
         self.pool = ThreadedConnectionPool(minconn=2, maxconn=30, dsn=DB_DSN)
         
         # MQTT Client
@@ -441,6 +449,14 @@ class VibrationDataAggregator:
                     online_nodes.append((name, info.get("ip"), port))
                     
         for name, ip, port in online_nodes:
+            with self._meta_lock:
+                self._pending_burst_meta[name] = {
+                    "trigger_type": "manual",
+                    "trigger_details": {
+                        "trigger_type": "manual",
+                        "timestamp": datetime.now(timezone.utc).isoformat()
+                    }
+                }
             threading.Thread(
                 target=self.trigger_scheduled_burst_for_device,
                 args=(name, ip, port),
@@ -557,6 +573,11 @@ class VibrationDataAggregator:
                     if not dev_info:
                         continue  # Skip offline nodes until they heartbeat
 
+                    # Check if periodic interval triggering is enabled for this point
+                    t_mode = (master.trigger_mode or "interval").lower()
+                    if "interval" not in t_mode:
+                        continue
+
                     # Trigger if interval elapsed and not currently streaming
                     if now - sched["last_run"] >= sched["interval_sec"]:
                         with self.streams_lock:
@@ -572,6 +593,17 @@ class VibrationDataAggregator:
                         logger.info(
                             f"[SCHEDULER] Timer elapsed for '{dev_id}' (Every {sched['interval_sec']}s). Starting burst on port {target_port}..."
                         )
+                        with self._meta_lock:
+                            self._pending_burst_meta[dev_id] = {
+                                "trigger_type": "interval",
+                                "trigger_details": {
+                                    "trigger_type": "interval",
+                                    "interval_sec": sched["interval_sec"],
+                                    "duration_sec": dur,
+                                    "axis": ax,
+                                    "timestamp": datetime.now(timezone.utc).isoformat()
+                                }
+                            }
                         threading.Thread(
                             target=self.trigger_scheduled_burst_for_device,
                             args=(dev_id, target_ip, target_port, dur, ax),
@@ -612,6 +644,8 @@ class VibrationDataAggregator:
         if code == 0:
             logger.info(f"MQTT Connected to broker {self.broker_ip}:{self.broker_port}")
             client.subscribe("wvm/+/status", qos=0)
+            client.subscribe("state-node/+/readings", qos=0)
+            logger.info("Subscribed to wvm/+/status and state-node/+/readings")
         else:
             logger.error(f"MQTT Connection refused (code {code})")
 
@@ -620,12 +654,26 @@ class VibrationDataAggregator:
 
     def _on_mqtt_message(self, client, userdata, msg):
         try:
-            parts = msg.topic.split("/")
+            topic = msg.topic
+            payload_str = msg.payload.decode("utf-8")
+            if not payload_str:
+                return
+            payload = json.loads(payload_str)
+
+            # 1. Handle State Node CT readings: state-node/<device_id>/readings
+            if topic.startswith("state-node/") and topic.endswith("/readings"):
+                parts = topic.split("/")
+                if len(parts) >= 3:
+                    state_node_id = parts[1]
+                    self._handle_state_node_reading(state_node_id, payload)
+                return
+
+            # 2. Handle Vibration Node status: wvm/<device_id>/status
+            parts = topic.split("/")
             if len(parts) < 3:
                 return
             device_name = parts[1]
             
-            payload = json.loads(msg.payload.decode("utf-8"))
             ip = payload.get("ip")
             state = payload.get("state", "UNKNOWN")
             port = payload.get("port", self.base_udp_port)
@@ -649,7 +697,153 @@ class VibrationDataAggregator:
                 self._stop_device_ingestion(device_name)
                 
         except Exception as e:
-            logger.error(f"MQTT status parsing error: {e}")
+            logger.error(f"MQTT message parsing error: {e}")
+
+    def _handle_state_node_reading(self, device_id: str, payload: Dict[str, Any]):
+        """Handle 1 Hz True-RMS current telemetry from ESP32 CT nodes and evaluate idle triggers."""
+        raw_channels = payload.get("channels", {})
+        channels: Dict[str, float] = {}
+
+        if isinstance(raw_channels, list):
+            for item in raw_channels:
+                if isinstance(item, dict) and "ch" in item:
+                    ch_key = f"ch{item['ch']}"
+                    val = item.get("rms_a")
+                    if val is None:
+                        val = item.get("current", 0.0)
+                    try:
+                        channels[ch_key] = float(val)
+                    except (ValueError, TypeError):
+                        channels[ch_key] = 0.0
+        elif isinstance(raw_channels, dict):
+            for k, v in raw_channels.items():
+                try:
+                    channels[str(k).lower()] = float(v)
+                except (ValueError, TypeError):
+                    pass
+
+        self._evaluate_idle_triggers(device_id, channels)
+
+    def _evaluate_idle_triggers(self, state_node_id: str, channels: Dict[str, float]):
+        """
+        Evaluates whether current on mapped channel is sustained in the idle window
+        target ± tolerance % for >= idle_dwell_sec.
+        Triggers a vibration burst once per idle session.
+        """
+        now = time.time()
+        db = SessionLocal()
+        try:
+            pts = db.query(MasterTableModel).filter(
+                MasterTableModel.state_node_id == state_node_id
+            ).all()
+
+            for pt in pts:
+                mode = (pt.trigger_mode or "interval").lower()
+                # Only evaluate if threshold / idle trigger is enabled
+                if "threshold" not in mode and "idle" not in mode:
+                    continue
+
+                vibration_dev_id = (pt.device_id or "").strip()
+                if not vibration_dev_id:
+                    continue
+
+                chan = (pt.state_node_channel or "ch0").lower().strip()
+                curr = channels.get(chan)
+                if curr is None:
+                    continue
+
+                # Calculate idle target & window
+                if pt.idle_current is not None:
+                    target = float(pt.idle_current)
+                    tol = float(pt.idle_tolerance_pct if pt.idle_tolerance_pct is not None else 10.0)
+                    c_min = max(0.0, round(target * (1.0 - tol / 100.0), 2))
+                    c_max = round(target * (1.0 + tol / 100.0), 2)
+                else:
+                    c_min = float(pt.idle_current_min if pt.idle_current_min is not None else 1.5)
+                    c_max = float(pt.idle_current_max if pt.idle_current_max is not None else 4.5)
+                    target = round((c_min + c_max) / 2.0, 2)
+                    tol = round(((c_max - target) / target) * 100.0, 1) if target > 0 else 10.0
+
+                dwell_sec = float(pt.idle_dwell_sec if pt.idle_dwell_sec is not None else 3.0)
+                duration_sec = int(pt.idle_duration_sec or pt.sample_duration_sec or 5)
+                axis = (pt.measurement_axis or self.axis or "Z").upper()
+
+                with self._idle_lock:
+                    tracker = self._idle_trackers.setdefault(pt.id, {
+                        "in_window_since": None,
+                        "triggered_this_session": False,
+                    })
+
+                    in_window = (c_min <= curr <= c_max)
+
+                    if in_window:
+                        if tracker["in_window_since"] is None:
+                            tracker["in_window_since"] = now
+                        elif (now - tracker["in_window_since"]) >= dwell_sec:
+                            if not tracker["triggered_this_session"]:
+                                # Condition met! Check if vibration sensor is already streaming
+                                with self.streams_lock:
+                                    is_streaming = vibration_dev_id in self.active_streams
+
+                                # Check if node is online
+                                dev_info = None
+                                with self.nodes_lock:
+                                    info = self.discovered_nodes.get(vibration_dev_id)
+                                    if info and (now - info.get("last_seen", 0)) < 30.0:
+                                        dev_info = info
+
+                                if not is_streaming and dev_info:
+                                    sustained = round(now - tracker["in_window_since"], 1)
+                                    logger.info(
+                                        f"[IDLE TRIGGER] Point #{pt.id} ('{pt.measurement_point}', Node '{vibration_dev_id}') "
+                                        f"detected IDLE state: {curr:.2f}A in window [{c_min:.2f}A – {c_max:.2f}A] "
+                                        f"(Target: {target:.2f}A ±{tol:.1f}%) sustained for {sustained}s. "
+                                        f"Dispatching {duration_sec}s burst!"
+                                    )
+                                    tracker["triggered_this_session"] = True
+
+                                    # Queue metadata for Checkpoint creation
+                                    meta = {
+                                        "trigger_type": "idle",
+                                        "trigger_details": {
+                                            "trigger_type": "idle",
+                                            "current_rms_a": round(curr, 3),
+                                            "idle_current": target,
+                                            "tolerance_pct": tol,
+                                            "window": [c_min, c_max],
+                                            "dwell_sec": dwell_sec,
+                                            "sustained_sec": sustained,
+                                            "channel": chan,
+                                            "state_node_id": state_node_id,
+                                            "timestamp": datetime.now(timezone.utc).isoformat()
+                                        }
+                                    }
+                                    with self._meta_lock:
+                                        self._pending_burst_meta[vibration_dev_id] = meta
+
+                                    # Dispatch measurement burst asynchronously
+                                    target_ip = dev_info.get("ip")
+                                    target_port = self.port_manager.lease_port(vibration_dev_id)
+                                    threading.Thread(
+                                        target=self.trigger_scheduled_burst_for_device,
+                                        args=(vibration_dev_id, target_ip, target_port, duration_sec, axis),
+                                        daemon=True,
+                                        name=f"burst_idle_{vibration_dev_id}"
+                                    ).start()
+                                else:
+                                    if is_streaming:
+                                        logger.debug(f"[IDLE TRIGGER] Device '{vibration_dev_id}' is currently busy streaming. Waiting...")
+                    else:
+                        # Current exited idle window (e.g. machine turned off or started cutting)
+                        if tracker["in_window_since"] is not None:
+                            logger.debug(f"[IDLE TRIGGER] Point #{pt.id} exited idle window (current={curr:.2f}A). Resetting session.")
+                        tracker["in_window_since"] = None
+                        tracker["triggered_this_session"] = False
+
+        except Exception as e:
+            logger.error(f"[IDLE TRIGGER] Evaluation error: {e}")
+        finally:
+            db.close()
 
     def _start_device_ingestion(self, device_name: str, device_ip: str, port: int):
         with self.streams_lock:
@@ -689,11 +883,23 @@ class VibrationDataAggregator:
                     db.commit()
                     db.refresh(master)
                 
+                # Retrieve trigger metadata if set by idle or scheduler, else default to interval
+                with self._meta_lock:
+                    burst_meta = self._pending_burst_meta.pop(device_name, {
+                        "trigger_type": "interval",
+                        "trigger_details": {
+                            "trigger_type": "interval",
+                            "timestamp": datetime.now(timezone.utc).isoformat()
+                        }
+                    })
+
                 # Create Checkpoint
                 checkpoint = CheckpointModel(
                     master_id=master.id,
                     start=datetime.now(),
-                    is_base=False
+                    is_base=False,
+                    trigger_type=burst_meta.get("trigger_type", "interval"),
+                    trigger_details=burst_meta.get("trigger_details")
                 )
                 db.add(checkpoint)
                 db.commit()
