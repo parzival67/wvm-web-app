@@ -109,14 +109,14 @@ export const DefectCalculatorView: React.FC<DefectCalculatorViewProps> = ({
               <Sliders className="h-3.5 w-3.5 text-muted-foreground" />
               <span>Bearing Parameters &amp; Speed</span>
             </CardTitle>
-            <span className="text-[10px] font-mono text-muted-foreground">Harris &amp; ISO 15243</span>
+            <span className="text-[10px] font-sans text-muted-foreground">Harris &amp; ISO 15243</span>
           </CardHeader>
           
           <CardContent className="p-3 space-y-2.5">
             <div className="space-y-1">
               <div className="flex justify-between items-center">
-                <Label className="text-xs font-semibold">Rolling Elements (N)</Label>
-                <span className="text-xs font-mono text-foreground font-bold">{noOfBalls} balls</span>
+                <Label className="text-xs font-semibold font-sans">Rolling Elements (N)</Label>
+                <span className="text-xs font-sans text-foreground font-bold tabular-nums">{noOfBalls} balls</span>
               </div>
               <Input
                 type="number"
@@ -124,61 +124,61 @@ export const DefectCalculatorView: React.FC<DefectCalculatorViewProps> = ({
                 max="60"
                 value={noOfBalls}
                 onChange={(e) => setNoOfBalls(parseInt(e.target.value) || 0)}
-                className="h-7 text-xs font-mono rounded-[3px]"
+                className="h-7.5 text-xs font-sans tabular-nums rounded-md"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
-                <Label className="text-xs font-semibold">Ball Dia. d (mm)</Label>
+                <Label className="text-xs font-semibold font-sans">Ball Dia. d (mm)</Label>
                 <Input
                   type="number"
                   step="0.01"
                   value={ballDiameter}
                   onChange={(e) => setBallDiameter(parseFloat(e.target.value) || 0)}
-                  className="h-7 text-xs font-mono rounded-[3px]"
+                  className="h-7.5 text-xs font-sans tabular-nums rounded-md"
                 />
               </div>
 
               <div className="space-y-1">
-                <Label className="text-xs font-semibold">Pitch Dia. D (mm)</Label>
+                <Label className="text-xs font-semibold font-sans">Pitch Dia. D (mm)</Label>
                 <Input
                   type="number"
                   step="0.01"
                   value={pitchDiameter}
                   onChange={(e) => setPitchDiameter(parseFloat(e.target.value) || 0)}
-                  className="h-7 text-xs font-mono rounded-[3px]"
+                  className="h-7.5 text-xs font-sans tabular-nums rounded-md"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
-                <Label className="text-xs font-semibold">Contact Angle θ (°)</Label>
+                <Label className="text-xs font-semibold font-sans">Contact Angle θ (°)</Label>
                 <Input
                   type="number"
                   step="0.1"
                   value={angle}
                   onChange={(e) => setAngle(parseFloat(e.target.value) || 0)}
-                  className="h-7 text-xs font-mono rounded-[3px]"
+                  className="h-7.5 text-xs font-sans tabular-nums rounded-md"
                 />
               </div>
 
               <div className="space-y-1">
-                <Label className="text-xs font-semibold">Speed (RPM)</Label>
+                <Label className="text-xs font-semibold font-sans">Speed (RPM)</Label>
                 <Input
                   type="number"
                   step="10"
                   value={rpm}
                   onChange={(e) => setRpm(parseFloat(e.target.value) || 0)}
-                  className="h-7 text-xs font-mono rounded-[3px]"
+                  className="h-7.5 text-xs font-sans tabular-nums rounded-md"
                 />
               </div>
             </div>
 
             {/* Quick RPM Presets */}
             <div className="pt-2 border-t">
-              <span className="text-[10px] text-muted-foreground block mb-1 font-semibold">Standard Machine Speeds:</span>
+              <span className="text-[10px] text-muted-foreground block mb-1 font-semibold font-sans">Standard Machine Speeds:</span>
               <div className="flex flex-wrap gap-1">
                 {[750, 1500, 1800, 3000, 3600].map((presetRpm) => (
                   <Button
@@ -186,7 +186,7 @@ export const DefectCalculatorView: React.FC<DefectCalculatorViewProps> = ({
                     variant={rpm === presetRpm ? "default" : "outline"}
                     size="sm"
                     onClick={() => setRpm(presetRpm)}
-                    className="h-5 px-2 text-[10px] font-mono rounded-[2px]"
+                    className="h-5.5 px-2 text-[10px] font-sans tabular-nums rounded-md"
                   >
                     {presetRpm} RPM
                   </Button>

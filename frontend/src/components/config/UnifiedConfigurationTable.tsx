@@ -79,343 +79,372 @@ export const UnifiedConfigurationTable: React.FC<UnifiedConfigurationTableProps>
     })
   }, [machines, searchQuery, machineSensorsMap])
 
+  // Total mapped sensors count across currently filtered machines
+  const totalSensorsCount = useMemo(() => {
+    let count = 0
+    filteredMachines.forEach((m) => {
+      count += (machineSensorsMap.get(m.id) || []).length
+    })
+    return count
+  }, [filteredMachines, machineSensorsMap])
+
   return (
-    <div className="rounded border border-border shadow-xs bg-card overflow-hidden w-full [&>div]:overflow-x-hidden">
-      <Table className="w-full table-fixed">
-        <colgroup>
-          <col className="w-[3.5%]" />
-          <col className="w-[23.5%]" />
-          <col className="w-[13%]" />
-          <col className="w-[16%]" />
-          <col className="w-[11%]" />
-          <col className="w-[6.5%]" />
-          <col className="w-[7.5%]" />
-          <col className="w-[7.5%]" />
-          <col className="w-[5.5%]" />
-          <col className="w-[6%]" />
-        </colgroup>
-        <TableHeader className="bg-slate-100/95 dark:bg-zinc-800/95 border-b-2 border-slate-300 dark:border-zinc-700">
-          {/* Header Row 1 */}
-          <TableRow className="hover:bg-transparent border-0">
-            <TableHead
-              rowSpan={2}
-              className="text-center h-auto py-0.5 px-1 text-[11px] font-bold text-slate-800 dark:text-zinc-100 uppercase tracking-wider border-r border-slate-200 dark:border-zinc-700/60 align-middle whitespace-nowrap leading-tight"
-            >
-              SN#
-            </TableHead>
-            <TableHead
-              rowSpan={2}
-              className="h-auto py-0.5 px-2.5 text-[11px] font-bold text-slate-800 dark:text-zinc-100 uppercase tracking-wider border-r border-slate-200 dark:border-zinc-700/60 align-middle whitespace-nowrap leading-tight"
-            >
-              Model &amp; Machine Asset
-            </TableHead>
-            <TableHead
-              rowSpan={2}
-              className="h-auto py-0.5 px-2.5 text-[11px] font-bold text-slate-800 dark:text-zinc-100 uppercase tracking-wider border-r border-slate-200 dark:border-zinc-700/60 align-middle whitespace-nowrap leading-tight"
-            >
-              Sensor Node
-            </TableHead>
-            <TableHead
-              rowSpan={2}
-              className="h-auto py-0.5 px-2.5 text-[11px] font-bold text-slate-800 dark:text-zinc-100 uppercase tracking-wider border-r border-slate-200 dark:border-zinc-700/60 align-middle whitespace-nowrap leading-tight"
-            >
-              Measure Point
-            </TableHead>
-            <TableHead
-              rowSpan={2}
-              className="h-auto py-0.5 px-2 text-[11px] font-bold text-slate-800 dark:text-zinc-100 uppercase tracking-wider border-r border-slate-200 dark:border-zinc-700/60 align-middle whitespace-nowrap leading-tight"
-            >
-              RPM / Hz
-            </TableHead>
-            <TableHead
-              colSpan={4}
-              className="h-auto py-1.5 px-2 text-[10px] font-bold text-slate-800 dark:text-zinc-100 uppercase tracking-wider text-center border-b border-r border-slate-300 dark:border-zinc-700 whitespace-nowrap leading-none"
-            >
-              Bearing Details
-            </TableHead>
-            <TableHead
-              rowSpan={2}
-              className="text-center h-auto py-1.5 px-1 text-[11px] font-bold text-slate-800 dark:text-zinc-100 uppercase tracking-wider align-middle whitespace-nowrap leading-tight"
-            >
-              Actions
-            </TableHead>
-          </TableRow>
-
-          {/* Header Row 2 (Bearing Details Sub-headers) */}
-          <TableRow className="hover:bg-transparent border-0">
-            <TableHead className="h-auto py-1.5 px-1 text-[10px] font-bold text-slate-700 dark:text-zinc-200 uppercase tracking-wider text-center border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap leading-none">
-              Balls (N)
-            </TableHead>
-            <TableHead className="h-auto py-1.5 px-1 text-[10px] font-bold text-slate-700 dark:text-zinc-200 uppercase tracking-wider text-right border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap leading-none">
-              Ball d (mm)
-            </TableHead>
-            <TableHead className="h-auto py-1.5 px-1 text-[10px] font-bold text-slate-700 dark:text-zinc-200 uppercase tracking-wider text-right border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap leading-none">
-              Pitch D (mm)
-            </TableHead>
-            <TableHead className="h-auto py-1.5 px-1 text-[10px] font-bold text-slate-700 dark:text-zinc-200 uppercase tracking-wider text-right border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap leading-none">
-              Angle θ (°)
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-
-        <TableBody>
-          {filteredMachines.length === 0 ? (
-            <TableRow>
-              <TableCell colSpan={10} className="h-20 text-center text-xs text-muted-foreground py-4">
-                <div className="flex flex-col items-center justify-center gap-1.5">
-                  <span>No machine or sensor configurations found.</span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={onOpenAddMachine}
-                    className="h-6 text-xs px-2.5"
-                  >
-                    <Plus className="h-3 w-3 mr-1" /> Add Machine
-                  </Button>
-                </div>
-              </TableCell>
+    <div className="rounded-lg border border-slate-200 dark:border-zinc-700 shadow-xs bg-card overflow-hidden w-full flex flex-col h-[calc(100vh-140px)] min-h-[460px]">
+      {/* Scrollable Table Area: Dedicated flex-1 container */}
+      <div className="flex-1 overflow-y-auto overflow-x-hidden relative">
+        <Table className="w-full table-fixed h-auto">
+          <colgroup>
+            <col className="w-[3.5%]" />
+            <col className="w-[23.5%]" />
+            <col className="w-[13%]" />
+            <col className="w-[16%]" />
+            <col className="w-[11%]" />
+            <col className="w-[6.5%]" />
+            <col className="w-[7.5%]" />
+            <col className="w-[7.5%]" />
+            <col className="w-[5.5%]" />
+            <col className="w-[6%]" />
+          </colgroup>
+          <TableHeader className="bg-slate-100 dark:bg-zinc-800 border-b-2 border-slate-300 dark:border-zinc-700 sticky top-0 z-10">
+            {/* Header Row 1 */}
+            <TableRow className="hover:bg-transparent border-0">
+              <TableHead
+                rowSpan={2}
+                className="text-center h-auto py-1 px-1 text-[11px] font-bold text-slate-700 dark:text-zinc-200 uppercase tracking-wider border-r border-slate-200 dark:border-zinc-700 align-middle whitespace-nowrap leading-tight"
+              >
+                SN#
+              </TableHead>
+              <TableHead
+                rowSpan={2}
+                className="h-auto py-1 px-3 text-[11px] font-bold text-slate-700 dark:text-zinc-200 uppercase tracking-wider border-r border-slate-200 dark:border-zinc-700 align-middle whitespace-nowrap leading-tight"
+              >
+                Model &amp; Machine Asset
+              </TableHead>
+              <TableHead
+                rowSpan={2}
+                className="h-auto py-1 px-3 text-[11px] font-bold text-slate-700 dark:text-zinc-200 uppercase tracking-wider border-r border-slate-200 dark:border-zinc-700 align-middle whitespace-nowrap leading-tight"
+              >
+                Sensor Node
+              </TableHead>
+              <TableHead
+                rowSpan={2}
+                className="h-auto py-1 px-3 text-[11px] font-bold text-slate-700 dark:text-zinc-200 uppercase tracking-wider border-r border-slate-200 dark:border-zinc-700 align-middle whitespace-nowrap leading-tight"
+              >
+                Measure Point
+              </TableHead>
+              <TableHead
+                rowSpan={2}
+                className="h-auto py-1 px-2.5 text-[11px] font-bold text-slate-700 dark:text-zinc-200 uppercase tracking-wider border-r border-slate-200 dark:border-zinc-700 align-middle whitespace-nowrap leading-tight"
+              >
+                RPM / Hz
+              </TableHead>
+              <TableHead
+                colSpan={4}
+                className="h-auto py-1 px-2 text-[11px] font-bold text-slate-700 dark:text-zinc-200 uppercase tracking-wider text-center border-b border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap leading-none"
+              >
+                Bearing Details
+              </TableHead>
+              <TableHead
+                rowSpan={2}
+                className="text-center h-auto py-1 px-1 text-[11px] font-bold text-slate-700 dark:text-zinc-200 uppercase tracking-wider align-middle whitespace-nowrap leading-tight"
+              >
+                Actions
+              </TableHead>
             </TableRow>
-          ) : (
-            filteredMachines.map((machine, machineIdx) => {
-              const sensors = machineSensorsMap.get(machine.id) || []
-              const rowSpan = Math.max(sensors.length, 1)
-              const modelInfo = [machine.make, machine.model].filter(Boolean).join(" ")
-              const isLastMachine = machineIdx === filteredMachines.length - 1
 
-              if (sensors.length === 0) {
-                return (
-                  <TableRow
-                    key={machine.id}
-                    className={`group hover:bg-muted/20 text-xs transition-colors ${!isLastMachine ? "border-b border-border" : ""
-                      }`}
-                  >
-                    {/* 1. SN# */}
-                    <TableCell className="py-1.5 px-2 text-center font-mono text-xs font-semibold text-muted-foreground border-r border-border/50 align-middle bg-card whitespace-nowrap">
-                      {machineIdx + 1}
-                    </TableCell>
+            {/* Header Row 2 (Bearing Details Sub-headers) */}
+            <TableRow className="hover:bg-transparent border-0">
+              <TableHead className="h-auto py-1 px-1.5 text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider text-center border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap leading-none font-sans">
+                Balls (N)
+              </TableHead>
+              <TableHead className="h-auto py-1 px-1.5 text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider text-right border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap leading-none font-sans">
+                Ball d (mm)
+              </TableHead>
+              <TableHead className="h-auto py-1 px-1.5 text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider text-right border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap leading-none font-sans">
+                Pitch D (mm)
+              </TableHead>
+              <TableHead className="h-auto py-1 px-1.5 text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider text-right border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap leading-none font-sans">
+                Angle θ (°)
+              </TableHead>
+            </TableRow>
+          </TableHeader>
 
-                    {/* 2. Model & Machine Asset (Strictly Single Line) */}
-                    <TableCell className="py-1.5 px-3 border-r border-border/50 align-top text-left bg-card whitespace-nowrap">
-                      <div
-                        className="flex items-center justify-start gap-1.5 cursor-pointer group/mach whitespace-nowrap"
-                        onClick={() => onEditMachine(machine)}
-                        title="Click to edit machine asset"
-                      >
-                        <span className="font-bold text-foreground text-xs group-hover/mach:underline whitespace-nowrap">
-                          {modelInfo || machine.type || "Machine"}
-                        </span>
-                        {modelInfo && machine.type ? (
-                          <span className="text-[11px] text-muted-foreground font-mono whitespace-nowrap">
-                            ({machine.type})
-                          </span>
-                        ) : null}
-                      </div>
-                    </TableCell>
+          <TableBody className="[&_tr:last-child]:border-b [&_tr:last-child]:border-slate-200 dark:[&_tr:last-child]:border-zinc-700/70">
+            {filteredMachines.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={10} className="h-28 text-center text-xs text-muted-foreground py-6 border-b border-slate-200 dark:border-zinc-700">
+                  <div className="flex flex-col items-center justify-center gap-2">
+                    <span className="text-sm font-medium text-foreground">No machine or sensor configurations found</span>
+                    <span className="text-xs text-muted-foreground">Get started by creating a machinery asset in the fleet.</span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={onOpenAddMachine}
+                      className="h-7 text-xs px-3 mt-1 rounded-md border-slate-200 dark:border-zinc-700 hover:bg-muted font-medium"
+                    >
+                      <Plus className="h-3 w-3 mr-1.5" /> Add Machine
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ) : (
+              filteredMachines.map((machine, machineIdx) => {
+                const sensors = machineSensorsMap.get(machine.id) || []
+                const rowSpan = Math.max(sensors.length, 1)
+                const modelInfo = [machine.make, machine.model].filter(Boolean).join(" ")
 
-                    {/* 3 to 9. Placed immediately after Machine Asset Model: Map Sensor prompt spanning sensor & kinematics columns */}
-                    <TableCell colSpan={7} className="py-1 px-3 align-middle bg-card border-r border-border/50">
-                      <div className="flex items-center gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => onAddSensorForMachine(machine.id)}
-                          title="Map Sensor to this Machine"
-                          className="px-2 py-0.5 text-xs font-semibold rounded text-primary hover:bg-primary/10 border border-primary/30 transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
-                        >
-                          <Plus className="h-3 w-3" /> Map Sensor
-                        </button>
-                        <span className="text-[11px] text-muted-foreground italic">
-                          No sensors mapped yet
-                        </span>
-                      </div>
-                    </TableCell>
+                if (sensors.length === 0) {
+                  return (
+                    <TableRow
+                      key={machine.id}
+                      className="group hover:bg-muted/30 text-xs transition-colors border-b border-slate-200 dark:border-zinc-700/70"
+                    >
+                      {/* 1. SN# */}
+                      <TableCell className="py-1.5 px-2 text-center font-sans tabular-nums text-xs font-semibold text-muted-foreground border-r border-b border-slate-200 dark:border-zinc-700/70 align-middle bg-card whitespace-nowrap">
+                        {machineIdx + 1}
+                      </TableCell>
 
-                    {/* 10. Actions */}
-                    <TableCell className="py-1.5 px-2 text-center align-middle whitespace-nowrap bg-card">
-                      <div className="flex items-center justify-center gap-1 whitespace-nowrap">
-                        <button
-                          type="button"
+                      {/* 2. Model & Machine Asset (Strictly Single Line) */}
+                      <TableCell className="py-1.5 px-3 border-r border-b border-slate-200 dark:border-zinc-700/70 align-top text-left bg-card whitespace-nowrap">
+                        <div
+                          className="flex items-center justify-start gap-1.5 cursor-pointer group/mach whitespace-nowrap"
                           onClick={() => onEditMachine(machine)}
-                          title="Edit Machine Asset"
-                          className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                          title="Click to edit machine asset"
                         >
-                          <Edit2 className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteMachine(machine.id)}
-                          title="Delete Machine Asset"
-                          className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                )
-              }
-
-              return (
-                <React.Fragment key={machine.id}>
-                  {sensors.map((sensor, sIdx) => {
-                    const isLastSensorInMachine = sIdx === sensors.length - 1
-
-                    return (
-                      <TableRow
-                        key={sensor.id}
-                        className={`group hover:bg-muted/20 text-xs transition-colors ${isLastSensorInMachine
-                          ? !isLastMachine
-                            ? "border-b border-border"
-                            : ""
-                          : "border-b border-border/40"
-                          }`}
-                      >
-                        {/* Render SN# and Machine Name ONCE on the first sensor row with rowSpan */}
-                        {sIdx === 0 && (
-                          <>
-                            <TableCell
-                              rowSpan={rowSpan}
-                              className="py-1.5 px-2 text-center font-mono text-xs font-semibold text-muted-foreground border-r border-border/50 align-top bg-card whitespace-nowrap"
-                            >
-                              {machineIdx + 1}
-                            </TableCell>
-                            <TableCell
-                              rowSpan={rowSpan}
-                              className="py-1.5 px-3 border-r border-border/50 align-top text-left bg-card whitespace-nowrap"
-                            >
-                              <div className="flex items-center justify-between gap-2 whitespace-nowrap">
-                                <div
-                                  className="flex items-center justify-start gap-1.5 cursor-pointer group/mach whitespace-nowrap"
-                                  onClick={() => onEditMachine(machine)}
-                                  title="Click to edit machine asset"
-                                >
-                                  <span className="font-bold text-foreground text-xs group-hover/mach:underline whitespace-nowrap">
-                                    {modelInfo || machine.type || "Machine"}
-                                  </span>
-                                  {modelInfo && machine.type ? (
-                                    <span className="text-[11px] text-muted-foreground font-mono whitespace-nowrap">
-                                      ({machine.type})
-                                    </span>
-                                  ) : null}
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => onAddSensorForMachine(machine.id)}
-                                  title="Map another sensor to this machine"
-                                  className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
-                                >
-                                  <Plus className="h-3 w-3" />
-                                </button>
-                              </div>
-                            </TableCell>
-                          </>
-                        )}
-
-                        {/* Starts directly from sensor details */}
-                        {/* 3. Sensor Node */}
-                        <TableCell className="py-1.5 px-3 whitespace-nowrap font-mono text-xs">
-                          <span
-                            className="inline-flex items-center gap-1.5 font-semibold text-foreground cursor-pointer group/sensor whitespace-nowrap"
-                            onClick={() => onEditSensor(sensor)}
-                            title="Click to edit sensor"
-                          >
-                            <span className="relative flex h-1.5 w-1.5 shrink-0">
-                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
-                              <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-blue-500"></span>
-                            </span>
-                            <span className="group-hover/sensor:underline text-xs whitespace-nowrap">
-                              {sensor.device_id || `Node #${sensor.id}`}
-                            </span>
+                          <span className="font-bold text-foreground text-xs group-hover/mach:underline whitespace-nowrap">
+                            {modelInfo || machine.type || "Machine"}
                           </span>
-                        </TableCell>
-
-                        {/* 4. Measure Point */}
-                        <TableCell className="py-1.5 px-3 text-foreground text-xs font-medium whitespace-nowrap">
-                          {sensor.measurement_point || (
-                            <span className="text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
-
-                        {/* 5. RPM / Hz */}
-                        <TableCell className="py-1.5 px-3 whitespace-nowrap font-mono text-xs text-foreground">
-                          {sensor.rpm ? (
-                            <span className="whitespace-nowrap">
-                              <span className="font-semibold">{sensor.rpm}</span>{" "}
-                              <span className="text-muted-foreground text-[10px]">RPM</span>{" "}
-                              <span className="text-muted-foreground">/</span>{" "}
-                              <span className="font-semibold">{((sensor.rpm) / 60).toFixed(1)}</span>{" "}
-                              <span className="text-muted-foreground text-[10px]">Hz</span>
+                          {modelInfo && machine.type ? (
+                            <span className="text-[11px] text-muted-foreground font-sans whitespace-nowrap">
+                              ({machine.type})
                             </span>
-                          ) : (
-                            <span className="text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
+                          ) : null}
+                        </div>
+                      </TableCell>
 
-                        {/* 6. Balls (N) */}
-                        <TableCell className="py-1.5 px-2.5 text-center font-mono text-xs font-semibold text-foreground whitespace-nowrap">
-                          {sensor.no_of_balls != null ? (
-                            sensor.no_of_balls
-                          ) : (
-                            <span className="text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
+                      {/* 3 to 9. Placed immediately after Machine Asset Model: Map Sensor prompt spanning sensor & kinematics columns */}
+                      <TableCell colSpan={7} className="py-1.5 px-3 align-middle bg-card border-r border-b border-slate-200 dark:border-zinc-700/70">
+                        <div className="flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => onAddSensorForMachine(machine.id)}
+                            title="Map Sensor to this Machine"
+                            className="px-2.5 py-0.5 text-xs font-medium rounded-md text-primary hover:bg-primary/10 border border-primary/30 transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                          >
+                            <Plus className="h-3 w-3" /> Map Sensor
+                          </button>
+                          <span className="text-[11px] text-muted-foreground italic font-sans">
+                            No sensors mapped yet
+                          </span>
+                        </div>
+                      </TableCell>
 
-                        {/* 7. Ball d (mm) */}
-                        <TableCell className="py-1.5 px-2.5 text-right font-mono text-xs text-foreground whitespace-nowrap">
-                          {sensor.ball_circle_diameter != null ? (
-                            `${sensor.ball_circle_diameter} mm`
-                          ) : (
-                            <span className="text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
+                      {/* 10. Actions */}
+                      <TableCell className="py-1.5 px-2 text-center align-middle whitespace-nowrap bg-card border-b border-slate-200 dark:border-zinc-700/70">
+                        <div className="flex items-center justify-center gap-1 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => onEditMachine(machine)}
+                            title="Edit Machine Asset"
+                            className="h-6 w-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                          >
+                            <Edit2 className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteMachine(machine.id)}
+                            title="Delete Machine Asset"
+                            className="h-6 w-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )
+                }
 
-                        {/* 8. Pitch D (mm) */}
-                        <TableCell className="py-1.5 px-2.5 text-right font-mono text-xs text-foreground whitespace-nowrap">
-                          {sensor.pitch_circle_diameter != null ? (
-                            `${sensor.pitch_circle_diameter} mm`
-                          ) : (
-                            <span className="text-muted-foreground">—</span>
+                return (
+                  <React.Fragment key={machine.id}>
+                    {sensors.map((sensor, sIdx) => {
+                      return (
+                        <TableRow
+                          key={sensor.id}
+                          className="group hover:bg-muted/30 text-xs transition-colors border-b border-slate-200 dark:border-zinc-700/70"
+                        >
+                          {/* Render SN# and Machine Name ONCE on the first sensor row with rowSpan */}
+                          {sIdx === 0 && (
+                            <>
+                              <TableCell
+                                rowSpan={rowSpan}
+                                className="py-1.5 px-2 text-center font-sans tabular-nums text-xs font-semibold text-muted-foreground border-r border-b border-slate-200 dark:border-zinc-700/70 align-top bg-card whitespace-nowrap"
+                              >
+                                {machineIdx + 1}
+                              </TableCell>
+                              <TableCell
+                                rowSpan={rowSpan}
+                                className="py-1.5 px-3 border-r border-b border-slate-200 dark:border-zinc-700/70 align-top text-left bg-card whitespace-nowrap"
+                              >
+                                <div className="flex items-center justify-between gap-2 whitespace-nowrap">
+                                  <div
+                                    className="flex items-center justify-start gap-1.5 cursor-pointer group/mach whitespace-nowrap"
+                                    onClick={() => onEditMachine(machine)}
+                                    title="Click to edit machine asset"
+                                  >
+                                    <span className="font-bold text-foreground text-xs group-hover/mach:underline whitespace-nowrap">
+                                      {modelInfo || machine.type || "Machine"}
+                                    </span>
+                                    {modelInfo && machine.type ? (
+                                      <span className="text-[11px] text-muted-foreground font-sans whitespace-nowrap">
+                                        ({machine.type})
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => onAddSensorForMachine(machine.id)}
+                                    title="Map another sensor to this machine"
+                                    className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              </TableCell>
+                            </>
                           )}
-                        </TableCell>
 
-                        {/* 9. Angle θ (°) */}
-                        <TableCell className="py-1.5 px-2.5 text-right whitespace-nowrap font-mono text-xs text-foreground">
-                          {sensor.angle != null ? (
-                            `${sensor.angle}°`
-                          ) : (
-                            <span className="text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
-
-                        {/* 10. Actions */}
-                        <TableCell className="py-1.5 px-2 text-center whitespace-nowrap">
-                          <div className="flex items-center justify-center gap-1 whitespace-nowrap">
-                            <button
-                              type="button"
+                          {/* Starts directly from sensor details */}
+                          {/* 3. Sensor Node - Noto Sans */}
+                          <TableCell className="py-1.5 px-3 whitespace-nowrap text-xs border-r border-b border-slate-200 dark:border-zinc-700/70">
+                            <span
+                              className="inline-flex items-center gap-1.5 font-semibold text-foreground cursor-pointer group/sensor whitespace-nowrap"
                               onClick={() => onEditSensor(sensor)}
-                              title="Edit Sensor"
-                              className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                              title="Click to edit sensor"
                             >
-                              <Edit2 className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteSensor(sensor.id)}
-                              title="Delete Sensor"
-                              className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </React.Fragment>
-              )
-            })
-          )}
-        </TableBody>
-      </Table>
+                              <span className="relative flex h-2 w-2 shrink-0">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-75"></span>
+                                <span className="relative inline-flex rounded-full h-2 w-2 bg-sky-500"></span>
+                              </span>
+                              <span className="group-hover/sensor:underline font-sans font-semibold text-xs text-foreground tracking-tight whitespace-nowrap">
+                                {sensor.device_id || `Node #${sensor.id}`}
+                              </span>
+                            </span>
+                          </TableCell>
+
+                          {/* 4. Measure Point */}
+                          <TableCell className="py-1.5 px-3 text-foreground text-xs font-medium whitespace-nowrap border-r border-b border-slate-200 dark:border-zinc-700/70 font-sans">
+                            {sensor.measurement_point || (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </TableCell>
+
+                          {/* 5. RPM / Hz */}
+                          <TableCell className="py-1.5 px-3 whitespace-nowrap font-sans tabular-nums text-xs text-foreground border-r border-b border-slate-200 dark:border-zinc-700/70">
+                            {sensor.rpm ? (
+                              <span className="whitespace-nowrap inline-flex items-baseline gap-1">
+                                <span className="font-semibold">{sensor.rpm}</span>
+                                <span className="text-muted-foreground text-[10px]">RPM</span>
+                                <span className="text-slate-300 dark:text-zinc-600 mx-1">/</span>
+                                <span className="font-semibold">{((sensor.rpm) / 60).toFixed(1)}</span>
+                                <span className="text-muted-foreground text-[10px]">Hz</span>
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </TableCell>
+
+                          {/* 6. Balls (N) - Noto Sans */}
+                          <TableCell className="py-1.5 px-2.5 text-center font-sans tabular-nums text-xs font-semibold text-foreground whitespace-nowrap border-r border-b border-slate-200 dark:border-zinc-700/70">
+                            {sensor.no_of_balls != null ? (
+                              sensor.no_of_balls
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </TableCell>
+
+                          {/* 7. Ball d (mm) - Noto Sans */}
+                          <TableCell className="py-1.5 px-2.5 text-right font-sans tabular-nums text-xs text-foreground whitespace-nowrap border-r border-b border-slate-200 dark:border-zinc-700/70">
+                            {sensor.ball_circle_diameter != null ? (
+                              <span>
+                                <span className="font-medium">{sensor.ball_circle_diameter}</span>
+                                <span className="text-muted-foreground text-[10.5px] ml-1 font-normal font-sans">mm</span>
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </TableCell>
+
+                          {/* 8. Pitch D (mm) - Noto Sans */}
+                          <TableCell className="py-1.5 px-2.5 text-right font-sans tabular-nums text-xs text-foreground whitespace-nowrap border-r border-b border-slate-200 dark:border-zinc-700/70">
+                            {sensor.pitch_circle_diameter != null ? (
+                              <span>
+                                <span className="font-medium">{sensor.pitch_circle_diameter}</span>
+                                <span className="text-muted-foreground text-[10.5px] ml-1 font-normal font-sans">mm</span>
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </TableCell>
+
+                          {/* 9. Angle θ (°) - Noto Sans */}
+                          <TableCell className="py-1.5 px-2.5 text-right whitespace-nowrap font-sans tabular-nums text-xs text-foreground border-r border-b border-slate-200 dark:border-zinc-700/70">
+                            {sensor.angle != null ? (
+                              <span>
+                                <span className="font-medium">{sensor.angle}</span>
+                                <span className="text-muted-foreground text-[10.5px] ml-0.5 font-normal font-sans">°</span>
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </TableCell>
+
+                          {/* 10. Actions */}
+                          <TableCell className="py-1.5 px-2 text-center whitespace-nowrap border-b border-slate-200 dark:border-zinc-700/70">
+                            <div className="flex items-center justify-center gap-1 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => onEditSensor(sensor)}
+                                title="Edit Sensor"
+                                className="h-6 w-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                              >
+                                <Edit2 className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteSensor(sensor.id)}
+                                title="Delete Sensor"
+                                className="h-6 w-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </React.Fragment>
+                )
+              })
+            )}
+          </TableBody>
+        </Table>
+      </div>
+
+      {/* Table Footer Summary Bar - Pinned cleanly at the bottom */}
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-slate-50 dark:bg-zinc-800/60 border-t border-slate-200 dark:border-zinc-700 text-xs text-muted-foreground">
+        <div className="flex items-center gap-2.5">
+          <span>
+            <strong className="text-foreground font-semibold tabular-nums font-sans">{filteredMachines.length}</strong> {filteredMachines.length === 1 ? "machine asset" : "machine assets"}
+          </span>
+          <span className="text-slate-300 dark:text-zinc-600">·</span>
+          <span>
+            <strong className="text-foreground font-semibold tabular-nums font-sans">{totalSensorsCount}</strong> {totalSensorsCount === 1 ? "sensor checkpoint" : "sensor checkpoints"} mapped
+          </span>
+        </div>
+        <div className="text-[11px] text-muted-foreground/75 font-sans">
+          Bearing kinematics compliant with ISO 15243 &amp; Harris formulation
+        </div>
+      </div>
     </div>
   )
 }

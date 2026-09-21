@@ -1,5 +1,5 @@
 import React, { useState } from "react"
-import { Sliders, Calculator, Plus, Search, Zap } from "lucide-react"
+import { Layers, Cpu, Calculator, Plus, Search, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
@@ -44,13 +44,18 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
   }
 
   return (
-    <div className="space-y-3 max-w-[1600px] mx-auto pt-3 px-1 pb-6">
+    <div className="space-y-2.5 max-w-[1600px] mx-auto pt-1 px-2 sm:px-3 pb-1">
       {/* Title Heading */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 pb-0.5">
         <div>
-          <h1 className="text-lg sm:text-xl font-bold text-foreground tracking-tight">
-            Configuration Studio
-          </h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-xl font-bold text-foreground tracking-tight">
+              Configuration Studio
+            </h1>
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-primary/10 text-primary border border-primary/20">
+              Fleet &amp; Kinematics
+            </span>
+          </div>
           <p className="text-xs text-muted-foreground mt-0.5">
             Machinery fleet asset registry, telemetry sensor checkpoints, and bearing kinematics
           </p>
@@ -58,53 +63,63 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
       </div>
 
       {/* Studio Navigation Tabs & Actions in a strictly SINGLE ROW */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           {/* Left: Studio Navigation Tabs */}
-          <TabsList className="h-8 p-1 rounded bg-muted/80 border border-border inline-flex shrink-0">
+          <TabsList className="h-9 p-1 rounded-lg bg-muted/60 dark:bg-muted/30 border border-border/80 inline-flex items-center gap-1 shadow-2xs shrink-0">
             <TabsTrigger
               value="mapping"
-              className="h-7 px-3 text-xs gap-1.5 rounded-[2px] data-[state=active]:text-primary data-[state=active]:bg-white dark:data-[state=active]:bg-card data-[state=active]:font-semibold data-[state=active]:shadow-xs transition-colors"
+              className="group relative h-7.5 px-3.5 text-xs font-medium rounded-md gap-2 transition-all duration-150 ease-out text-muted-foreground hover:text-foreground hover:bg-background/40 data-[state=active]:bg-background data-[state=active]:text-primary dark:data-[state=active]:text-sky-400 data-[state=active]:font-semibold data-[state=active]:shadow-xs"
             >
-              <Sliders className="h-3.5 w-3.5" />
+              <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-foreground group-data-[state=active]:text-primary dark:group-data-[state=active]:text-sky-400 transition-colors" />
               <span>Asset Configuration</span>
             </TabsTrigger>
             <TabsTrigger
               value="state_nodes"
-              className="h-7 px-3 text-xs gap-1.5 rounded-[2px] data-[state=active]:text-primary data-[state=active]:bg-white dark:data-[state=active]:bg-card data-[state=active]:font-semibold data-[state=active]:shadow-xs transition-colors"
+              className="group relative h-7.5 px-3.5 text-xs font-medium rounded-md gap-2 transition-all duration-150 ease-out text-muted-foreground hover:text-foreground hover:bg-background/40 data-[state=active]:bg-background data-[state=active]:text-primary dark:data-[state=active]:text-sky-400 data-[state=active]:font-semibold data-[state=active]:shadow-xs"
             >
-              <Zap className="h-3.5 w-3.5 text-amber-500" />
+              <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-foreground group-data-[state=active]:text-primary dark:group-data-[state=active]:text-sky-400 transition-colors" />
               <span>Current State Nodes</span>
             </TabsTrigger>
             <TabsTrigger
               value="defects"
-              className="h-7 px-3 text-xs gap-1.5 rounded-[2px] data-[state=active]:text-primary data-[state=active]:bg-white dark:data-[state=active]:bg-card data-[state=active]:font-semibold data-[state=active]:shadow-xs transition-colors"
+              className="group relative h-7.5 px-3.5 text-xs font-medium rounded-md gap-2 transition-all duration-150 ease-out text-muted-foreground hover:text-foreground hover:bg-background/40 data-[state=active]:bg-background data-[state=active]:text-primary dark:data-[state=active]:text-sky-400 data-[state=active]:font-semibold data-[state=active]:shadow-xs"
             >
-              <Calculator className="h-3.5 w-3.5" />
+              <Calculator className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-foreground group-data-[state=active]:text-primary dark:group-data-[state=active]:text-sky-400 transition-colors" />
               <span>Bearing Defect Calculator</span>
             </TabsTrigger>
           </TabsList>
 
           {/* Right: Search & Action Buttons on the exact same row */}
           <div className="flex items-center gap-2 shrink-0">
-            <div className="relative w-44 sm:w-56">
-              <Search className="absolute left-2 top-2 h-3.5 w-3.5 text-muted-foreground" />
+            <div className="relative w-48 sm:w-60">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
               <Input
                 type="text"
                 placeholder="Search machines, sensors..."
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
-                className="pl-7 h-7 text-xs rounded-[3px]"
+                className="pl-8 pr-7 h-8 text-xs rounded-md border-border/80 bg-background/80 focus:bg-background focus:ring-1 focus:ring-primary/40 shadow-2xs transition-all placeholder:text-muted-foreground/70"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => onSearchChange("")}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded transition-colors cursor-pointer"
+                  title="Clear search"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
             </div>
 
             <Button
               variant="outline"
               size="sm"
               onClick={onAddSensor}
-              className="h-7 px-2.5 gap-1 text-xs font-medium rounded-[3px] border-border hover:border-primary/50 hover:bg-primary/5 hover:text-primary transition-colors whitespace-nowrap"
+              className="h-8 px-3 gap-1.5 text-xs font-medium rounded-md border-border/80 bg-background/80 hover:bg-muted hover:border-border text-foreground transition-all shadow-2xs whitespace-nowrap cursor-pointer"
             >
-              <Plus className="h-3 w-3" />
+              <Plus className="h-3.5 w-3.5 text-muted-foreground" />
               <span>Add Sensor</span>
             </Button>
 
@@ -112,16 +127,16 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
               variant="default"
               size="sm"
               onClick={onOpenAddMachine}
-              className="h-7 px-2.5 gap-1 text-xs font-semibold rounded-[3px] shadow-xs bg-primary hover:bg-primary/90 text-primary-foreground transition-colors whitespace-nowrap"
+              className="h-8 px-3.5 gap-1.5 text-xs font-semibold rounded-md shadow-xs bg-primary hover:bg-primary/90 text-primary-foreground transition-all active:scale-[0.98] whitespace-nowrap cursor-pointer"
             >
-              <Plus className="h-3 w-3" />
+              <Plus className="h-3.5 w-3.5" />
               <span>Add Machine</span>
             </Button>
           </div>
         </div>
 
         {/* Tab 1: Unified Configuration Table (Machine & Sensor Mapped Together) */}
-        <TabsContent value="mapping" className="space-y-2 pt-0.5">
+        <TabsContent value="mapping" className="space-y-0 pt-0 mt-0">
           <UnifiedConfigurationTable
             machines={machines}
             masterTables={masterTables}
