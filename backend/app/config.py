@@ -29,3 +29,8 @@ MQTT_PASSKEY = os.getenv("MQTT_PASSKEY", "SMPM")
 DEFAULT_SAMPLE_RATE = float(os.getenv("DEFAULT_SAMPLE_RATE", "26666.666"))
 DEFAULT_BURST_DURATION = float(os.getenv("DEFAULT_BURST_DURATION", "5.0"))
 DEFAULT_SENSITIVITY = float(os.getenv("DEFAULT_SENSITIVITY", "0.000122"))
+
+# Edge Gateway Data Aggregator URLs (Raspberry Pi Gateway)
+AGGREGATOR_HTTP_URL = os.getenv("AGGREGATOR_HTTP_URL", "http://172.18.101.64:8000")
+AGGREGATOR_WS_URL = os.getenv("AGGREGATOR_WS_URL", "ws://172.18.101.64:8000")
+

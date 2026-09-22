@@ -98,6 +98,84 @@ class UDPStreamIngester:
         self.second_start_time: Optional[datetime] = None
         # Entire-burst accumulation buffer for whole-sample metric calculation
         self.session_samples: List[int] = []
+        self.conn = None
+
+    def _is_conn_alive(self, conn) -> bool:
+        """Verify that a PostgreSQL connection is open and responsive to queries."""
+        if conn is None:
+            return False
+        if getattr(conn, "closed", 1) != 0:
+            return False
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+            return True
+        except Exception:
+            return False
+
+    def _release_conn(self, conn, close: bool = False):
+        """Safely return connection to pool or close if stale/dead."""
+        if not conn:
+            return
+        try:
+            is_closed = getattr(conn, "closed", 1) != 0
+            if close or is_closed:
+                try:
+                    self.pool.putconn(conn, close=True)
+                except Exception:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+            else:
+                try:
+                    self.pool.putconn(conn, close=False)
+                except Exception:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+        except Exception as e:
+            logger.debug(f"[{self.device_name}] Note releasing conn: {e}")
+
+    def _acquire_healthy_connection(self):
+        """
+        Acquire a verified, responsive PostgreSQL connection.
+        Tests pool connections and discards any that went stale during long idle intervals,
+        with automatic fallback to direct psycopg2 connection if pool is exhausted.
+        """
+        # 1. Try pool connections, discarding dead ones
+        for attempt in range(5):
+            try:
+                candidate = self.pool.getconn()
+                if self._is_conn_alive(candidate):
+                    return candidate
+                else:
+                    logger.warning(f"[{self.device_name}] Discarded stale DB connection from pool (attempt {attempt + 1}).")
+                    self._release_conn(candidate, close=True)
+            except Exception as e:
+                logger.warning(f"[{self.device_name}] Pool getconn note (attempt {attempt + 1}): {e}")
+                break
+
+        # 2. Fallback to direct reconnect
+        for attempt in range(3):
+            try:
+                logger.info(f"[{self.device_name}] Establishing direct PostgreSQL reconnect (attempt {attempt + 1})...")
+                direct_conn = psycopg2.connect(DB_DSN, connect_timeout=5)
+                if self._is_conn_alive(direct_conn):
+                    logger.info(f"[{self.device_name}] Direct database reconnect established successfully.")
+                    return direct_conn
+                else:
+                    try:
+                        direct_conn.close()
+                    except Exception:
+                        pass
+            except Exception as e:
+                logger.error(f"[{self.device_name}] Database reconnect attempt {attempt + 1} failed: {e}")
+                time.sleep(0.5)
+
+        logger.critical(f"[{self.device_name}] Failed to obtain a healthy database connection after all attempts.")
+        return None
 
     def start(self):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -129,7 +207,7 @@ class UDPStreamIngester:
             self.thread.join(timeout=2.0)
         logger.info(f"[{self.device_name}] Ingestion stopped. Captured {len(self.session_samples)} samples across {self.chunks_flushed} waveform chunks.")
 
-    def _flush_second_block(self, conn, raw_int16_list: List[int], start_dt: datetime, axis: str, sensitivity: float):
+    def _flush_second_block(self, raw_int16_list: List[int], start_dt: datetime, axis: str, sensitivity: float):
         if not raw_int16_list:
             return
 
@@ -138,26 +216,62 @@ class UDPStreamIngester:
         # Compress Raw int16 binary buffer with zlib
         compressed_bytes = zlib.compress(raw_array.tobytes(), level=4)
         
-        try:
-            with conn.cursor() as cur:
-                # Insert compressed waveform chunk
-                sql_chunk = """
-                    INSERT INTO waveform_chunk (
-                        checkpoint_id, axis, start_time,
-                        sample_rate, sample_count, sensitivity,
-                        compression, raw_bytes
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                """
-                cur.execute(sql_chunk, (
-                    self.checkpoint_id, axis, start_dt,
-                    SAMPLING_RATE, len(raw_array), sensitivity,
-                    'zlib', psycopg2.Binary(compressed_bytes)
-                ))
-                
-            conn.commit()
-            self.chunks_flushed += 1
-            
-            if self.broadcast_callback:
+        sql_chunk = """
+            INSERT INTO waveform_chunk (
+                checkpoint_id, axis, start_time,
+                sample_rate, sample_count, sensitivity,
+                compression, raw_bytes
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """
+        params = (
+            self.checkpoint_id, axis, start_dt,
+            SAMPLING_RATE, len(raw_array), sensitivity,
+            'zlib', psycopg2.Binary(compressed_bytes)
+        )
+
+        max_flush_retries = 3
+        flushed = False
+
+        for attempt in range(max_flush_retries):
+            # Verify and auto-reconnect if connection is dead, stale, or missing
+            if not self._is_conn_alive(self.conn):
+                if self.conn:
+                    self._release_conn(self.conn, close=True)
+                    self.conn = None
+                self.conn = self._acquire_healthy_connection()
+
+            if not self.conn:
+                logger.error(f"[{self.device_name}] No valid DB connection to flush block (attempt {attempt + 1}/{max_flush_retries})")
+                time.sleep(0.3)
+                continue
+
+            try:
+                with self.conn.cursor() as cur:
+                    cur.execute(sql_chunk, params)
+                self.conn.commit()
+                self.chunks_flushed += 1
+                flushed = True
+                break
+            except Exception as e:
+                logger.warning(f"[{self.device_name}] Chunk flush error (attempt {attempt + 1}/{max_flush_retries}): {e}")
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                # Mark connection dead and clean up so next attempt reconnects cleanly
+                self._release_conn(self.conn, close=True)
+                self.conn = None
+                time.sleep(0.3)
+
+        if not flushed:
+            logger.critical(
+                f"[{self.device_name}] DROPPED waveform chunk for Checkpoint #{self.checkpoint_id} "
+                f"({len(raw_array)} pts) after {max_flush_retries} attempts!"
+            )
+            return
+
+        if self.broadcast_callback:
+            try:
                 samples_g = raw_array * sensitivity
                 metrics = compute_time_domain_metrics(samples_g, SAMPLING_RATE)
                 self.broadcast_callback(self.device_name, {
@@ -167,17 +281,12 @@ class UDPStreamIngester:
                     "metrics": metrics,
                     "sample_count": len(raw_array)
                 })
-        except Exception as e:
-            conn.rollback()
-            logger.error(f"[{self.device_name}] Failed to flush block: {e}")
+            except Exception as e:
+                logger.debug(f"[{self.device_name}] Live broadcast note: {e}")
 
     def _run_loop(self):
-        conn = None
-        try:
-            conn = self.pool.getconn()
-        except Exception as e:
-            logger.critical(f"[{self.device_name}] Failed to acquire DB connection from pool: {e}")
-            return
+        # Pre-acquire healthy connection at the start of ingestion
+        self.conn = self._acquire_healthy_connection()
 
         unpack_fn = struct.Struct(PACKET_FORMAT).unpack
         
@@ -230,18 +339,19 @@ class UDPStreamIngester:
                         self.second_raw_int16.clear()
                         self.second_start_time = None
                         
-                        self._flush_second_block(conn, block_data, block_start, self.axis, self.sensitivity)
+                        self._flush_second_block(block_data, block_start, self.axis, self.sensitivity)
 
                 except Exception as e:
                     logger.error(f"[{self.device_name}] Packet unpack error: {e}")
                     
             if self.second_raw_int16 and self.second_start_time:
                 if len(self.second_raw_int16) >= 13000:
-                    self._flush_second_block(conn, self.second_raw_int16, self.second_start_time, self.axis or 'Z', self.sensitivity)
+                    self._flush_second_block(self.second_raw_int16, self.second_start_time, self.axis or 'Z', self.sensitivity)
                 
         finally:
-            if conn:
-                self.pool.putconn(conn)
+            if self.conn:
+                self._release_conn(self.conn, close=False)
+                self.conn = None
 
 
 class PortPoolManager:
@@ -578,11 +688,18 @@ class VibrationDataAggregator:
                     if "interval" not in t_mode:
                         continue
 
-                    # Trigger if interval elapsed and not currently streaming
+                    # Trigger if interval elapsed and not currently streaming (or live streaming)
                     if now - sched["last_run"] >= sched["interval_sec"]:
                         with self.streams_lock:
                             if dev_id in self.active_streams:
                                 continue
+                        try:
+                            from services.live_stream import live_stream_manager
+                            if dev_id in live_stream_manager._sessions:
+                                logger.info(f"[SCHEDULER] Deferring scheduled burst on '{dev_id}' because live streaming is active.")
+                                continue
+                        except Exception:
+                            pass
 
                         sched["last_run"] = now
                         target_ip = dev_info.get("ip")
@@ -692,8 +809,14 @@ class VibrationDataAggregator:
                 return
                 
             if state == "STREAMING":
+                # Bypass persistent DB ingestion if port is in live streaming range (>= 13000)
+                if port and port >= 13000:
+                    logger.info(f"[AGGREGATOR] Device '{device_name}' is STREAMING on live ephemeral port {port}. Bypassing persistent database ingestion.")
+                    return
                 self._start_device_ingestion(device_name, ip, port)
             elif state in ("STOPPED", "IDLE"):
+                if port and port >= 13000:
+                    return
                 self._stop_device_ingestion(device_name)
                 
         except Exception as e:
@@ -846,6 +969,10 @@ class VibrationDataAggregator:
             db.close()
 
     def _start_device_ingestion(self, device_name: str, device_ip: str, port: int):
+        if port and port >= 13000:
+            logger.info(f"[AGGREGATOR] Ignoring live streaming session for '{device_name}' on port {port}")
+            return
+
         with self.streams_lock:
             if device_name in self.active_streams:
                 return

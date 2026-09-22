@@ -173,6 +173,7 @@ export interface CheckpointBrief {
   is_base: boolean
   velocity_rms?: number | null
   trigger_type?: "interval" | "threshold" | "machining" | "manual" | string | null
+  has_waveform?: boolean
 }
 
 export interface StateNodeChannelConfig {
@@ -908,6 +909,20 @@ export const api = {
   ): Promise<{ status: string; device_id: string; injected: Record<string, number> }> => {
     const res = await apiClient.post(`/state-nodes/${deviceId}/simulate-reading`, readings)
     return res.data
+  },
+
+  getLiveWebSocketUrl: (masterId: number, axis: string = "z"): string => {
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:"
+    return `${protocol}//${window.location.host}/api/ws/live/${masterId}?axis=${axis}`
+  },
+
+  getLiveStreamStatus: async (masterId: number): Promise<any> => {
+    try {
+      const res = await apiClient.get(`/ws/live-status/${masterId}`)
+      return res.data
+    } catch {
+      return { is_active: false }
+    }
   },
 }
 

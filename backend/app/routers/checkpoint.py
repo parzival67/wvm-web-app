@@ -87,15 +87,21 @@ def get_checkpoints_brief(
     db: Session = Depends(get_db)
 ):
     """
-    Returns a list of checkpoints containing id, start, is_base, velocity_rms, and trigger_type.
+    Returns a list of checkpoints containing id, start, is_base, velocity_rms, trigger_type, and has_waveform.
     Optionally filter by master_id and trigger_type.
     """
+    from app.models.models import WaveformChunk as WaveformChunkModel
+    from sqlalchemy import exists
+
+    has_waveform_subq = exists().where(WaveformChunkModel.checkpoint_id == CheckpointModel.id)
+
     query = db.query(
         CheckpointModel.id,
         CheckpointModel.start,
         CheckpointModel.is_base,
         CheckpointModel.velocity_rms,
-        CheckpointModel.trigger_type
+        CheckpointModel.trigger_type,
+        has_waveform_subq.label("has_waveform")
     )
     if master_id is not None:
         query = query.filter(CheckpointModel.master_id == master_id)
@@ -117,7 +123,8 @@ def get_checkpoints_brief(
             "start": r.start.isoformat() if r.start else None,
             "is_base": bool(r.is_base),
             "velocity_rms": r.velocity_rms,
-            "trigger_type": getattr(r, "trigger_type", "interval") or "interval"
+            "trigger_type": getattr(r, "trigger_type", "interval") or "interval",
+            "has_waveform": bool(r.has_waveform)
         } 
         for r in results
     ]

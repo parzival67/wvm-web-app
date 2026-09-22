@@ -18,12 +18,18 @@ import {
   Layers,
   PanelLeftClose,
   PanelLeftOpen,
+  Pause,
+  Play,
+  Radio,
   RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Target,
+  Wifi,
+  Camera,
   X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -220,6 +226,12 @@ export const getCheckpointTag = (cp: { trigger_type?: string | null; is_base?: b
   }
 }
 
+export const formatLiveElapsed = (sec: number): string => {
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+}
+
 export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   machines,
   masterTables,
@@ -239,6 +251,45 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([])
   const [activeCheckpointId, setActiveCheckpointId] = useState<number | null>(initialCheckpointId ?? null)
 
+  // Live Streaming States (Zero-DB in-memory real-time stream)
+  const [isLive, setIsLive] = useState<boolean>(false)
+  const [isLivePaused, setIsLivePaused] = useState<boolean>(false)
+  const [liveElapsedSec, setLiveElapsedSec] = useState<number>(0)
+  const [liveStats, setLiveStats] = useState<{
+    packets: number
+    droppedPackets: number
+    packetLossPct: number
+    isSimulated: boolean
+    fps: number
+    accel_rms: number
+    accel_peak: number
+    accel_p2p: number
+    velocity_rms: number
+    crest_factor: number
+    kurtosis: number
+    iso_zone: string
+    dominant_frequency_hz: number
+  }>({
+    packets: 0,
+    droppedPackets: 0,
+    packetLossPct: 0,
+    isSimulated: false,
+    fps: 0,
+    accel_rms: 0,
+    accel_peak: 0,
+    accel_p2p: 0,
+    velocity_rms: 0,
+    crest_factor: 0,
+    kurtosis: 0,
+    iso_zone: "A",
+    dominant_frequency_hz: 0,
+  })
+  const [liveStatusMsg, setLiveStatusMsg] = useState<string>("")
+  const liveWsRef = useRef<WebSocket | null>(null)
+  const liveTimerRef = useRef<any>(null)
+  const isLivePausedRef = useRef<boolean>(false)
+  isLivePausedRef.current = isLivePaused
+
   // Left Side Panel UI States
   const [leftPanelCollapsed, setLeftPanelCollapsed] = useState<boolean>(false)
   const [isFilterOpen, setIsFilterOpen] = useState<boolean>(false)
@@ -251,14 +302,18 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
   // Diagnostics Controls
   const [mode, setMode] = useState<AnalysisMode>("fft")
+  const modeRef = useRef<AnalysisMode>(mode)
+  modeRef.current = mode
   const [spectrumType, setSpectrumType] = useState<SpectrumType>("fft")
   const [selectedAxis, setSelectedAxis] = useState<AxisType>("z")
+  const selectedAxisRef = useRef<AxisType>(selectedAxis)
+  selectedAxisRef.current = selectedAxis
   const [selectedUnit, setSelectedUnit] = useState<VibrationUnit>("accel")
   const [showBaseline, setShowBaseline] = useState<boolean>(false)
   const [showDefects, setShowDefects] = useState<boolean>(false)
   const [showDominant, setShowDominant] = useState<boolean>(false)
   const [showTimeSeries, setShowTimeSeries] = useState<boolean>(true)
-  const [showKpiBanner, setShowKpiBanner] = useState<boolean>(true)
+  const [showKpiBanner, setShowKpiBanner] = useState<boolean>(false)
   const [isSettingBase, setIsSettingBase] = useState<boolean>(false)
 
   // Plot Data
@@ -498,7 +553,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             return initialCheckpointId
           }
           if (!curr || !briefs.some((b) => b.id === curr)) {
-            return briefs[0].id
+            const latestWithWaveform = briefs.find((b) => b.has_waveform !== false)
+            return (latestWithWaveform || briefs[0]).id
           }
           return curr
         })
@@ -791,6 +847,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
   // Primary Data Fetching Effect
   const fetchData = useCallback(async () => {
+    if (isLive) return
     if (!activeCheckpointId) return
     setLoading(true)
     setError(null)
@@ -858,7 +915,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       setBaseTimeData(baseTimeRes)
 
       if (!fftRes && !timeRes) {
-        setError("Failed to load vibration telemetry for this checkpoint/axis")
+        const currentCp = checkpoints.find((c) => c.id === activeCheckpointId)
+        if (currentCp && currentCp.accel_rms != null) {
+          setError(
+            `Checkpoint #${activeCheckpointId} has summary metrics (RMS: ${currentCp.accel_rms.toFixed(3)}g, Peak: ${currentCp.accel_peak != null ? currentCp.accel_peak.toFixed(3) + "g" : "-"}, ISO: ${currentCp.iso_zone || "-"}), but no raw waveform burst was stored for this capture.`
+          )
+        } else {
+          setError("Failed to load vibration telemetry for this checkpoint/axis")
+        }
       }
 
       // Only initialize/reset slider range if checkpoint, sensor, or axis changed
@@ -895,11 +959,145 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       setLoading(false)
       setBaseLoading(false)
     }
-  }, [activeCheckpointId, selectedAxis, selectedUnit, mode, showBaseline, selectedMasterId, fftLines, windowFunction, hpCutoffFreq])
+  }, [isLive, activeCheckpointId, selectedAxis, selectedUnit, mode, showBaseline, selectedMasterId, fftLines, windowFunction, hpCutoffFreq])
 
   useEffect(() => {
     fetchData()
   }, [fetchData])
+
+  // Live Streaming Lifecycle Effect
+  useEffect(() => {
+    if (!isLive || !selectedMasterId) {
+      if (liveWsRef.current) {
+        try {
+          liveWsRef.current.close()
+        } catch { }
+        liveWsRef.current = null
+      }
+      if (liveTimerRef.current) {
+        clearInterval(liveTimerRef.current)
+        liveTimerRef.current = null
+      }
+      return
+    }
+
+    setLiveElapsedSec(0)
+    liveTimerRef.current = setInterval(() => {
+      setLiveElapsedSec((prev) => prev + 1)
+    }, 1000)
+
+    const wsUrl = api.getLiveWebSocketUrl(selectedMasterId, selectedAxisRef.current)
+    const ws = new WebSocket(wsUrl)
+    liveWsRef.current = ws
+
+    ws.onmessage = (event) => {
+      if (isLivePausedRef.current) return
+      try {
+        const frame = JSON.parse(event.data)
+        if (frame.type === "live_status") {
+          setLiveStatusMsg(frame.message || frame.status || "")
+          if (typeof frame.packets_received === "number") {
+            setLiveStats((prev) => ({ ...prev, packets: frame.packets_received }))
+          }
+        } else if (frame.type === "live_frame") {
+          setLiveStatusMsg("")
+          if (frame.fft) setFftData(frame.fft)
+          if (frame.time) {
+            setTimeData(frame.time)
+            if (modeRef.current === "timedomain") {
+              const times = frame.time.times
+              if (times && times.length > 0) {
+                const t0 = times[0]
+                const tN = times[times.length - 1]
+                sliderMinRef.current = t0
+                sliderMaxRef.current = tN
+                setSliderMin(t0)
+                setSliderMax(tN)
+              }
+            }
+          }
+          const k = frame.kpis || {}
+          const s = frame.stats || {}
+          setLiveStats({
+            packets: s.packets_received || 0,
+            droppedPackets: s.dropped_packets || 0,
+            packetLossPct: s.packet_loss_pct || 0,
+            isSimulated: s.is_simulated || false,
+            fps: s.fps || 5.0,
+            accel_rms: typeof k.accel_rms === "number" ? k.accel_rms : 0,
+            accel_peak: typeof k.accel_peak === "number" ? k.accel_peak : 0,
+            accel_p2p: typeof k.accel_p2p === "number" ? k.accel_p2p : 0,
+            velocity_rms: typeof k.velocity_rms === "number" ? k.velocity_rms : 0,
+            crest_factor: typeof k.crest_factor === "number" ? k.crest_factor : 0,
+            kurtosis: typeof k.kurtosis === "number" ? k.kurtosis : 0,
+            iso_zone: k.iso_zone || "A",
+            dominant_frequency_hz: typeof k.dominant_frequency_hz === "number" ? k.dominant_frequency_hz : 0,
+          })
+        }
+      } catch { }
+    }
+
+    ws.onerror = (err) => {
+      console.warn("[LiveWS] Stream error:", err)
+    }
+
+    ws.onclose = () => {
+      console.log("[LiveWS] Stream disconnected.")
+    }
+
+    return () => {
+      try {
+        ws.close()
+      } catch { }
+      if (liveTimerRef.current) {
+        clearInterval(liveTimerRef.current)
+        liveTimerRef.current = null
+      }
+    }
+  }, [isLive, selectedMasterId])
+
+  const handleToggleLive = useCallback(() => {
+    setIsLive((prev) => {
+      const next = !prev
+      if (next) {
+        setIsLivePaused(false)
+      } else {
+        setTimeout(() => fetchData(), 100)
+      }
+      return next
+    })
+  }, [fetchData])
+
+  const handleTogglePauseLive = useCallback(() => {
+    setIsLivePaused((prev) => {
+      const next = !prev
+      if (liveWsRef.current && liveWsRef.current.readyState === WebSocket.OPEN) {
+        try {
+          liveWsRef.current.send(JSON.stringify({ action: next ? "pause" : "resume" }))
+        } catch { }
+      }
+      return next
+    })
+  }, [])
+
+  const handleChangeLiveAxis = useCallback((newAxis: AxisType) => {
+    setSelectedAxis(newAxis)
+    selectedAxisRef.current = newAxis
+    if (liveWsRef.current && liveWsRef.current.readyState === WebSocket.OPEN) {
+      try {
+        liveWsRef.current.send(JSON.stringify({ action: "set_axis", axis: newAxis }))
+      } catch { }
+    }
+  }, [])
+
+  const handleTakeSnapshot = useCallback(() => {
+    setIsLivePaused(true)
+    if (liveWsRef.current && liveWsRef.current.readyState === WebSocket.OPEN) {
+      try {
+        liveWsRef.current.send(JSON.stringify({ action: "pause" }))
+      } catch { }
+    }
+  }, [])
 
   // Dynamic Time Zoom Callbacks
   const handleApplyTimeZoom = useCallback(
@@ -3322,17 +3520,60 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               {availableSensors.find((s) => s.id === selectedMasterId)?.measurement_point ||
                 `Point #${selectedMasterId ?? "—"}`}
             </span>
-            {activeCheckpointId && (
+            {isLive ? (
+              <>
+                <span className="text-muted-foreground">/</span>
+                <span className="text-emerald-500 font-bold font-mono">LIVE STREAM</span>
+              </>
+            ) : activeCheckpointId ? (
               <>
                 <span className="text-muted-foreground">/</span>
                 <span className="text-foreground font-semibold">Capture #{activeCheckpointId}</span>
               </>
-            )}
+            ) : null}
           </div>
         </div>
 
         {/* Action Controls Right */}
         <div className="flex items-center gap-1.5">
+          {/* Live Streaming Toggle Button */}
+          {isLive ? (
+            <div className="flex items-center gap-1.5 bg-emerald-500/15 border border-emerald-500/40 rounded px-2 h-7 shrink-0 select-none">
+              <span className="relative flex h-2 w-2 items-center justify-center">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
+              </span>
+              <span className="text-[10px] font-bold font-mono text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
+                LIVE
+              </span>
+              <span className="text-[10px] font-mono text-muted-foreground ml-0.5">
+                {formatLiveElapsed(liveElapsedSec)}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleToggleLive}
+                className="h-5 px-1.5 text-[9.5px] font-semibold text-rose-500 hover:text-rose-400 hover:bg-rose-500/10 rounded cursor-pointer ml-1"
+                title="Stop Live Streaming Mode"
+              >
+                <Square className="h-2 w-2 fill-current mr-0.5" />
+                Stop
+              </Button>
+            </div>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleToggleLive}
+              disabled={!selectedMasterId}
+              className="h-7 px-2.5 text-xs font-semibold gap-1.5 rounded transition-all cursor-pointer bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20 hover:text-emerald-500 shrink-0"
+              title="Switch to Real-Time Live Streaming (No DB storage)"
+            >
+              <Radio className="h-3 w-3 text-emerald-500" />
+              <span>Go Live</span>
+            </Button>
+          )}
+
           {/* Time Series Toggle Button (Minimal) */}
           <Button
             variant="outline"
@@ -3414,7 +3655,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               <ChevronRight className="h-4 w-4" />
             </Button>
             <div className="[writing-mode:vertical-lr] rotate-180 flex items-center gap-2 text-[10px] font-mono font-semibold tracking-wider text-muted-foreground group-hover:text-foreground uppercase">
-              <span>Target & Captures</span>
+              <span>{isLive ? "Live Telemetry" : "Target & Captures"}</span>
             </div>
           </div>
         ) : (
@@ -3422,7 +3663,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             {/* Panel Header with Collapse Toggle */}
             <div className="flex items-center justify-between pb-1 border-b border-border/50 shrink-0">
               <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground font-mono">
-                Target & Captures
+                {isLive ? "Live Telemetry & Controls" : "Target & Captures"}
               </span>
               <Button
                 variant="ghost"
@@ -3483,540 +3724,750 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               </div>
             </div>
 
-            {/* Compact Minimal Baseline Option */}
-            <div className="flex items-center justify-between gap-1.5 px-2 py-1 bg-muted/20 border border-border/60 rounded text-xs font-mono shrink-0">
-              <div className="flex items-center gap-1.5 truncate">
-                <span className="px-1 py-0.2 text-[8.5px] font-bold uppercase tracking-wider bg-rose-500/15 text-rose-500 border border-rose-500/30 rounded shrink-0">
-                  BASE
-                </span>
-                <span className="truncate text-foreground font-medium text-[10.5px]">
-                  {currentBaseCheckpoint ? formatTimestamp(currentBaseCheckpoint.start).full : "None"}
-                </span>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleSetSelectedAsBase}
-                  disabled={isSettingBase || !activeCheckpointId || currentCp?.is_base}
-                  className={`h-5 px-1.5 text-[9.5px] font-semibold rounded gap-1 ${currentCp?.is_base
-                    ? "bg-rose-500/15 text-rose-400 border-rose-500/40"
-                    : "hover:bg-sky-500/10 hover:text-sky-400 border-border/70 text-foreground"
-                    }`}
-                  title={currentCp?.is_base ? "Selected capture is baseline" : "Set selected capture as baseline"}
-                >
-                  <Target className="h-2.5 w-2.5 text-rose-500" />
-                  {currentCp?.is_base ? "Active" : "Set Base"}
-                </Button>
-                {currentBaseCheckpoint && (
-                  <button
-                    type="button"
-                    onClick={handleClearBase}
-                    disabled={isSettingBase}
-                    className="h-5 px-1 text-[9.5px] text-muted-foreground hover:text-rose-400 transition-colors"
-                    title="Clear baseline"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Temporal & Condition Filter Strip */}
-            <div className="border border-border/70 rounded-md bg-card overflow-hidden shrink-0">
-              {/* Header — always visible, acts as toggle */}
-              <button
-                type="button"
-                onClick={() => setIsFilterOpen((p) => !p)}
-                className="w-full px-2.5 py-1.5 flex items-center justify-between hover:bg-muted/20 transition-colors"
-              >
-                <div className="flex items-center gap-1.5">
-                  <Filter className={`h-3 w-3 ${isDateOrPresetFilterActive ? "text-sky-500" : "text-muted-foreground"}`} />
-                  <span className="text-[10.5px] font-bold font-mono uppercase tracking-wider text-muted-foreground">Filter</span>
-                  {isDateOrPresetFilterActive && (
-                    <span className="px-1 py-0 rounded text-[9px] font-semibold bg-sky-500/15 text-sky-500 font-mono">
-                      {selectedDateFilter !== "all"
-                        ? selectedDateFilter
-                        : timestampFilterPreset === "high_rms"
-                          ? "HIGH RMS"
-                          : timestampFilterPreset === "latest10"
-                            ? "LATEST 10"
-                            : "TODAY"}
+            {!isLive ? (
+              <>
+                {/* Compact Minimal Baseline Option */}
+                <div className="flex items-center justify-between gap-1.5 px-2 py-1 bg-muted/20 border border-border/60 rounded text-xs font-mono shrink-0">
+                  <div className="flex items-center gap-1.5 truncate">
+                    <span className="px-1 py-0.2 text-[8.5px] font-bold uppercase tracking-wider bg-rose-500/15 text-rose-500 border border-rose-500/30 rounded shrink-0">
+                      BASE
                     </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {isDateOrPresetFilterActive && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setTimestampFilterPreset("all")
-                        setSelectedDateFilter("all")
-                      }}
-                      className="flex items-center gap-0.5 px-1 py-0.5 rounded text-[9px] font-semibold text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                    >
-                      <X className="h-2.5 w-2.5" />
-                      Reset
-                    </button>
-                  )}
-                  {isFilterOpen
-                    ? <ChevronUp className="h-3 w-3 text-muted-foreground" />
-                    : <ChevronDown className="h-3 w-3 text-muted-foreground" />
-                  }
-                </div>
-              </button>
-
-              {/* Collapsible body */}
-              {isFilterOpen && (
-                <div className="border-t border-border/50">
-                  {/* Preset Pill Buttons */}
-                  <div className="p-1.5 grid grid-cols-4 gap-1">
-                    {([
-                      { key: "all", label: "All" },
-                      { key: "today", label: "Today" },
-                      { key: "latest10", label: "Latest 10" },
-                      { key: "high_rms", label: "High RMS" },
-                    ] as const).map(({ key, label }) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => {
-                          setTimestampFilterPreset(key)
-                          setSelectedDateFilter("all")
-                        }}
-                        className={`h-6 px-1 rounded text-[9.5px] font-semibold transition-all cursor-pointer ${timestampFilterPreset === key && selectedDateFilter === "all"
-                          ? key === "high_rms"
-                            ? "bg-amber-500/20 text-amber-500 border border-amber-500/40"
-                            : "bg-sky-500/20 text-sky-500 border border-sky-500/40"
-                          : "bg-muted/40 text-muted-foreground border border-transparent hover:bg-muted/70 hover:text-foreground"
-                          }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                    <span className="truncate text-foreground font-medium text-[10.5px]">
+                      {currentBaseCheckpoint ? formatTimestamp(currentBaseCheckpoint.start).full : "None"}
+                    </span>
                   </div>
-
-                  {/* Date Selector Row with Available Dates dropdown and calendar picker */}
-                  <div className="px-1.5 pb-1.5 flex items-center gap-1">
-                    <Select
-                      value={selectedDateFilter}
-                      onValueChange={(val) => {
-                        setSelectedDateFilter(val)
-                        if (val !== "all") setTimestampFilterPreset("all")
-                      }}
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleSetSelectedAsBase}
+                      disabled={isSettingBase || !activeCheckpointId || currentCp?.is_base}
+                      className={`h-5 px-1.5 text-[9.5px] font-semibold rounded gap-1 ${currentCp?.is_base
+                        ? "bg-rose-500/15 text-rose-400 border-rose-500/40"
+                        : "hover:bg-sky-500/10 hover:text-sky-400 border-border/70 text-foreground"
+                        }`}
+                      title={currentCp?.is_base ? "Selected capture is baseline" : "Set selected capture as baseline"}
                     >
-                      <SelectTrigger className="h-6 text-[10px] bg-background/80 border-border/80 font-mono flex-1 px-2">
-                        <SelectValue placeholder="All Dates" />
-                      </SelectTrigger>
-                      <SelectContent className="max-h-[220px]">
-                        <SelectItem value="all" className="text-[10px] font-mono">
-                          All Dates ({checkpoints.length})
-                        </SelectItem>
-                        {availableDatesWithCounts.map(([d, count]) => (
-                          <SelectItem key={d} value={d} className="text-[10px] font-mono">
-                            {d} ({count})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-
-                    {/* Native Calendar Picker Input */}
-                    <div className="relative shrink-0" title="Custom calendar date">
-                      <input
-                        type="date"
-                        value={selectedDateFilter !== "all" ? selectedDateFilter : ""}
-                        onChange={(e) => {
-                          const v = e.target.value
-                          if (v) {
-                            setSelectedDateFilter(v)
-                            setTimestampFilterPreset("all")
-                          } else {
-                            setSelectedDateFilter("all")
-                          }
-                        }}
-                        className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-                      />
+                      <Target className="h-2.5 w-2.5 text-rose-500" />
+                      {currentCp?.is_base ? "Active" : "Set Base"}
+                    </Button>
+                    {currentBaseCheckpoint && (
                       <button
                         type="button"
-                        className={`h-6 w-6 flex items-center justify-center rounded border transition-colors pointer-events-none ${selectedDateFilter !== "all"
-                          ? "border-sky-500/50 bg-sky-500/20 text-sky-400"
-                          : "border-border/70 bg-muted/40 text-muted-foreground"
-                          }`}
-                        title="Pick calendar date"
-                      >
-                        <Calendar className="h-3 w-3" />
-                      </button>
-                    </div>
-
-                    {selectedDateFilter !== "all" && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedDateFilter("all")}
-                        className="h-6 w-6 flex items-center justify-center rounded border border-border/60 hover:bg-muted/50 text-muted-foreground hover:text-foreground cursor-pointer"
-                        title="Clear date filter"
+                        onClick={handleClearBase}
+                        disabled={isSettingBase}
+                        className="h-5 px-1 text-[9.5px] text-muted-foreground hover:text-rose-400 transition-colors"
+                        title="Clear baseline"
                       >
                         <X className="h-3 w-3" />
                       </button>
                     )}
                   </div>
                 </div>
-              )}
-            </div>
 
-            {/* Timestamps List Section */}
-            <div className="flex-1 min-h-0 flex flex-col border border-border/70 rounded-md bg-card overflow-hidden">
-              {/* Table Header Row */}
-              <div className="px-2 py-1 bg-muted/30 border-b border-border/70 flex items-center justify-between shrink-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[10.5px] font-bold font-mono uppercase tracking-wider text-foreground">
-                    Captures
-                  </span>
-                  <span className="text-[10px] font-semibold text-sky-500">
-                    {isFilterActive
-                      ? `${filteredCheckpoints.length}/${checkpoints.length}`
-                      : `${filteredCheckpoints.length}`
-                    }
-                  </span>
-                  {isFilterActive && (
-                    <span className="text-[9px] text-muted-foreground font-mono">filtered</span>
-                  )}
-                </div>
-                {activeCheckpointId && (
+                {/* Temporal & Condition Filter Strip */}
+                <div className="border border-border/70 rounded-md bg-card overflow-hidden shrink-0">
+                  {/* Header — always visible, acts as toggle */}
                   <button
                     type="button"
-                    onClick={() => setActiveCheckpointId(null)}
-                    className="text-[10px] font-semibold text-sky-500 hover:text-sky-400 hover:underline cursor-pointer"
+                    onClick={() => setIsFilterOpen((p) => !p)}
+                    className="w-full px-2.5 py-1.5 flex items-center justify-between hover:bg-muted/20 transition-colors"
                   >
-                    Clear
-                  </button>
-                )}
-              </div>
-
-              {/* Trigger Filter Tabs */}
-              <div className="flex items-center gap-1 px-1.5 py-1 bg-muted/15 border-b border-border/50 text-[10px] overflow-x-auto custom-scrollbar">
-                {[
-                  { id: "all", label: "ALL", title: "All trigger types" },
-                  { id: "interval", label: "INT", title: "Periodic interval captures" },
-                  { id: "idle", label: "IDL", title: "Idle state CT threshold captures" },
-                  { id: "manual", label: "MAN", title: "Manual on-demand captures" },
-                  { id: "machining", label: "CUT", title: "Machining / Production captures" },
-                ].map((tab) => {
-                  const active =
-                    triggerTypeFilter === tab.id ||
-                    (tab.id === "idle" && triggerTypeFilter === "threshold") ||
-                    (tab.id === "machining" && triggerTypeFilter === "production")
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setTriggerTypeFilter(tab.id as any)}
-                      className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold tracking-wide transition-colors cursor-pointer ${
-                        active
-                          ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border border-sky-500/30 font-bold"
-                          : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                      }`}
-                      title={tab.title}
-                    >
-                      {tab.label}
-                    </button>
-                  )
-                })}
-              </div>
-
-              {/* Column Headers */}
-              <div className="grid grid-cols-[18px_1fr_1fr_34px_48px_18px] items-center px-1 py-1 bg-muted/20 border-b border-border/60 text-[9.5px] font-bold font-mono uppercase tracking-wider text-muted-foreground select-none shrink-0">
-                <div className="text-center"></div>
-                <div
-                  onClick={() => {
-                    if (sortField === "date") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                    else {
-                      setSortField("date")
-                      setSortDirection("desc")
-                    }
-                  }}
-                  className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 text-sky-600 dark:text-sky-400 truncate"
-                >
-                  <span>DATE</span>
-                  {sortField === "date" ? (
-                    sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
-                  ) : (
-                    <ArrowUpDown className="h-2 w-2 opacity-50" />
-                  )}
-                </div>
-                <div
-                  onClick={() => {
-                    if (sortField === "time") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                    else {
-                      setSortField("time")
-                      setSortDirection("desc")
-                    }
-                  }}
-                  className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 truncate"
-                >
-                  <span>TIME</span>
-                  {sortField === "time" ? (
-                    sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
-                  ) : (
-                    <ArrowUpDown className="h-2 w-2 opacity-50" />
-                  )}
-                </div>
-                <div
-                  onClick={() => {
-                    if (sortField === "tag") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                    else {
-                      setSortField("tag")
-                      setSortDirection("asc")
-                    }
-                  }}
-                  className="flex items-center justify-center gap-0.5 cursor-pointer hover:text-sky-500 text-center"
-                  title="Filter / trigger tag (3 letters)"
-                >
-                  <span>TAG</span>
-                  {sortField === "tag" ? (
-                    sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
-                  ) : (
-                    <ArrowUpDown className="h-2 w-2 opacity-30" />
-                  )}
-                </div>
-                <div
-                  onClick={() => {
-                    if (sortField === "rms") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                    else {
-                      setSortField("rms")
-                      setSortDirection("desc")
-                    }
-                  }}
-                  className="text-right cursor-pointer hover:text-sky-500 pr-1 truncate"
-                >
-                  RMS
-                </div>
-                <div></div>
-              </div>
-
-              {/* Virtualized Checkpoints Scroll Area */}
-              <div
-                ref={tableScrollContainerRef}
-                onScroll={handleTableScroll}
-                className="flex-1 overflow-y-auto custom-scrollbar min-h-0 relative select-none"
-              >
-                {filteredCheckpoints.length === 0 ? (
-                  <div className="p-3 text-center text-xs text-muted-foreground font-mono">
-                    {selectedMasterId ? "No checkpoints found." : "Select a machine and point."}
-                  </div>
-                ) : (
-                  <div style={{ height: `${virtualTotalHeight}px`, position: "relative", width: "100%" }}>
-                    {virtualVisibleItems.map(({ cp, top, height }) => {
-                      const isSelected = cp.id === activeCheckpointId
-                      const isExpanded = !!expandedRows[cp.id]
-                      const dt = formatTimestamp(cp.start)
-                      const rmsVal = cp.accel_rms ?? cp.velocity_rms ?? null
-                      const tagInfo = getCheckpointTag(cp)
-
-                      // Determine severity for RMS status indicator (ISO 10816 / ISO 20816 vibration standards)
-                      const zone = cp.iso_zone?.toUpperCase()
-                      const isCritical =
-                        zone === "D" ||
-                        (cp.velocity_rms != null && cp.velocity_rms > 4.5) ||
-                        (cp.accel_rms != null && cp.accel_rms > 10.0) ||
-                        (rmsVal != null && rmsVal > 15.0)
-                      const isWarning =
-                        !isCritical &&
-                        (zone === "C" ||
-                          (cp.velocity_rms != null && cp.velocity_rms > 2.8) ||
-                          (cp.accel_rms != null && cp.accel_rms > 5.0) ||
-                          (rmsVal != null && rmsVal > 5.0))
-                      const isGood = !isCritical && !isWarning && (zone === "A" || zone === "B" || rmsVal != null)
-
-                      let statusDot = null
-                      let rmsTooltip = ""
-                      if (isCritical) {
-                        rmsTooltip = `Critical State${zone ? ` (ISO Zone ${zone})` : ""}: Immediate inspection recommended`
-                        statusDot = (
-                          <span className="relative flex h-2 w-2 items-center justify-center shrink-0" title={rmsTooltip}>
-                            <span className="animate-subtle-pulse absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-40" />
-                            <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-rose-500 shadow-[0_0_4px_rgba(244,63,94,0.6)]" />
-                          </span>
-                        )
-                      } else if (isWarning) {
-                        rmsTooltip = `Warning State${zone ? ` (ISO Zone ${zone})` : ""}: Elevated vibrations detected`
-                        statusDot = (
-                          <span className="relative flex h-2 w-2 items-center justify-center shrink-0" title={rmsTooltip}>
-                            <span className="animate-subtle-pulse absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-40" />
-                            <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-400 shadow-[0_0_4px_rgba(251,191,36,0.6)]" />
-                          </span>
-                        )
-                      } else if (isGood && rmsVal != null) {
-                        rmsTooltip = `Normal Operating State${zone ? ` (ISO Zone ${zone})` : ""}`
-                        statusDot = (
-                          <span className="relative flex h-1.5 w-1.5 items-center justify-center shrink-0" title={rmsTooltip}>
-                            <span className="inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500/80 dark:bg-emerald-400/80" />
-                          </span>
-                        )
-                      }
-
-                      return (
-                        <div
-                          key={cp.id}
-                          style={{
-                            position: "absolute",
-                            top: `${top}px`,
-                            left: 0,
-                            right: 0,
-                            height: `${height}px`,
+                    <div className="flex items-center gap-1.5">
+                      <Filter className={`h-3 w-3 ${isDateOrPresetFilterActive ? "text-sky-500" : "text-muted-foreground"}`} />
+                      <span className="text-[10.5px] font-bold font-mono uppercase tracking-wider text-muted-foreground">Filter</span>
+                      {isDateOrPresetFilterActive && (
+                        <span className="px-1 py-0 rounded text-[9px] font-semibold bg-sky-500/15 text-sky-500 font-mono">
+                          {selectedDateFilter !== "all"
+                            ? selectedDateFilter
+                            : timestampFilterPreset === "high_rms"
+                              ? "HIGH RMS"
+                              : timestampFilterPreset === "latest10"
+                                ? "LATEST 10"
+                                : "TODAY"}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {isDateOrPresetFilterActive && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setTimestampFilterPreset("all")
+                            setSelectedDateFilter("all")
                           }}
-                          className={`transition-colors border-b border-border/40 overflow-hidden ${isSelected ? "bg-sky-500/10 dark:bg-white/5" : "hover:bg-muted/30"
-                            }`}
+                          className="flex items-center gap-0.5 px-1 py-0.5 rounded text-[9px] font-semibold text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                         >
-                          {/* Table Row Main */}
-                          <div
-                            onClick={() => setActiveCheckpointId(cp.id)}
-                            className="grid grid-cols-[18px_1fr_1fr_34px_48px_18px] items-center px-1 py-1.5 cursor-pointer text-[11px] font-mono h-[30px]"
+                          <X className="h-2.5 w-2.5" />
+                          Reset
+                        </button>
+                      )}
+                      {isFilterOpen
+                        ? <ChevronUp className="h-3 w-3 text-muted-foreground" />
+                        : <ChevronDown className="h-3 w-3 text-muted-foreground" />
+                      }
+                    </div>
+                  </button>
+
+                  {/* Collapsible body */}
+                  {isFilterOpen && (
+                    <div className="border-t border-border/50">
+                      {/* Preset Pill Buttons */}
+                      <div className="p-1.5 grid grid-cols-4 gap-1">
+                        {([
+                          { key: "all", label: "All" },
+                          { key: "today", label: "Today" },
+                          { key: "latest10", label: "Latest 10" },
+                          { key: "high_rms", label: "High RMS" },
+                        ] as const).map(({ key, label }) => (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => {
+                              setTimestampFilterPreset(key)
+                              setSelectedDateFilter("all")
+                            }}
+                            className={`h-6 px-1 rounded text-[9.5px] font-semibold transition-all cursor-pointer ${timestampFilterPreset === key && selectedDateFilter === "all"
+                              ? key === "high_rms"
+                                ? "bg-amber-500/20 text-amber-500 border border-amber-500/40"
+                                : "bg-sky-500/20 text-sky-500 border border-sky-500/40"
+                              : "bg-muted/40 text-muted-foreground border border-transparent hover:bg-muted/70 hover:text-foreground"
+                              }`}
                           >
-                            {/* Selection Checkbox */}
-                            <div className="flex items-center justify-center">
-                              <input
-                                type="checkbox"
-                                checked={isSelected}
-                                onChange={() => setActiveCheckpointId(cp.id)}
-                                onClick={(e) => e.stopPropagation()}
-                                className="h-3.5 w-3.5 rounded border-border text-sky-600 focus:ring-sky-500 cursor-pointer"
-                              />
-                            </div>
+                            {label}
+                          </button>
+                        ))}
+                      </div>
 
-                            {/* Date */}
-                            <div className="font-semibold text-foreground flex items-center gap-1 truncate">
-                              <span className="truncate">{dt.date}</span>
-                              {cp.is_base && (
-                                <span
-                                  className="inline-block h-1.5 w-1.5 rounded-full bg-rose-500 shrink-0"
-                                  title="Baseline Reference"
-                                />
-                              )}
-                            </div>
+                      {/* Date Selector Row with Available Dates dropdown and calendar picker */}
+                      <div className="px-1.5 pb-1.5 flex items-center gap-1">
+                        <Select
+                          value={selectedDateFilter}
+                          onValueChange={(val) => {
+                            setSelectedDateFilter(val)
+                            if (val !== "all") setTimestampFilterPreset("all")
+                          }}
+                        >
+                          <SelectTrigger className="h-6 text-[10px] bg-background/80 border-border/80 font-mono flex-1 px-2">
+                            <SelectValue placeholder="All Dates" />
+                          </SelectTrigger>
+                          <SelectContent className="max-h-[220px]">
+                            <SelectItem value="all" className="text-[10px] font-mono">
+                              All Dates ({checkpoints.length})
+                            </SelectItem>
+                            {availableDatesWithCounts.map(([d, count]) => (
+                              <SelectItem key={d} value={d} className="text-[10px] font-mono">
+                                {d} ({count})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
 
-                            {/* Time */}
-                            <div className="text-muted-foreground truncate">{dt.time}</div>
+                        {/* Native Calendar Picker Input */}
+                        <div className="relative shrink-0" title="Custom calendar date">
+                          <input
+                            type="date"
+                            value={selectedDateFilter !== "all" ? selectedDateFilter : ""}
+                            onChange={(e) => {
+                              const v = e.target.value
+                              if (v) {
+                                setSelectedDateFilter(v)
+                                setTimestampFilterPreset("all")
+                              } else {
+                                setSelectedDateFilter("all")
+                              }
+                            }}
+                            className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                          />
+                          <button
+                            type="button"
+                            className={`h-6 w-6 flex items-center justify-center rounded border transition-colors pointer-events-none ${selectedDateFilter !== "all"
+                              ? "border-sky-500/50 bg-sky-500/20 text-sky-400"
+                              : "border-border/70 bg-muted/40 text-muted-foreground"
+                              }`}
+                            title="Pick calendar date"
+                          >
+                            <Calendar className="h-3 w-3" />
+                          </button>
+                        </div>
 
-                            {/* Tag (3 letters) */}
-                            <div className="flex items-center justify-center">
-                              <span
-                                className={`text-[7.5px] px-1 py-0.2 rounded border font-bold font-mono tracking-tight shrink-0 ${tagInfo.className}`}
-                                title={tagInfo.title}
-                              >
-                                {tagInfo.tag}
+                        {selectedDateFilter !== "all" && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDateFilter("all")}
+                            className="h-6 w-6 flex items-center justify-center rounded border border-border/60 hover:bg-muted/50 text-muted-foreground hover:text-foreground cursor-pointer"
+                            title="Clear date filter"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Timestamps List Section */}
+                <div className="flex-1 min-h-0 flex flex-col border border-border/70 rounded-md bg-card overflow-hidden">
+                  {/* Table Header Row */}
+                  <div className="px-2 py-1 bg-muted/30 border-b border-border/70 flex items-center justify-between shrink-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10.5px] font-bold font-mono uppercase tracking-wider text-foreground">
+                        Captures
+                      </span>
+                      <span className="text-[10px] font-semibold text-sky-500">
+                        {isFilterActive
+                          ? `${filteredCheckpoints.length}/${checkpoints.length}`
+                          : `${filteredCheckpoints.length}`
+                        }
+                      </span>
+                      {isFilterActive && (
+                        <span className="text-[9px] text-muted-foreground font-mono">filtered</span>
+                      )}
+                    </div>
+                    {activeCheckpointId && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveCheckpointId(null)}
+                        className="text-[10px] font-semibold text-sky-500 hover:text-sky-400 hover:underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Trigger Filter Tabs */}
+                  <div className="flex items-center gap-1 px-1.5 py-1 bg-muted/15 border-b border-border/50 text-[10px] overflow-x-auto custom-scrollbar">
+                    {[
+                      { id: "all", label: "ALL", title: "All trigger types" },
+                      { id: "interval", label: "INT", title: "Periodic interval captures" },
+                      { id: "idle", label: "IDL", title: "Idle state CT threshold captures" },
+                      { id: "manual", label: "MAN", title: "Manual on-demand captures" },
+                      { id: "machining", label: "CUT", title: "Machining / Production captures" },
+                    ].map((tab) => {
+                      const active =
+                        triggerTypeFilter === tab.id ||
+                        (tab.id === "idle" && triggerTypeFilter === "threshold") ||
+                        (tab.id === "machining" && triggerTypeFilter === "production")
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setTriggerTypeFilter(tab.id as any)}
+                          className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold tracking-wide transition-colors cursor-pointer ${active
+                              ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border border-sky-500/30 font-bold"
+                              : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                            }`}
+                          title={tab.title}
+                        >
+                          {tab.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {/* Column Headers */}
+                  <div className="grid grid-cols-[18px_1fr_1fr_34px_48px_18px] items-center px-1 py-1 bg-muted/20 border-b border-border/60 text-[9.5px] font-bold font-mono uppercase tracking-wider text-muted-foreground select-none shrink-0">
+                    <div className="text-center"></div>
+                    <div
+                      onClick={() => {
+                        if (sortField === "date") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                        else {
+                          setSortField("date")
+                          setSortDirection("desc")
+                        }
+                      }}
+                      className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 text-sky-600 dark:text-sky-400 truncate"
+                    >
+                      <span>DATE</span>
+                      {sortField === "date" ? (
+                        sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
+                      ) : (
+                        <ArrowUpDown className="h-2 w-2 opacity-50" />
+                      )}
+                    </div>
+                    <div
+                      onClick={() => {
+                        if (sortField === "time") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                        else {
+                          setSortField("time")
+                          setSortDirection("desc")
+                        }
+                      }}
+                      className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 truncate"
+                    >
+                      <span>TIME</span>
+                      {sortField === "time" ? (
+                        sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
+                      ) : (
+                        <ArrowUpDown className="h-2 w-2 opacity-50" />
+                      )}
+                    </div>
+                    <div
+                      onClick={() => {
+                        if (sortField === "tag") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                        else {
+                          setSortField("tag")
+                          setSortDirection("asc")
+                        }
+                      }}
+                      className="flex items-center justify-center gap-0.5 cursor-pointer hover:text-sky-500 text-center"
+                      title="Filter / trigger tag (3 letters)"
+                    >
+                      <span>TAG</span>
+                      {sortField === "tag" ? (
+                        sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
+                      ) : (
+                        <ArrowUpDown className="h-2 w-2 opacity-30" />
+                      )}
+                    </div>
+                    <div
+                      onClick={() => {
+                        if (sortField === "rms") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                        else {
+                          setSortField("rms")
+                          setSortDirection("desc")
+                        }
+                      }}
+                      className="text-right cursor-pointer hover:text-sky-500 pr-1 truncate"
+                    >
+                      RMS
+                    </div>
+                    <div></div>
+                  </div>
+
+                  {/* Virtualized Checkpoints Scroll Area */}
+                  <div
+                    ref={tableScrollContainerRef}
+                    onScroll={handleTableScroll}
+                    className="flex-1 overflow-y-auto custom-scrollbar min-h-0 relative select-none"
+                  >
+                    {filteredCheckpoints.length === 0 ? (
+                      <div className="p-3 text-center text-xs text-muted-foreground font-mono">
+                        {selectedMasterId ? "No checkpoints found." : "Select a machine and point."}
+                      </div>
+                    ) : (
+                      <div style={{ height: `${virtualTotalHeight}px`, position: "relative", width: "100%" }}>
+                        {virtualVisibleItems.map(({ cp, top, height }) => {
+                          const isSelected = cp.id === activeCheckpointId
+                          const isExpanded = !!expandedRows[cp.id]
+                          const dt = formatTimestamp(cp.start)
+                          const rmsVal = cp.accel_rms ?? cp.velocity_rms ?? null
+                          const tagInfo = getCheckpointTag(cp)
+
+                          // Determine severity for RMS status indicator (ISO 10816 / ISO 20816 vibration standards)
+                          const zone = cp.iso_zone?.toUpperCase()
+                          const isCritical =
+                            zone === "D" ||
+                            (cp.velocity_rms != null && cp.velocity_rms > 4.5) ||
+                            (cp.accel_rms != null && cp.accel_rms > 10.0) ||
+                            (rmsVal != null && rmsVal > 15.0)
+                          const isWarning =
+                            !isCritical &&
+                            (zone === "C" ||
+                              (cp.velocity_rms != null && cp.velocity_rms > 2.8) ||
+                              (cp.accel_rms != null && cp.accel_rms > 5.0) ||
+                              (rmsVal != null && rmsVal > 5.0))
+                          const isGood = !isCritical && !isWarning && (zone === "A" || zone === "B" || rmsVal != null)
+
+                          let statusDot = null
+                          let rmsTooltip = ""
+                          if (isCritical) {
+                            rmsTooltip = `Critical State${zone ? ` (ISO Zone ${zone})` : ""}: Immediate inspection recommended`
+                            statusDot = (
+                              <span className="relative flex h-2 w-2 items-center justify-center shrink-0" title={rmsTooltip}>
+                                <span className="animate-subtle-pulse absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-40" />
+                                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-rose-500 shadow-[0_0_4px_rgba(244,63,94,0.6)]" />
                               </span>
-                            </div>
+                            )
+                          } else if (isWarning) {
+                            rmsTooltip = `Warning State${zone ? ` (ISO Zone ${zone})` : ""}: Elevated vibrations detected`
+                            statusDot = (
+                              <span className="relative flex h-2 w-2 items-center justify-center shrink-0" title={rmsTooltip}>
+                                <span className="animate-subtle-pulse absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-40" />
+                                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-400 shadow-[0_0_4px_rgba(251,191,36,0.6)]" />
+                              </span>
+                            )
+                          } else if (isGood && rmsVal != null) {
+                            rmsTooltip = `Normal Operating State${zone ? ` (ISO Zone ${zone})` : ""}`
+                            statusDot = (
+                              <span className="relative flex h-1.5 w-1.5 items-center justify-center shrink-0" title={rmsTooltip}>
+                                <span className="inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500/80 dark:bg-emerald-400/80" />
+                              </span>
+                            )
+                          }
 
-                            {/* RMS with Status Indicator */}
+                          return (
                             <div
-                              className="flex items-center justify-end gap-1 pr-1"
-                              title={rmsTooltip}
+                              key={cp.id}
+                              style={{
+                                position: "absolute",
+                                top: `${top}px`,
+                                left: 0,
+                                right: 0,
+                                height: `${height}px`,
+                              }}
+                              className={`transition-colors border-b border-border/40 overflow-hidden ${isSelected ? "bg-sky-500/10 dark:bg-white/5" : "hover:bg-muted/30"
+                                }`}
                             >
-                              {statusDot}
-                              <span
-                                className={`font-semibold ${isCritical
-                                  ? "text-rose-500 font-bold"
-                                  : isWarning
-                                    ? "text-amber-500 dark:text-amber-400"
-                                    : rmsVal != null
-                                      ? "text-foreground"
-                                      : "text-muted-foreground"
-                                  }`}
+                              {/* Table Row Main */}
+                              <div
+                                onClick={() => setActiveCheckpointId(cp.id)}
+                                className="grid grid-cols-[18px_1fr_1fr_34px_48px_18px] items-center px-1 py-1.5 cursor-pointer text-[11px] font-mono h-[30px]"
                               >
-                                {rmsVal != null ? rmsVal.toFixed(1) : "—"}
-                              </span>
-                            </div>
-
-                            {/* Expand Accordion Button */}
-                            <div className="flex items-center justify-center">
-                              <button
-                                type="button"
-                                onClick={(e) => toggleRowExpand(cp.id, e)}
-                                className={`p-0.5 rounded border border-border/70 hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer ${isExpanded ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/40" : ""
-                                  }`}
-                                title={isExpanded ? "Collapse KPI details" : "Expand KPI details"}
-                              >
-                                {isExpanded ? (
-                                  <ChevronUp className="h-2.5 w-2.5" />
-                                ) : (
-                                  <ChevronDown className="h-2.5 w-2.5" />
-                                )}
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Expandable Accordion KPI Details */}
-                          {isExpanded && (
-                            <div className="bg-muted/40 dark:bg-muted/20 border-t border-border/50 px-2.5 py-1.5 space-y-1.5 text-[10.5px] font-mono select-text">
-                              <div className="grid grid-cols-3 gap-1">
-                                <div>
-                                  <div className="text-[8px] uppercase tracking-wider text-muted-foreground font-sans font-bold truncate">
-                                    MEAN
-                                  </div>
-                                  <div className="font-semibold text-foreground truncate">
-                                    {cp.accel_rms != null
-                                      ? `${cp.accel_rms.toFixed(2)} g`
-                                      : cp.velocity_rms != null
-                                        ? `${cp.velocity_rms.toFixed(2)} mm/s`
-                                        : "—"}
-                                  </div>
+                                {/* Selection Checkbox */}
+                                <div className="flex items-center justify-center">
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={() => setActiveCheckpointId(cp.id)}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="h-3.5 w-3.5 rounded border-border text-sky-600 focus:ring-sky-500 cursor-pointer"
+                                  />
                                 </div>
-                                <div>
-                                  <div className="text-[8px] uppercase tracking-wider text-muted-foreground font-sans font-bold truncate">
-                                    PEAK
-                                  </div>
-                                  <div className="font-semibold text-foreground truncate">
-                                    {cp.accel_peak != null
-                                      ? `${cp.accel_peak.toFixed(2)} g`
-                                      : "—"}
-                                  </div>
+
+                                {/* Date */}
+                                <div className="font-semibold text-foreground flex items-center gap-1 truncate">
+                                  <span className="truncate">{dt.date}</span>
+                                  {cp.is_base && (
+                                    <span
+                                      className="inline-block h-1.5 w-1.5 rounded-full bg-rose-500 shrink-0"
+                                      title="Baseline Reference"
+                                    />
+                                  )}
                                 </div>
-                                <div>
-                                  <div className="text-[8px] uppercase tracking-wider text-muted-foreground font-sans font-bold truncate">
-                                    RIPPLE
-                                  </div>
-                                  <div className="font-semibold text-foreground truncate">
-                                    {cp.accel_p2p != null
-                                      ? `${cp.accel_p2p.toFixed(2)} g`
-                                      : "—"}
-                                  </div>
+
+                                {/* Time */}
+                                <div className="text-muted-foreground truncate">{dt.time}</div>
+
+                                {/* Tag (3 letters) */}
+                                <div className="flex items-center justify-center">
+                                  <span
+                                    className={`text-[7.5px] px-1 py-0.2 rounded border font-bold font-mono tracking-tight shrink-0 ${tagInfo.className}`}
+                                    title={tagInfo.title}
+                                  >
+                                    {tagInfo.tag}
+                                  </span>
+                                </div>
+
+                                {/* RMS with Status Indicator */}
+                                <div
+                                  className="flex items-center justify-end gap-1 pr-1"
+                                  title={rmsTooltip}
+                                >
+                                  {statusDot}
+                                  <span
+                                    className={`font-semibold ${isCritical
+                                      ? "text-rose-500 font-bold"
+                                      : isWarning
+                                        ? "text-amber-500 dark:text-amber-400"
+                                        : rmsVal != null
+                                          ? "text-foreground"
+                                          : "text-muted-foreground"
+                                      }`}
+                                  >
+                                    {rmsVal != null ? rmsVal.toFixed(1) : "—"}
+                                  </span>
+                                </div>
+
+                                {/* Expand Accordion Button */}
+                                <div className="flex items-center justify-center">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => toggleRowExpand(cp.id, e)}
+                                    className={`p-0.5 rounded border border-border/70 hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer ${isExpanded ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/40" : ""
+                                      }`}
+                                    title={isExpanded ? "Collapse KPI details" : "Expand KPI details"}
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronUp className="h-2.5 w-2.5" />
+                                    ) : (
+                                      <ChevronDown className="h-2.5 w-2.5" />
+                                    )}
+                                  </button>
                                 </div>
                               </div>
 
-                              <div className="border-t border-dashed border-border/60 pt-1 text-[9.5px] font-mono text-muted-foreground whitespace-nowrap overflow-hidden flex items-center justify-between">
-                                <div className="truncate">
-                                  <span className="text-muted-foreground">Window: </span>
-                                  <span className="text-foreground font-medium">
-                                    {formatTimestamp(cp.start).time} → {formatTimestamp(cp.end).time}
-                                  </span>
-                                </div>
-                                {cp.duration != null ? (
-                                  <span className="text-sky-500 font-semibold shrink-0 ml-1">
-                                    ({cp.duration.toFixed(1)}s)
-                                  </span>
-                                ) : null}
-                              </div>
+                              {/* Expandable Accordion KPI Details */}
+                              {isExpanded && (
+                                <div className="bg-muted/40 dark:bg-muted/20 border-t border-border/50 px-2.5 py-1.5 space-y-1.5 text-[10.5px] font-mono select-text">
+                                  <div className="grid grid-cols-3 gap-1">
+                                    <div>
+                                      <div className="text-[8px] uppercase tracking-wider text-muted-foreground font-sans font-bold truncate">
+                                        MEAN
+                                      </div>
+                                      <div className="font-semibold text-foreground truncate">
+                                        {cp.accel_rms != null
+                                          ? `${cp.accel_rms.toFixed(2)} g`
+                                          : cp.velocity_rms != null
+                                            ? `${cp.velocity_rms.toFixed(2)} mm/s`
+                                            : "—"}
+                                      </div>
+                                    </div>
+                                    <div>
+                                      <div className="text-[8px] uppercase tracking-wider text-muted-foreground font-sans font-bold truncate">
+                                        PEAK
+                                      </div>
+                                      <div className="font-semibold text-foreground truncate">
+                                        {cp.accel_peak != null
+                                          ? `${cp.accel_peak.toFixed(2)} g`
+                                          : "—"}
+                                      </div>
+                                    </div>
+                                    <div>
+                                      <div className="text-[8px] uppercase tracking-wider text-muted-foreground font-sans font-bold truncate">
+                                        RIPPLE
+                                      </div>
+                                      <div className="font-semibold text-foreground truncate">
+                                        {cp.accel_p2p != null
+                                          ? `${cp.accel_p2p.toFixed(2)} g`
+                                          : "—"}
+                                      </div>
+                                    </div>
+                                  </div>
 
-                              {cp.trigger_type && (
-                                <div className="border-t border-dashed border-border/60 pt-1 text-[9.5px] text-muted-foreground flex items-center justify-between">
-                                  <span>Trigger: <strong className="text-foreground uppercase">{cp.trigger_type}</strong></span>
-                                  {cp.trigger_details?.current_rms != null && (
-                                    <span className="text-emerald-500 font-medium">
-                                      I_rms: {cp.trigger_details.current_rms.toFixed(2)}A
-                                    </span>
+                                  <div className="border-t border-dashed border-border/60 pt-1 text-[9.5px] font-mono text-muted-foreground whitespace-nowrap overflow-hidden flex items-center justify-between">
+                                    <div className="truncate">
+                                      <span className="text-muted-foreground">Window: </span>
+                                      <span className="text-foreground font-medium">
+                                        {formatTimestamp(cp.start).time} → {formatTimestamp(cp.end).time}
+                                      </span>
+                                    </div>
+                                    {cp.duration != null ? (
+                                      <span className="text-sky-500 font-semibold shrink-0 ml-1">
+                                        ({cp.duration.toFixed(1)}s)
+                                      </span>
+                                    ) : null}
+                                  </div>
+
+                                  {cp.trigger_type && (
+                                    <div className="border-t border-dashed border-border/60 pt-1 text-[9.5px] text-muted-foreground flex items-center justify-between">
+                                      <span>Trigger: <strong className="text-foreground uppercase">{cp.trigger_type}</strong></span>
+                                      {cp.trigger_details?.current_rms != null && (
+                                        <span className="text-emerald-500 font-medium">
+                                          I_rms: {cp.trigger_details.current_rms.toFixed(2)}A
+                                        </span>
+                                      )}
+                                    </div>
                                   )}
                                 </div>
                               )}
                             </div>
-                          )}
-                        </div>
-                      )
-                    })}
+                          )
+                        })}
+                      </div>
+                    )}
                   </div>
-                )}
+                </div>
+              </>
+            ) : (
+              /* Live Stream Telemetry & Controls Panel */
+              <div className="flex-1 flex flex-col gap-2.5 overflow-y-auto min-h-0 pr-0.5 custom-scrollbar">
+                {/* Stream Status Banner */}
+                <div className="p-2.5 rounded-md border border-border/70 bg-card/60 flex flex-col gap-2 shrink-0">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="relative flex h-2.5 w-2.5 items-center justify-center">
+                        {!isLivePaused ? (
+                          <>
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                          </>
+                        ) : (
+                          <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500" />
+                        )}
+                      </span>
+                      <span className="text-[11px] font-bold font-mono uppercase tracking-wider text-foreground">
+                        {!isLivePaused ? "Streaming Active" : "Stream Frozen"}
+                      </span>
+                    </div>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase tracking-wider ${!isLivePaused
+                          ? "bg-emerald-500/15 text-emerald-500 border border-emerald-500/30"
+                          : "bg-amber-500/15 text-amber-500 border border-amber-500/30"
+                        }`}
+                    >
+                      {!isLivePaused ? "LIVE" : "PAUSED"}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 text-[10.5px] font-mono">
+                    <div className="bg-muted/30 border border-border/50 rounded px-2 py-1 flex flex-col">
+                      <span className="text-[9px] text-muted-foreground uppercase">Frame Rate</span>
+                      <span className="text-foreground font-semibold">
+                        {isLivePaused ? "0.0 FPS" : `${(liveStats.fps || 6.0).toFixed(1)} FPS`}
+                      </span>
+                    </div>
+                    <div className="bg-muted/30 border border-border/50 rounded px-2 py-1 flex flex-col">
+                      <span className="text-[9px] text-muted-foreground uppercase">Ring Buffer</span>
+                      <span className="text-foreground font-semibold">2.0s (Circular)</span>
+                    </div>
+                    <div className="bg-muted/30 border border-border/50 rounded px-2 py-1 flex flex-col">
+                      <span className="text-[9px] text-muted-foreground uppercase">Data Source</span>
+                      <span
+                        className="text-foreground font-semibold truncate"
+                        title={liveStats.isSimulated ? "Emulated DSP" : "Hardware Node"}
+                      >
+                        {liveStats.isSimulated ? "Emulated DSP" : "Hardware Node"}
+                      </span>
+                    </div>
+                    <div className="bg-muted/30 border border-border/50 rounded px-2 py-1 flex flex-col">
+                      <span className="text-[9px] text-muted-foreground uppercase">Ingested Pkts</span>
+                      <span className="text-foreground font-semibold">
+                        {liveStats.packets}
+                      </span>
+                    </div>
+                    <div className="bg-muted/30 border border-border/50 rounded px-2 py-1 flex flex-col">
+                      <span className="text-[9px] text-muted-foreground uppercase">Packet Loss</span>
+                      <span className={`font-semibold ${liveStats.droppedPackets === 0 ? "text-emerald-500" : "text-rose-500"}`}>
+                        {liveStats.droppedPackets === 0 ? "0 (100% Integrity)" : `${liveStats.droppedPackets} (${liveStats.packetLossPct.toFixed(1)}%)`}
+                      </span>
+                    </div>
+                  </div>
+
+                  {liveStatusMsg ? (
+                    <div className="px-2 py-1.5 rounded bg-sky-500/10 border border-sky-500/30 text-sky-300 text-[10px] font-mono flex items-center gap-2">
+                      <div className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-ping shrink-0" />
+                      <span className="truncate leading-tight">{liveStatusMsg}</span>
+                    </div>
+                  ) : null}
+                </div>
+
+                {/* Stream Interactive Controls */}
+                <div className="p-2.5 rounded-md border border-border/70 bg-card/60 flex flex-col gap-2 shrink-0">
+                  <span className="text-[10px] font-bold font-mono uppercase tracking-wider text-muted-foreground">
+                    Channel & Controls
+                  </span>
+
+                  {/* Axis Selector Buttons */}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono text-muted-foreground w-10 shrink-0">Axis:</span>
+                    <div className="grid grid-cols-3 gap-1 flex-1">
+                      {(["x", "y", "z"] as AxisType[]).map((ax) => (
+                        <Button
+                          key={ax}
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleChangeLiveAxis(ax)}
+                          className={`h-6 text-xs font-mono font-bold rounded cursor-pointer transition-all ${selectedAxis === ax
+                              ? "bg-sky-500/20 text-sky-400 border-sky-500/50 shadow-sm"
+                              : "hover:bg-muted/40 text-muted-foreground border-border/60"
+                            }`}
+                        >
+                          {ax.toUpperCase()}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Action Buttons: Pause/Resume + Snapshot */}
+                  <div className="grid grid-cols-2 gap-1.5 pt-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleTogglePauseLive}
+                      className={`h-7 px-2 text-[10px] font-semibold gap-1.5 rounded cursor-pointer transition-colors ${isLivePaused
+                          ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25"
+                          : "bg-amber-500/10 text-amber-400 border-amber-500/30 hover:bg-amber-500/20"
+                        }`}
+                      title={isLivePaused ? "Resume Live Stream" : "Pause / Freeze Frame"}
+                    >
+                      {isLivePaused ? (
+                        <>
+                          <Play className="h-3 w-3 fill-current" />
+                          <span>Resume</span>
+                        </>
+                      ) : (
+                        <>
+                          <Pause className="h-3 w-3 fill-current" />
+                          <span>Pause</span>
+                        </>
+                      )}
+                    </Button>
+
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleTakeSnapshot}
+                      disabled={isLivePaused}
+                      className="h-7 px-2 text-[10px] font-semibold gap-1.5 rounded cursor-pointer bg-muted/30 border-border/70 hover:bg-sky-500/15 hover:text-sky-400 hover:border-sky-500/40 text-foreground transition-colors disabled:opacity-50"
+                      title="Freeze current frame for detailed inspection"
+                    >
+                      <Camera className="h-3 w-3" />
+                      <span>Snapshot</span>
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Instantaneous Vibration Metrics Card */}
+                <div className="p-2.5 rounded-md border border-border/70 bg-card/60 flex flex-col gap-2 shrink-0">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold font-mono uppercase tracking-wider text-muted-foreground">
+                      Instantaneous Metrics
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded text-[9px] font-bold font-mono uppercase ${liveStats.iso_zone === "A"
+                          ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+                          : liveStats.iso_zone === "B"
+                            ? "bg-sky-500/15 text-sky-400 border border-sky-500/30"
+                            : liveStats.iso_zone === "C"
+                              ? "bg-amber-500/15 text-amber-400 border border-amber-500/30"
+                              : "bg-rose-500/15 text-rose-400 border border-rose-500/30"
+                        }`}
+                    >
+                      ISO: Zone {liveStats.iso_zone || "A"}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 text-xs font-mono">
+                    <div className="bg-muted/20 border border-border/40 rounded p-1.5 flex flex-col">
+                      <span className="text-[8.5px] text-muted-foreground uppercase">Accel RMS</span>
+                      <span className="text-foreground font-bold text-sm">
+                        {liveStats.accel_rms.toFixed(3)}{" "}
+                        <span className="text-[9px] text-muted-foreground font-normal">g</span>
+                      </span>
+                    </div>
+                    <div className="bg-muted/20 border border-border/40 rounded p-1.5 flex flex-col">
+                      <span className="text-[8.5px] text-muted-foreground uppercase">Velocity RMS</span>
+                      <span className="text-foreground font-bold text-sm">
+                        {liveStats.velocity_rms.toFixed(2)}{" "}
+                        <span className="text-[9px] text-muted-foreground font-normal">mm/s</span>
+                      </span>
+                    </div>
+                    <div className="bg-muted/20 border border-border/40 rounded p-1.5 flex flex-col">
+                      <span className="text-[8.5px] text-muted-foreground uppercase">Peak / P2P</span>
+                      <span className="text-foreground font-medium text-[11px]">
+                        {liveStats.accel_peak.toFixed(2)} / {liveStats.accel_p2p.toFixed(2)}{" "}
+                        <span className="text-[9px] text-muted-foreground">g</span>
+                      </span>
+                    </div>
+                    <div className="bg-muted/20 border border-border/40 rounded p-1.5 flex flex-col">
+                      <span className="text-[8.5px] text-muted-foreground uppercase">Crest Factor</span>
+                      <span className="text-foreground font-medium text-[11px]">
+                        {liveStats.crest_factor.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="col-span-2 bg-muted/20 border border-border/40 rounded p-1.5 flex items-center justify-between">
+                      <span className="text-[8.5px] text-muted-foreground uppercase">Dominant Freq</span>
+                      <span className="text-sky-400 font-bold text-xs">
+                        {liveStats.dominant_frequency_hz.toFixed(1)} Hz
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Zero-DB Write Notice Banner */}
+                <div className="p-2 rounded border border-sky-500/20 bg-sky-500/5 text-[10px] text-muted-foreground flex flex-col gap-1 shrink-0">
+                  <div className="flex items-center gap-1.5 text-sky-400 font-semibold font-mono text-[10px]">
+                    <Wifi className="h-3 w-3" />
+                    <span>Volatile Real-Time Stream</span>
+                  </div>
+                  <p className="leading-relaxed text-[9.5px]">
+                    No vibration frames or metrics are committed to the database while streaming. To save permanent records, exit live mode and use checkpoint triggers.
+                  </p>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
 
@@ -4484,12 +4935,28 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 {/* Error State */}
                 {error && (
                   <div className="absolute inset-0 bg-background/90 z-30 flex flex-col items-center justify-center gap-2 py-6 text-center max-w-md mx-auto">
-                    <AlertTriangle className="h-5 w-5 text-rose-500" />
+                    <AlertTriangle className={`h-5 w-5 ${error.includes("summary metrics") ? "text-amber-500" : "text-rose-500"}`} />
                     <span className="text-xs font-bold text-foreground">Spectrum Data Unavailable</span>
-                    <p className="text-[11px] text-muted-foreground">{error}</p>
-                    <Button variant="outline" size="sm" onClick={fetchData} className="mt-1 text-xs h-7 rounded">
-                      Retry Query
-                    </Button>
+                    <p className="text-[11px] text-muted-foreground px-4">{error}</p>
+                    {error.includes("summary metrics") ? (
+                      <Button
+                        variant="default"
+                        size="sm"
+                        onClick={() => {
+                          const latestWithWaveform = briefCheckpoints.find((b) => b.has_waveform !== false)
+                          if (latestWithWaveform) {
+                            setActiveCheckpointId(latestWithWaveform.id)
+                          }
+                        }}
+                        className="mt-1 text-xs h-7 rounded bg-sky-600 hover:bg-sky-500 text-white"
+                      >
+                        Switch to Latest Available Waveform
+                      </Button>
+                    ) : (
+                      <Button variant="outline" size="sm" onClick={fetchData} className="mt-1 text-xs h-7 rounded">
+                        Retry Query
+                      </Button>
+                    )}
                   </div>
                 )}
 

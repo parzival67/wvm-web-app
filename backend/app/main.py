@@ -18,7 +18,8 @@ from app.routers import (
     devices,
     vibration,
     timedomain,
-    state_nodes
+    state_nodes,
+    live_ws
 )
 from app.services.state_node_manager import get_state_node_manager
 
@@ -60,6 +61,13 @@ def startup_event():
         logger.info("Database schema initialized and columns verified.")
         # Eagerly initialize State Node MQTT manager
         get_state_node_manager()
+        # Eagerly initialize Device Scanner (listens to wvm/+/status heartbeats)
+        try:
+            from app.routers.devices import get_scanner
+            get_scanner()
+            logger.info("DeviceScanner initialized on startup.")
+        except Exception as err:
+            logger.warning(f"DeviceScanner startup init note: {err}")
     except Exception as e:
         logger.warning(f"Database schema initialization note: {e}")
 
@@ -86,6 +94,7 @@ app.include_router(devices.router)
 app.include_router(vibration.router)
 app.include_router(timedomain.router)
 app.include_router(state_nodes.router)
+app.include_router(live_ws.router)
 
 
 @app.get("/")
