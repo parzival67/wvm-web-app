@@ -12,6 +12,7 @@ import struct
 import asyncio
 import threading
 import queue
+import itertools
 from collections import deque
 from datetime import datetime, timezone
 from typing import Dict, Set, Optional, List, Any, Tuple
@@ -82,7 +83,7 @@ def detect_local_ip(target_ip: Optional[str] = None) -> str:
 
 def downsample_for_plot(tlist: np.ndarray, ylist: np.ndarray, budget: int = 1200) -> Tuple[List[float], List[float]]:
     """
-    Exact peak/valley min-max downsampling from wvm_t.py.
+    High-performance vectorized min-max peak/valley downsampling.
     Preserves true positive and negative peaks with their exact timestamps,
     guaranteeing strictly monotonically increasing time coordinates.
     """
@@ -92,41 +93,32 @@ def downsample_for_plot(tlist: np.ndarray, ylist: np.ndarray, budget: int = 1200
     if n <= budget or budget < 4:
         return t_arr.tolist(), y_arr.tolist()
 
-    num_bins = max(2, budget // 2)
-    t_splits = np.array_split(t_arr, num_bins)
-    y_splits = np.array_split(y_arr, num_bins)
+    num_buckets = max(2, budget // 2)
+    bucket_size = int(np.ceil(n / num_buckets))
+    pad_len = bucket_size * num_buckets - n
 
-    t_out = np.empty(num_bins * 2, dtype=np.float64)
-    y_out = np.empty(num_bins * 2, dtype=np.float64)
+    padded_y = np.pad(y_arr, (0, pad_len), mode='edge') if pad_len > 0 else y_arr
+    padded_t = np.pad(t_arr, (0, pad_len), mode='edge') if pad_len > 0 else t_arr
 
-    idx = 0
-    for t_s, y_s in zip(t_splits, y_splits):
-        bin_len = len(y_s)
-        if bin_len == 0:
-            continue
-        elif bin_len == 1:
-            t_out[idx] = t_s[0]
-            y_out[idx] = y_s[0]
-            idx += 1
-        else:
-            imin = int(np.argmin(y_s))
-            imax = int(np.argmax(y_s))
-            if imin == imax:
-                imin = 0
-                imax = bin_len - 1
-            if imin < imax:
-                t_out[idx] = t_s[imin]
-                y_out[idx] = y_s[imin]
-                t_out[idx + 1] = t_s[imax]
-                y_out[idx + 1] = y_s[imax]
-            else:
-                t_out[idx] = t_s[imax]
-                y_out[idx] = y_s[imax]
-                t_out[idx + 1] = t_s[imin]
-                y_out[idx + 1] = y_s[imin]
-            idx += 2
+    reshaped_y = padded_y.reshape(num_buckets, bucket_size)
+    argmins = np.argmin(reshaped_y, axis=1)
+    argmaxs = np.argmax(reshaped_y, axis=1)
 
-    return t_out[:idx].tolist(), y_out[:idx].tolist()
+    bucket_offsets = np.arange(num_buckets) * bucket_size
+    min_indices = bucket_offsets + argmins
+    max_indices = bucket_offsets + argmaxs
+
+    # Interleave preserving chronological sequence
+    first = np.where(min_indices < max_indices, min_indices, max_indices)
+    second = np.where(min_indices < max_indices, max_indices, min_indices)
+
+    combined = np.empty((num_buckets, 2), dtype=np.int64)
+    combined[:, 0] = first
+    combined[:, 1] = second
+    flat_indices = combined.ravel()
+    flat_indices = flat_indices[flat_indices < n]
+
+    return t_arr[flat_indices].tolist(), y_arr[flat_indices].tolist()
 
 
 def downsample_fft_peaks(freqs: np.ndarray, mags: np.ndarray, target_points: int = 1200) -> Tuple[List[float], List[float]]:
@@ -175,6 +167,8 @@ class LiveStreamSession:
         self.global_time = 0.0
         self.total_samples_ingested = 0
         self.sensitivity: float = DEFAULT_SENSITIVITY
+        self.first_hw_ts_us: Optional[int] = None
+        self.last_hw_ts_us: Optional[int] = None
         
         # Thread-safe queue between UDP receiver and processing thread
         self.data_queue = queue.Queue(maxsize=2048)
@@ -187,6 +181,11 @@ class LiveStreamSession:
         self.frame_count = 0
         self.node_ip: Optional[str] = None
         
+        # DSP / FFT Analysis parameters
+        self.fft_lines: int = 2500
+        self.window_function: str = "hann"
+        self.hp_cutoff: float = 2.0
+        
         # MQTT client dedicated for commands
         self.mqtt_client: Optional[mqtt.Client] = None
         self._init_mqtt()
@@ -196,6 +195,24 @@ class LiveStreamSession:
         self.proc_thread: Optional[threading.Thread] = None
         self.broadcast_thread: Optional[threading.Thread] = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None
+
+    def set_dsp_params(
+        self,
+        fft_lines: Optional[int] = None,
+        window: Optional[str] = None,
+        hp_cutoff: Optional[float] = None
+    ):
+        with self._lock:
+            if fft_lines is not None:
+                self.fft_lines = max(100, min(int(fft_lines), 32000))
+            if window is not None:
+                self.window_function = str(window).lower().strip()
+            if hp_cutoff is not None:
+                self.hp_cutoff = max(0.0, float(hp_cutoff))
+        logger.info(
+            f"[LiveStream #{self.device_id}] Updated DSP params: lines={self.fft_lines}, "
+            f"window={self.window_function}, hp_cutoff={self.hp_cutoff}"
+        )
 
     def _init_mqtt(self):
         try:
@@ -314,6 +331,8 @@ class LiveStreamSession:
                 self.t_data.clear()
                 self.sig_data.clear()
                 self.global_time = 0.0
+                self.first_hw_ts_us = None
+                self.last_hw_ts_us = None
             # Drain queue of old axis packets
             while not self.data_queue.empty():
                 try:
@@ -321,7 +340,22 @@ class LiveStreamSession:
                 except queue.Empty:
                     break
             self.send_command(f"SET_AXIS {clean}")
-            logger.info(f"[LiveStream #{self.device_id}] Switched live axis to {clean}")
+            time.sleep(0.05)
+            gateway_ip = detect_local_ip(self.node_ip)
+            self.send_command(f"START {gateway_ip}:{self.udp_port}")
+            logger.info(f"[LiveStream #{self.device_id}] Switched live axis to {clean} and re-dispatched START {gateway_ip}:{self.udp_port}")
+            self.broadcast_axis_change(clean)
+
+    def broadcast_axis_change(self, new_axis: str):
+        """Broadcasts active axis switch event to all connected WebSocket subscribers."""
+        if self.loop and self.subscribers:
+            msg = json.dumps({
+                "type": "live_axis_changed",
+                "axis": new_axis.lower(),
+                "device_id": self.device_id,
+                "master_id": self.master_id
+            })
+            asyncio.run_coroutine_threadsafe(self._dispatch_all(msg), self.loop)
 
     def _udp_receiver_loop(self):
         """Receives raw UDP packets, performs sequence tracking & reordering (from wvm_t.py)."""
@@ -361,8 +395,17 @@ class LiveStreamSession:
             seq = unpacked[0]
             raw_samples = unpacked[1:1025]
             fs_raw = unpacked[1025]
+            timestamp_us = unpacked[1026]
             axis_raw = unpacked[1027]
-            
+
+            if self.last_hw_ts_us is not None:
+                hw_delta_us = timestamp_us - self.last_hw_ts_us
+                if hw_delta_us > 55000:
+                    logger.warning(
+                        f"[LiveStream #{self.device_id}] Hardware timer gap: {hw_delta_us} us (expected ~38400 us)"
+                    )
+            self.last_hw_ts_us = timestamp_us
+
             # Constant sequence check bypass (from wvm_t.py)
             last_seqs.append(seq)
             if not seq_check_bypassed and len(last_seqs) == 5:
@@ -372,7 +415,7 @@ class LiveStreamSession:
 
             if seq_check_bypassed:
                 try:
-                    self.data_queue.put_nowait((raw_samples, fs_raw, seq, axis_raw))
+                    self.data_queue.put_nowait((raw_samples, fs_raw, seq, axis_raw, timestamp_us))
                 except queue.Full:
                     pass
                 continue
@@ -388,22 +431,22 @@ class LiveStreamSession:
 
             if diff == 0:
                 try:
-                    self.data_queue.put_nowait((raw_samples, fs_raw, seq, axis_raw))
+                    self.data_queue.put_nowait((raw_samples, fs_raw, seq, axis_raw, timestamp_us))
                 except queue.Full:
                     pass
                 expected_seq = (expected_seq + 1) & 0xFFFFFFFF
 
                 while expected_seq in reorder_buffer:
-                    r, fs, s, ax = reorder_buffer.pop(expected_seq)
+                    r, fs, s, ax, ts = reorder_buffer.pop(expected_seq)
                     try:
-                        self.data_queue.put_nowait((r, fs, s, ax))
+                        self.data_queue.put_nowait((r, fs, s, ax, ts))
                     except queue.Full:
                         pass
                     expected_seq = (expected_seq + 1) & 0xFFFFFFFF
 
             elif diff < 0x80000000:
                 if diff < 1000:
-                    reorder_buffer[seq] = (raw_samples, fs_raw, seq, axis_raw)
+                    reorder_buffer[seq] = (raw_samples, fs_raw, seq, axis_raw, timestamp_us)
                     if len(reorder_buffer) >= MAX_REORDER_BUF:
                         next_avail_seq = min(reorder_buffer.keys(), key=lambda k: (k - expected_seq) & 0xFFFFFFFF)
                         gap = (next_avail_seq - expected_seq) & 0xFFFFFFFF
@@ -414,16 +457,16 @@ class LiveStreamSession:
                         curr = expected_seq
                         while curr != next_avail_seq:
                             try:
-                                self.data_queue.put_nowait((None, None, curr, None))
+                                self.data_queue.put_nowait((None, None, curr, None, None))
                             except queue.Full:
                                 pass
                             curr = (curr + 1) & 0xFFFFFFFF
                         
                         expected_seq = next_avail_seq
                         while expected_seq in reorder_buffer:
-                            r, fs, s, ax = reorder_buffer.pop(expected_seq)
+                            r, fs, s, ax, ts = reorder_buffer.pop(expected_seq)
                             try:
-                                self.data_queue.put_nowait((r, fs, s, ax))
+                                self.data_queue.put_nowait((r, fs, s, ax, ts))
                             except queue.Full:
                                 pass
                             expected_seq = (expected_seq + 1) & 0xFFFFFFFF
@@ -455,13 +498,29 @@ class LiveStreamSession:
                 batch_time_base = self.global_time
                 current_axis = self.axis
 
-            for raw_samples, fs_raw, seq, axis_raw in items:
+            for item in items:
+                raw_samples = item[0]
+                fs_raw = item[1]
+                seq = item[2]
+                axis_raw = item[3]
+                timestamp_us = item[4] if len(item) > 4 else None
+
                 if raw_samples is None:
                     for i in range(B):
                         batch_times.append(batch_time_base + batch_sample_count * DT + i * DT)
                     batch_data.extend([0.0] * B)
                     batch_sample_count += B
                     continue
+
+                # Hardware clock drift synchronization
+                if timestamp_us is not None:
+                    if self.first_hw_ts_us is None:
+                        self.first_hw_ts_us = timestamp_us
+                    elif batch_sample_count == 0:
+                        hw_time_sec = (timestamp_us - self.first_hw_ts_us) / 1000000.0
+                        drift = hw_time_sec - batch_time_base
+                        if abs(drift) > 0.05:  # Resync if cumulative drift exceeds 50ms
+                            batch_time_base = hw_time_sec
 
                 if axis_raw in (ord('X'), ord('x')):
                     packet_axis_char = 'X'
@@ -494,7 +553,7 @@ class LiveStreamSession:
     def _compute_frame_payload(self) -> Optional[Dict[str, Any]]:
         """Computes instantaneous FFT, time-domain waveform, and ISO metrics from real samples."""
         now = time.time()
-        view_window = 1.0
+        view_window = 3.0
         req_samples = int(view_window * DEFAULT_SAMPLE_RATE)
         
         with self._lock:
@@ -513,8 +572,8 @@ class LiveStreamSession:
                 }
 
             avail = int(min(t_len, req_samples))
-            t_slice = np.array(list(self.t_data)[-avail:], dtype=np.float64)
-            samples_g = np.array(list(self.sig_data)[-avail:], dtype=np.float64)
+            t_slice = np.fromiter(itertools.islice(self.t_data, t_len - avail, t_len), dtype=np.float64, count=avail)
+            samples_g = np.fromiter(itertools.islice(self.sig_data, t_len - avail, t_len), dtype=np.float64, count=avail)
             n = len(samples_g)
 
         if n < 128:
@@ -533,11 +592,33 @@ class LiveStreamSession:
         velocity_rms = float(metrics.get("velocity_rms", 0.0))
         iso_zone = metrics.get("iso_zone", "A")
 
-        # 2. FFT Spectrum Computation with Hanning window
-        fft_n = min(n, 16384)
+        with self._lock:
+            cur_fft_lines = self.fft_lines
+            cur_window = self.window_function
+            cur_hp = self.hp_cutoff
+
+        # 2. FFT Spectrum Computation with configurable lines, windowing & HP cutoff
+        req_fft_samples = int(2 ** np.ceil(np.log2(max(2048, cur_fft_lines * 2))))
+        fft_n = min(n, min(65536, req_fft_samples))
         fft_sig = samples_g[-fft_n:]
         sig_centered = fft_sig - np.mean(fft_sig)
-        win = np.hanning(fft_n)
+
+        if cur_window == "hamming":
+            win = np.hamming(fft_n)
+        elif cur_window == "flattop":
+            a0, a1, a2, a3, a4 = 0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368
+            idx = np.arange(fft_n)
+            win = (a0 - a1 * np.cos(2 * np.pi * idx / (fft_n - 1))
+                      + a2 * np.cos(4 * np.pi * idx / (fft_n - 1))
+                      - a3 * np.cos(6 * np.pi * idx / (fft_n - 1))
+                      + a4 * np.cos(8 * np.pi * idx / (fft_n - 1)))
+        elif cur_window == "blackman":
+            win = np.blackman(fft_n)
+        elif cur_window == "rectangular":
+            win = np.ones(fft_n)
+        else:
+            win = np.hanning(fft_n)
+
         win_corr = float(np.sum(win) / fft_n) or 1.0
         x_win = sig_centered * win
 
@@ -547,17 +628,36 @@ class LiveStreamSession:
         if len(mag_g_peak) > 0:
             mag_g_peak[0] /= 2.0
 
-        target_fft_pts = 1200
+        if cur_hp > 0.0:
+            mag_g_peak[freqs_full < cur_hp] = 0.0
+
+        target_fft_pts = cur_fft_lines
         down_freqs, down_mags = downsample_fft_peaks(freqs_full, mag_g_peak, target_fft_pts)
 
-        valid_idx = np.where(freqs_full >= 5.0)[0]
+        # Extract top 3 distinct dominant harmonic peaks
+        valid_idx = np.where(freqs_full >= max(5.0, cur_hp))[0]
+        top_peaks = []
         if len(valid_idx) > 0:
-            peak_loc = valid_idx[np.argmax(mag_g_peak[valid_idx])]
-            dominant_freq = float(freqs_full[peak_loc])
-            dominant_amp = float(mag_g_peak[peak_loc])
-        else:
-            dominant_freq = 0.0
-            dominant_amp = 0.0
+            vf = freqs_full[valid_idx]
+            vm = mag_g_peak[valid_idx]
+            vm_copy = vm.copy()
+            exclude_bins = max(3, int(5.0 / (sample_rate / fft_n)))
+            for _ in range(10):
+                if len(vm_copy) == 0 or np.max(vm_copy) <= 0:
+                    break
+                best = int(np.argmax(vm_copy))
+                if vm_copy[best] <= 0:
+                    break
+                top_peaks.append({
+                    "freq": round(float(vf[best]), 1),
+                    "amp": round(float(vm[best]), 4)
+                })
+                low = max(0, best - exclude_bins)
+                high = min(len(vm_copy), best + exclude_bins + 1)
+                vm_copy[low:high] = 0.0
+
+        dominant_freq = top_peaks[0]["freq"] if top_peaks else 0.0
+        dominant_amp = top_peaks[0]["amp"] if top_peaks else 0.0
 
         # 3. Decimated Time Waveform with continuous monotonic timestamps (from wvm_t.py)
         down_t, down_vals = downsample_for_plot(t_slice, samples_g, budget=1200)
@@ -579,6 +679,7 @@ class LiveStreamSession:
                 "rms": accel_rms,
                 "dominant_frequency_hz": round(dominant_freq, 2),
                 "dominant_amplitude": dominant_amp,
+                "top_peaks": top_peaks,
                 "sampling_rate_hz": sample_rate,
                 "freq_min": 0.0,
                 "freq_max": round(float(sample_rate / 2.0), 1),
@@ -592,7 +693,7 @@ class LiveStreamSession:
                 "checkpoint_id": 0,
                 "axis": self.axis.lower(),
                 "point_count": len(y_vals),
-                "timestamps": [dt_iso] * len(y_vals),
+                "timestamps": [],
                 "values": y_vals,
                 "times": t_continuous,
                 "sample_rate": sample_rate,
@@ -616,7 +717,8 @@ class LiveStreamSession:
                 "kurtosis": kurtosis,
                 "iso_zone": iso_zone,
                 "dominant_frequency_hz": round(dominant_freq, 2),
-                "dominant_amplitude": dominant_amp
+                "dominant_amplitude": dominant_amp,
+                "top_peaks": top_peaks
             },
             "stats": {
                 "packets_received": self.packet_count,
@@ -689,6 +791,13 @@ class LiveStreamManager:
                     session.stop()
                     del self._sessions[key]
                     logger.info(f"[LiveStreamManager] Session for '{key}' closed cleanly.")
+
+    def is_streaming(self, device_id: str) -> bool:
+        """Returns True if the specified device is actively streaming in live mode with subscribers."""
+        key = device_id.strip()
+        with self._lock:
+            session = self._sessions.get(key)
+            return bool(session and not session.stop_event.is_set() and len(session.subscribers) > 0)
 
 
 live_stream_manager = LiveStreamManager()

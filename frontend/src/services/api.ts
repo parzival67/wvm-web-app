@@ -911,9 +911,19 @@ export const api = {
     return res.data
   },
 
-  getLiveWebSocketUrl: (masterId: number, axis: string = "z"): string => {
+  getLiveWebSocketUrl: (
+    masterId: number,
+    axis: string = "z",
+    fftLines?: number,
+    windowFunc?: string,
+    hpCutoff?: number
+  ): string => {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:"
-    return `${protocol}//${window.location.host}/api/ws/live/${masterId}?axis=${axis}`
+    const params = new URLSearchParams({ axis })
+    if (fftLines) params.set("fft_lines", String(fftLines))
+    if (windowFunc) params.set("window", windowFunc)
+    if (hpCutoff !== undefined) params.set("hp_cutoff", String(hpCutoff))
+    return `${protocol}//${window.location.host}/api/ws/live/${masterId}?${params.toString()}`
   },
 
   getLiveStreamStatus: async (masterId: number): Promise<any> => {

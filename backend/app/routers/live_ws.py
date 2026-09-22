@@ -18,17 +18,17 @@ from app.models.models import MasterTable as MasterTableModel
 router = APIRouter(prefix="/ws", tags=["live-stream"])
 
 
-def get_device_id_for_master(master_id: int) -> str:
+def get_device_id_for_master(master_id: int) -> Optional[str]:
     """Resolve physical ESP32 node device_id from master_table record."""
     db = SessionLocal()
     try:
         master = db.query(MasterTableModel).filter(MasterTableModel.id == master_id).first()
         if master and master.device_id and master.device_id.strip():
             return master.device_id.strip()
-        return "WVM_NODE_1CDBD4450F24"
+        return None
     except Exception as e:
         logger.warning(f"[WS Proxy #{master_id}] Error resolving device_id: {e}")
-        return "WVM_NODE_1CDBD4450F24"
+        return None
     finally:
         db.close()
 
@@ -37,7 +37,10 @@ def get_device_id_for_master(master_id: int) -> str:
 async def websocket_live_stream(
     websocket: WebSocket,
     master_id: int,
-    axis: str = Query("z", description="Measurement axis: x, y, or z")
+    axis: str = Query("z", description="Measurement axis: x, y, or z"),
+    fft_lines: Optional[int] = Query(None, description="Number of FFT spectral lines"),
+    window: Optional[str] = Query(None, description="FFT window function"),
+    hp_cutoff: Optional[float] = Query(None, description="High-pass filter cutoff Hz")
 ):
     """
     Transparent WebSocket bridge to the Edge Gateway Data Aggregator.
@@ -46,7 +49,26 @@ async def websocket_live_stream(
     """
     await websocket.accept()
     device_id = get_device_id_for_master(master_id)
-    upstream_url = f"{AGGREGATOR_WS_URL}/ws/live/{device_id}?axis={axis.lower()}"
+    if not device_id:
+        await websocket.send_json({
+            "type": "live_status",
+            "status": "node_not_configured",
+            "message": f"No vibration sensor node mapped to Measurement Point #{master_id}. Please assign a Device ID in Master Configuration.",
+            "device_id": None,
+            "master_id": master_id
+        })
+        await asyncio.sleep(1.0)
+        await websocket.close(code=1008, reason="No sensor node mapped")
+        return
+
+    q_parts = [f"axis={axis.lower()}"]
+    if fft_lines is not None:
+        q_parts.append(f"fft_lines={fft_lines}")
+    if window is not None:
+        q_parts.append(f"window={window}")
+    if hp_cutoff is not None:
+        q_parts.append(f"hp_cutoff={hp_cutoff}")
+    upstream_url = f"{AGGREGATOR_WS_URL}/ws/live/{device_id}?" + "&".join(q_parts)
     logger.info(f"[WS Live #{master_id}] Client connected. Bridging to Edge Aggregator: {upstream_url}")
 
     upstream_ws = None

@@ -1,7 +1,7 @@
 import time
 import json
 import asyncio
-from typing import Dict, Set
+from typing import Dict, Set, Optional
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 from loguru import logger
 
@@ -48,7 +48,10 @@ ws_manager = ConnectionManager()
 async def websocket_live_stream(
     websocket: WebSocket,
     device_id: str,
-    axis: str = Query("z", description="Measurement axis: x, y, or z")
+    axis: str = Query("z", description="Measurement axis: x, y, or z"),
+    fft_lines: Optional[int] = Query(None, description="Number of FFT spectral lines"),
+    window: Optional[str] = Query(None, description="FFT window function"),
+    hp_cutoff: Optional[float] = Query(None, description="High-pass filter cutoff Hz")
 ):
     """
     Real-time WebSocket feed for live FFT, spectrum, and time-domain waveform streaming.
@@ -60,8 +63,10 @@ async def websocket_live_stream(
     loop = asyncio.get_running_loop()
     clean_device_id = device_id.strip()
     session = live_stream_manager.get_or_create_session(device_id=clean_device_id, axis=axis, loop=loop)
+    if fft_lines is not None or window is not None or hp_cutoff is not None:
+        session.set_dsp_params(fft_lines=fft_lines, window=window, hp_cutoff=hp_cutoff)
     session.subscribers.add(websocket)
-    logger.info(f"[Edge WS Live #{clean_device_id}] Client connected. Streaming on axis {session.axis} (UDP Port: {session.udp_port})...")
+    logger.info(f"[Edge WS Live #{clean_device_id}] Client connected. Streaming on axis {session.axis} (UDP Port: {session.udp_port}, Lines: {session.fft_lines}, Window: {session.window_function})...")
 
     try:
         while True:
@@ -77,6 +82,12 @@ async def websocket_live_stream(
                     new_axis = cmd.get("axis", "z")
                     session.set_axis(new_axis)
                     logger.info(f"[Edge WS Live #{clean_device_id}] Switched live axis to {session.axis}")
+                elif action == "set_dsp_params":
+                    session.set_dsp_params(
+                        fft_lines=cmd.get("fft_lines"),
+                        window=cmd.get("window"),
+                        hp_cutoff=cmd.get("hp_cutoff")
+                    )
                 elif action == "pause":
                     session.paused = True
                 elif action == "resume":

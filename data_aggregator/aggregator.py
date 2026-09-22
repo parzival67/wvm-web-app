@@ -5,7 +5,8 @@ import struct
 import threading
 import json
 import zlib
-from datetime import datetime, timezone
+from collections import deque
+from datetime import datetime, timezone, timedelta
 from typing import Dict, List, Optional, Any
 import numpy as np
 import paho.mqtt.client as mqtt
@@ -49,9 +50,14 @@ FS_RANGES = {
 DEFAULT_SENSITIVITY = 0.000122  # ±4g
 SAMPLING_RATE = 26666.666
 
-# UDP packet layout: Seq (uint32), 1024 samples (int16), Count/Scale (uint16), Timestamp (uint64), Axis (uint8)
-PACKET_FORMAT = "<I1024hHQB"
-PACKET_SIZE = struct.calcsize(PACKET_FORMAT)  # 2063 bytes
+# UDP packet layouts:
+# Standard WVM node format: uint32 seq, 1024 int16 samples, uint16 count/scale, uint64 timestamp_us, uint8 axis = 2063 bytes
+PACKET_STRUCT_2063 = struct.Struct("<I1024hHQB")
+PACKET_SIZE_2063 = struct.calcsize("<I1024hHQB")
+
+# Legacy format: uint32 seq, 1024 int16 samples, uint8 fs_raw, uint64 timestamp_us, uint8 axis = 2060 bytes
+PACKET_STRUCT_2060 = struct.Struct("<I1024hBQB")
+PACKET_SIZE_2060 = struct.calcsize("<I1024hBQB")
 
 
 def detect_local_ip(target_ip: str) -> str:
@@ -99,6 +105,15 @@ class UDPStreamIngester:
         # Entire-burst accumulation buffer for whole-sample metric calculation
         self.session_samples: List[int] = []
         self.conn = None
+
+        # Sequence tracking, UDP packet reordering & gap preservation
+        self.expected_seq: Optional[int] = None
+        self.reorder_buffer: Dict[int, tuple] = {}
+        self.MAX_REORDER_BUF = 16
+        self.last_seqs = deque(maxlen=5)
+        self.seq_check_bypassed = False
+        self.last_hw_ts_us: Optional[int] = None
+        self.dropped_packet_count = 0
 
     def _is_conn_alive(self, conn) -> bool:
         """Verify that a PostgreSQL connection is open and responsive to queries."""
@@ -288,66 +303,145 @@ class UDPStreamIngester:
         # Pre-acquire healthy connection at the start of ingestion
         self.conn = self._acquire_healthy_connection()
 
-        unpack_fn = struct.Struct(PACKET_FORMAT).unpack
-        
+        def _append_packet(samples_to_add: List[int], ts_us: int):
+            if self.time_offset_us is None:
+                host_now_us = int(time.time() * 1000000.0)
+                self.time_offset_us = host_now_us - ts_us
+
+            packet_dt = datetime.fromtimestamp((self.time_offset_us + ts_us) / 1000000.0)
+            if self.second_start_time is None:
+                self.second_start_time = packet_dt
+
+            self.second_raw_int16.extend(samples_to_add)
+            self.session_samples.extend(samples_to_add)
+
+            while len(self.second_raw_int16) >= 26624:
+                block_data = self.second_raw_int16[:26624]
+                self.second_raw_int16 = self.second_raw_int16[26624:]
+                block_start = self.second_start_time
+
+                if self.second_raw_int16:
+                    self.second_start_time = block_start + timedelta(seconds=(26624.0 / SAMPLING_RATE))
+                else:
+                    self.second_start_time = None
+
+                self._flush_second_block(block_data, block_start, self.axis or 'Z', self.sensitivity)
+
         try:
             while not self.stop_event.is_set():
                 try:
-                    data, _ = self.sock.recvfrom(PACKET_SIZE + 100)
+                    data, _ = self.sock.recvfrom(4096)
                 except socket.timeout:
                     continue
                 except OSError:
                     break
 
-                if len(data) != PACKET_SIZE:
+                n_bytes = len(data)
+                if n_bytes == PACKET_SIZE_2063:
+                    unpacked = PACKET_STRUCT_2063.unpack(data)
+                elif n_bytes == PACKET_SIZE_2060:
+                    unpacked = PACKET_STRUCT_2060.unpack(data)
+                else:
                     continue
 
                 self.last_packet_time = time.time()
 
                 try:
-                    unpacked = unpack_fn(data)
                     seq = unpacked[0]
-                    raw_samples = unpacked[1:1025]
+                    raw_samples = list(unpacked[1:1025])
                     fs_raw = unpacked[1025]
                     timestamp_us = unpacked[1026]
                     axis_raw = unpacked[1027]
-                    
+
                     axis_char = chr(axis_raw) if axis_raw in (ord('X'), ord('Y'), ord('Z')) else 'Z'
                     self.axis = axis_char
-                    
+
                     fs_val = str(fs_raw)
                     if fs_val in FS_RANGES:
                         self.current_fs = fs_val
                         self.sensitivity = FS_RANGES[fs_val]
-                        
-                    if self.time_offset_us is None:
-                        host_now_us = int(time.time() * 1000000.0)
-                        self.time_offset_us = host_now_us - timestamp_us
-                        
-                    packet_dt = datetime.fromtimestamp((self.time_offset_us + timestamp_us) / 1000000.0)
-                    
-                    if self.second_start_time is None:
-                        self.second_start_time = packet_dt
-                        
-                    self.second_raw_int16.extend(raw_samples)
-                    self.session_samples.extend(raw_samples)
-                    
-                    # Accumulate 1 full second of samples (~26 packets)
-                    if len(self.second_raw_int16) >= 26624:
-                        block_data = list(self.second_raw_int16)
-                        block_start = self.second_start_time
-                        self.second_raw_int16.clear()
-                        self.second_start_time = None
-                        
-                        self._flush_second_block(block_data, block_start, self.axis, self.sensitivity)
+
+                    # Hardware timestamp delta check (~38400 us for 1024 samples at 26666.67 Hz)
+                    if self.last_hw_ts_us is not None:
+                        hw_delta_us = timestamp_us - self.last_hw_ts_us
+                        if hw_delta_us > 55000:
+                            logger.warning(
+                                f"[{self.device_name}] Hardware timer gap detected: {hw_delta_us} us (expected ~38400 us)"
+                            )
+                    self.last_hw_ts_us = timestamp_us
+
+                    # Constant sequence check bypass (e.g. test nodes or mock telemetry)
+                    self.last_seqs.append(seq)
+                    if not self.seq_check_bypassed and len(self.last_seqs) == 5:
+                        if len(set(self.last_seqs)) == 1:
+                            self.seq_check_bypassed = True
+                            logger.info(f"[{self.device_name}] Constant sequence number ({seq}) detected. Bypassing sequence validation.")
+
+                    if self.seq_check_bypassed:
+                        _append_packet(raw_samples, timestamp_us)
+                        continue
+
+                    if self.expected_seq is None:
+                        self.expected_seq = seq
+
+                    diff = (seq - self.expected_seq) & 0xFFFFFFFF
+                    if diff > 5000 and ((self.expected_seq - seq) & 0xFFFFFFFF) > 5000:
+                        # Large sequence jump (e.g. reboot or restart)
+                        logger.info(f"[{self.device_name}] Sequence jump detected ({self.expected_seq} -> {seq}). Resetting sequence tracking.")
+                        self.reorder_buffer.clear()
+                        self.expected_seq = seq
+                        diff = 0
+
+                    if diff == 0:
+                        _append_packet(raw_samples, timestamp_us)
+                        self.expected_seq = (self.expected_seq + 1) & 0xFFFFFFFF
+
+                        while self.expected_seq in self.reorder_buffer:
+                            r_samples, r_ts = self.reorder_buffer.pop(self.expected_seq)
+                            _append_packet(r_samples, r_ts)
+                            self.expected_seq = (self.expected_seq + 1) & 0xFFFFFFFF
+
+                    elif diff < 0x80000000:
+                        if diff < 1000:
+                            self.reorder_buffer[seq] = (raw_samples, timestamp_us)
+                            if len(self.reorder_buffer) >= self.MAX_REORDER_BUF:
+                                next_avail_seq = min(
+                                    self.reorder_buffer.keys(),
+                                    key=lambda k: (k - self.expected_seq) & 0xFFFFFFFF
+                                )
+                                gap = (next_avail_seq - self.expected_seq) & 0xFFFFFFFF
+                                self.dropped_packet_count += gap
+                                logger.warning(
+                                    f"[{self.device_name}] Telemetry packet gap: dropped {gap} packets between seq {self.expected_seq} and {next_avail_seq}. Padding time base with zeros."
+                                )
+
+                                # Zero-pad each missing packet to preserve physical timeline and avoid phase jump
+                                curr_missing = self.expected_seq
+                                while curr_missing != next_avail_seq:
+                                    missing_ts = (self.last_hw_ts_us or timestamp_us) + 38400
+                                    _append_packet([0] * 1024, missing_ts)
+                                    curr_missing = (curr_missing + 1) & 0xFFFFFFFF
+
+                                self.expected_seq = next_avail_seq
+                                while self.expected_seq in self.reorder_buffer:
+                                    r_samples, r_ts = self.reorder_buffer.pop(self.expected_seq)
+                                    _append_packet(r_samples, r_ts)
+                                    self.expected_seq = (self.expected_seq + 1) & 0xFFFFFFFF
 
                 except Exception as e:
                     logger.error(f"[{self.device_name}] Packet unpack error: {e}")
-                    
+
+            # Drain any remaining out-of-order packets buffered in reorder_buffer
+            if self.reorder_buffer:
+                sorted_seqs = sorted(self.reorder_buffer.keys(), key=lambda k: (k - (self.expected_seq or 0)) & 0xFFFFFFFF)
+                for s in sorted_seqs:
+                    r_samples, r_ts = self.reorder_buffer.pop(s)
+                    _append_packet(r_samples, r_ts)
+
             if self.second_raw_int16 and self.second_start_time:
                 if len(self.second_raw_int16) >= 13000:
                     self._flush_second_block(self.second_raw_int16, self.second_start_time, self.axis or 'Z', self.sensitivity)
-                
+
         finally:
             if self.conn:
                 self._release_conn(self.conn, close=False)
@@ -527,6 +621,15 @@ class VibrationDataAggregator:
             duration_sec = self.duration_sec
         if axis is None:
             axis = self.axis
+
+        # Protect active Live streaming sessions from scheduler command collisions
+        try:
+            from services.live_stream import live_stream_manager
+            if live_stream_manager.is_streaming(device_id):
+                logger.info(f"[SCHEDULER] Node '{device_id}' is actively streaming in LIVE mode. Deferring scheduled burst to preserve live session.")
+                return
+        except Exception:
+            pass
 
         gateway_ip = detect_local_ip(ip)
         logger.info(f"[SCHEDULER] Triggering {duration_sec}s burst on '{device_id}' (Axis: {axis}, Port: {gateway_ip}:{port})...")
@@ -907,6 +1010,13 @@ class VibrationDataAggregator:
                                 # Condition met! Check if vibration sensor is already streaming
                                 with self.streams_lock:
                                     is_streaming = vibration_dev_id in self.active_streams
+
+                                try:
+                                    from services.live_stream import live_stream_manager
+                                    if live_stream_manager.is_streaming(vibration_dev_id):
+                                        is_streaming = True
+                                except Exception:
+                                    pass
 
                                 # Check if node is online
                                 dev_info = None
