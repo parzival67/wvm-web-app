@@ -126,7 +126,7 @@ const BEARING_DEFECT_THEMES = {
 const THEME = {
   accent: "#38bdf8", // Refined Ice Cyan (Luminous, crisp, eliminates dark-mode blue clutter)
   accentLight: "#0284c7", // Precision Cerulean for light mode
-  baseline: "#f43f5e", // Rose-500 (Subdued Baseline Reference)
+  baseline: "rgba(239, 68, 68, 0.45)", // Light-red, semi-transparent baseline (background reference)
   dominant: "#f59e0b", // Amber-500 for Dominant Frequency / Harmonic Cursors (1X..10X)
 }
 
@@ -896,40 +896,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           return null
         })
 
-      let baseFftReq = Promise.resolve<FftPlotResponse | null>(null)
-      let baseTimeReq = Promise.resolve<TimeDomainPlotResponse | null>(null)
-
-      if (showBaseline && selectedMasterId) {
-        setBaseLoading(true)
-        baseFftReq = api
-          .getRecentBaseFftPlot(
-            selectedMasterId,
-            selectedAxis,
-            fftLines,
-            0,
-            10000,
-            selectedUnit,
-            windowFunction,
-            hpCutoffFreq,
-            "linear"
-          )
-          .catch(() => null)
-        baseTimeReq = api
-          .getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 3000)
-          .catch(() => null)
-      }
-
-      const [fftRes, timeRes, baseFftRes, baseTimeRes] = await Promise.all([
+      const [fftRes, timeRes] = await Promise.all([
         fftReq,
         timeReq,
-        baseFftReq,
-        baseTimeReq,
       ])
 
       setFftData(fftRes)
       setTimeData(timeRes)
-      setBaseFftData(baseFftRes)
-      setBaseTimeData(baseTimeRes)
 
       if (!fftRes && !timeRes) {
         const currentCp = checkpoints.find((c) => c.id === activeCheckpointId)
@@ -974,13 +947,74 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       setError(err?.response?.data?.detail || err?.message || "Failed to load vibration telemetry")
     } finally {
       setLoading(false)
-      setBaseLoading(false)
     }
-  }, [isLive, activeCheckpointId, selectedAxis, selectedUnit, mode, showBaseline, selectedMasterId, fftLines, windowFunction, hpCutoffFreq])
+  }, [isLive, activeCheckpointId, selectedAxis, selectedUnit, mode, selectedMasterId, fftLines, windowFunction, hpCutoffFreq])
 
   useEffect(() => {
     fetchData()
   }, [fetchData])
+
+  // Dedicated Baseline Data Fetcher (Operates in BOTH Offline and Live Stream modes)
+  useEffect(() => {
+    if (!showBaseline || !selectedMasterId) {
+      if (!showBaseline) {
+        setBaseFftData(null)
+        setBaseTimeData(null)
+      }
+      setBaseLoading(false)
+      return
+    }
+
+    let isMounted = true
+    setBaseLoading(true)
+
+    Promise.all([
+      api
+        .getRecentBaseFftPlot(
+          selectedMasterId,
+          selectedAxis,
+          fftLines,
+          0,
+          10000,
+          selectedUnit,
+          windowFunction,
+          hpCutoffFreq,
+          "linear",
+          spectrumType
+        )
+        .catch((err) => {
+          console.warn("Baseline FFT fetch error/warning:", err)
+          return null
+        }),
+      api
+        .getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 3000)
+        .catch((err) => {
+          console.warn("Baseline Time fetch error/warning:", err)
+          return null
+        }),
+    ]).then(([baseFftRes, baseTimeRes]) => {
+      if (!isMounted) return
+      setBaseFftData(baseFftRes)
+      setBaseTimeData(baseTimeRes)
+      setBaseLoading(false)
+    }).catch(() => {
+      if (!isMounted) return
+      setBaseLoading(false)
+    })
+
+    return () => {
+      isMounted = false
+    }
+  }, [
+    showBaseline,
+    selectedMasterId,
+    selectedAxis,
+    selectedUnit,
+    fftLines,
+    windowFunction,
+    hpCutoffFreq,
+    spectrumType,
+  ])
 
   // Live Streaming Lifecycle Effect with Auto-Reconnect and Axis Sync
   useEffect(() => {
@@ -1487,6 +1521,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           return yScaleType === "log" ? (bVal > 0 ? bVal : 1e-10) : bVal
         })
         seriesArrays.push(yBaseVals)
+      } else if (showBaseline) {
+        // Safe null placeholder so uPlot series count matches data series count when baseline is loading/absent
+        seriesArrays.push(new Array(xVals.length).fill(null))
       }
 
       const unitSuffix = spectrumType === "psd"
@@ -1510,11 +1547,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
       const xVals = timeSecs
       const yVals = timeData.values
-      const seriesArrays: number[][] = [xVals, yVals]
+      const seriesArrays: (number | null)[][] = [xVals, yVals]
 
       if (showBaseline && baseTimeData && baseTimeData.values.length > 0) {
         const yBaseVals = timeSecs.map((_, i) => baseTimeData.values[i] ?? 0)
         seriesArrays.push(yBaseVals)
+      } else if (showBaseline) {
+        // Safe null placeholder for time series when baseline is loading/absent
+        seriesArrays.push(new Array(xVals.length).fill(null))
       }
 
       return {
@@ -1706,8 +1746,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     const yBase = showBaseline ? chartSeriesData.series[2] : null
 
     for (let i = 0; i < xVals.length; i++) {
-      const row = [xVals[i].toFixed(4), yVals[i].toFixed(6)]
-      if (yBase) row.push(yBase[i].toFixed(6))
+      const x = xVals[i]
+      const y = yVals[i]
+      const row = [x != null ? x.toFixed(4) : "", y != null ? y.toFixed(6) : ""]
+      if (yBase) {
+        const yb = yBase[i]
+        row.push(yb != null ? yb.toFixed(6) : "")
+      }
       rows.push(row.join(","))
     }
 
@@ -2627,8 +2672,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             {
               label: spectrumType === "psd" ? "Baseline PSD" : "Baseline Reference",
               stroke: THEME.baseline,
-              width: 0.85,
-              dash: [4, 3],
+              width: 0.6,
             },
           ]
           : []),
@@ -2711,9 +2755,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       },
     }
 
-    const initData = (chartSeriesData?.series && chartSeriesData.series.length > 0)
+    let initData = (chartSeriesData?.series && chartSeriesData.series.length > 0)
       ? chartSeriesData.series
       : showBaseline ? [[], [], []] : [[], []]
+
+    if (showBaseline && initData.length === 2) {
+      initData = [initData[0], initData[1], new Array(initData[0]?.length || 0).fill(null)]
+    }
 
     if (chartContainerRef.current) {
       chartContainerRef.current.innerHTML = ""
@@ -2788,12 +2836,17 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       }
     }
 
-    u.setData(chartSeriesData.series as any, false)
+    let sData = chartSeriesData.series
+    if (showBaseline && sData.length === 2) {
+      sData = [sData[0], sData[1], new Array(sData[0]?.length || 0).fill(null)]
+    }
+
+    u.setData(sData as any, false)
     if (sliderMaxRef.current > sliderMinRef.current) {
       u.setScale("x", { min: sliderMinRef.current, max: sliderMaxRef.current })
     }
     u.redraw()
-  }, [chartSeriesData])
+  }, [chartSeriesData, showBaseline])
 
   // In-Place X Scale Update Effect (Range Slider / Zoom Presets)
   useEffect(() => {
@@ -3383,8 +3436,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             {
               label: "Baseline Reference",
               stroke: THEME.baseline,
-              width: 0.85,
-              dash: [4, 3],
+              width: 0.6,
             },
           ]
           : []),
@@ -3423,9 +3475,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     }
 
     const currentData = timeSeriesChartDataRef.current
-    const initTimeData = (currentData?.series && currentData.series.length > 0 && currentData.series[0]?.length > 0)
+    let initTimeData = (currentData?.series && currentData.series.length > 0 && currentData.series[0]?.length > 0)
       ? currentData.series
       : showBaseline ? [[], [], []] : [[], []]
+
+    if (showBaseline && initTimeData.length === 2) {
+      initTimeData = [initTimeData[0], initTimeData[1], new Array(initTimeData[0]?.length || 0).fill(null)]
+    }
 
     if (timeChartContainerRef.current) {
       timeChartContainerRef.current.innerHTML = ""
@@ -3477,7 +3533,11 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         timeUplotInstanceRef.current.setSize({ width: w, height: h })
         const curData = timeSeriesChartDataRef.current
         if (curData?.series && curData.series[0]?.length > 0) {
-          timeUplotInstanceRef.current.setData(curData.series as any, true)
+          let sData = curData.series
+          if (showBaseline && sData.length === 2) {
+            sData = [sData[0], sData[1], new Array(sData[0]?.length || 0).fill(null)]
+          }
+          timeUplotInstanceRef.current.setData(sData as any, true)
           if (timeZoomRangeRef.current != null) {
             timeUplotInstanceRef.current.setScale("x", {
               min: timeZoomRangeRef.current.min,
@@ -3560,7 +3620,11 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     }
 
     // Load data array in-place
-    u.setData(timeSeriesChartData.series as any, true)
+    let sData = timeSeriesChartData.series
+    if (showBaseline && sData.length === 2) {
+      sData = [sData[0], sData[1], new Array(sData[0]?.length || 0).fill(null)]
+    }
+    u.setData(sData as any, true)
 
     // Explicitly update X scale to data bounds if not in active manual zoom
     if (timeZoomRange != null) {
@@ -5273,11 +5337,20 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                           ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
                           : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
                           }`}
-                        title="Toggle Baseline Reference Spectrum Overlay"
+                        title={
+                          showBaseline && !baseLoading && !baseFftData
+                            ? "No baseline capture found for this measurement point. Set a checkpoint as baseline in the left panel to compare."
+                            : "Toggle Baseline Reference Spectrum Overlay"
+                        }
                       >
                         <Activity className="h-3 w-3" />
                         <span>Baseline</span>
                         {baseLoading && <RefreshCw className="h-2.5 w-2.5 animate-spin ml-0.5" />}
+                        {showBaseline && !baseLoading && !baseFftData && (
+                          <span className="text-[9px] text-amber-500/90 font-normal ml-0.5">
+                            (None)
+                          </span>
+                        )}
                       </button>
                     </div>
                   </div>
