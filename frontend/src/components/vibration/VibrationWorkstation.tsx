@@ -320,7 +320,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const [showBaseline, setShowBaseline] = useState<boolean>(false)
   const [showDefects, setShowDefects] = useState<boolean>(false)
   const [showDominant, setShowDominant] = useState<boolean>(false)
-  const [showPeaks, setShowPeaks] = useState<boolean>(true)
+  const [showPeaks, setShowPeaks] = useState<boolean>(false)
   const [showTimeSeries, setShowTimeSeries] = useState<boolean>(true)
   const [showKpiBanner, setShowKpiBanner] = useState<boolean>(false)
   const [isSettingBase, setIsSettingBase] = useState<boolean>(false)
@@ -492,7 +492,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   }>({
     showDominant,
     showDefects,
-    showPeaks: true,
+    showPeaks: false,
     activeTopPeaks: [],
     dominantPeaksCount: 3,
     dominantFreq: 0,
