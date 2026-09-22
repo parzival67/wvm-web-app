@@ -30,6 +30,7 @@ import {
   Wifi,
   Camera,
   X,
+  Crosshair,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -319,6 +320,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const [showBaseline, setShowBaseline] = useState<boolean>(false)
   const [showDefects, setShowDefects] = useState<boolean>(false)
   const [showDominant, setShowDominant] = useState<boolean>(false)
+  const [showPeaks, setShowPeaks] = useState<boolean>(true)
   const [showTimeSeries, setShowTimeSeries] = useState<boolean>(true)
   const [showKpiBanner, setShowKpiBanner] = useState<boolean>(false)
   const [isSettingBase, setIsSettingBase] = useState<boolean>(false)
@@ -475,6 +477,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const annotationsStateRef = useRef<{
     showDominant: boolean
     showDefects: boolean
+    showPeaks: boolean
+    activeTopPeaks: Array<{ freq: number; amp: number }>
+    dominantPeaksCount: number
+    dominantFreq: number
     currentDefectFreqs: any
     faultBPFO: boolean
     faultBPFI: boolean
@@ -486,6 +492,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   }>({
     showDominant,
     showDefects,
+    showPeaks: true,
+    activeTopPeaks: [],
+    dominantPeaksCount: 3,
+    dominantFreq: 0,
     currentDefectFreqs: null,
     faultBPFO,
     faultBPFI,
@@ -1516,6 +1526,49 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     }
   }, [mode, fftData, baseFftData, timeData, baseTimeData, showBaseline, selectedUnit, yScaleType, xScaleType, spectrumType])
 
+  // Active Top Peaks for Dominant Peak Markers (Live Stream & Offline Checkpoint Mode)
+  const activeTopPeaks = useMemo(() => {
+    const maxCount = Math.min(10, Math.max(1, dominantPeaksCount))
+    if (isLive) {
+      if (liveStats.top_peaks && liveStats.top_peaks.length > 0) {
+        return liveStats.top_peaks.slice(0, maxCount)
+      }
+      if (liveStats.dominant_frequency_hz > 0) {
+        return [{ freq: liveStats.dominant_frequency_hz, amp: 0 }]
+      }
+      return []
+    }
+
+    // Offline Mode: extract local peaks from chartSeriesData
+    if (!chartSeriesData || !chartSeriesData.x || chartSeriesData.x.length === 0) return []
+    const xs = chartSeriesData.x
+    const ys = chartSeriesData.y
+    const minFreq = Math.max(hpCutoffFreq, 1.0)
+
+    const candidates: Array<{ freq: number; amp: number }> = []
+    for (let i = 2; i < xs.length - 2; i++) {
+      const f = xs[i]
+      if (f < minFreq) continue
+      const y = ys[i]
+      if (y > ys[i - 1] && y > ys[i + 1] && y > ys[i - 2] && y > ys[i + 2]) {
+        candidates.push({ freq: f, amp: y })
+      }
+    }
+
+    candidates.sort((a, b) => b.amp - a.amp)
+
+    const selected: Array<{ freq: number; amp: number }> = []
+    for (const c of candidates) {
+      if (selected.length >= maxCount) break
+      const tooClose = selected.some((s) => Math.abs(s.freq - c.freq) < 5.0)
+      if (!tooClose) {
+        selected.push(c)
+      }
+    }
+
+    return selected
+  }, [isLive, liveStats.top_peaks, liveStats.dominant_frequency_hz, chartSeriesData, hpCutoffFreq, dominantPeaksCount])
+
   // Dedicated Time Series Waveform Chart Data for Bottom Viewport
   const timeSeriesChartData = useMemo(() => {
     if (!timeData || !timeData.values || timeData.values.length === 0) return null
@@ -2148,38 +2201,188 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             if (!ctx) return
 
             const st = annotationsStateRef.current
-            // 1. Dominant Frequency & Harmonic Cursors (1X .. 10X)
-            if (st.showDominant && st.fftData?.dominant_frequency_hz && (st.mode === "fft" || st.mode === "defects")) {
-              const domFreq = st.fftData.dominant_frequency_hz
+
+            // 1. Dominant Peak Markers (Cross marks '×' on curve apex with #1, #2... rank badges)
+            if (
+              st.showPeaks &&
+              (st.mode === "fft" || st.mode === "defects") &&
+              st.activeTopPeaks &&
+              st.activeTopPeaks.length > 0
+            ) {
+              const xData = u.data[0] as number[] | undefined
+              const yData = u.data[1] as number[] | undefined
+
+              if (xData && yData && xData.length > 0) {
+                const peaksToPlot = st.activeTopPeaks.slice(
+                  0,
+                  Math.min(10, Math.max(1, st.dominantPeaksCount))
+                )
+
+                peaksToPlot.forEach((peak, idx) => {
+                  if (peak.freq == null || isNaN(peak.freq)) return
+
+                  // Find closest index in uPlot xData to guarantee mathematical apex precision on the curve
+                  let low = 0
+                  let high = xData.length - 1
+                  while (low <= high) {
+                    const mid = (low + high) >> 1
+                    if (xData[mid] < peak.freq) {
+                      low = mid + 1
+                    } else {
+                      high = mid - 1
+                    }
+                  }
+                  let bestIdx = Math.max(0, Math.min(xData.length - 1, low))
+                  if (
+                    bestIdx > 0 &&
+                    Math.abs(xData[bestIdx - 1] - peak.freq) < Math.abs(xData[bestIdx] - peak.freq)
+                  ) {
+                    bestIdx = bestIdx - 1
+                  }
+                  if (
+                    bestIdx < xData.length - 1 &&
+                    Math.abs(xData[bestIdx + 1] - peak.freq) < Math.abs(xData[bestIdx] - peak.freq)
+                  ) {
+                    bestIdx = bestIdx + 1
+                  }
+
+                  const curveX = xData[bestIdx]
+                  const curveY = yData[bestIdx]
+                  if (curveY == null || isNaN(curveY)) return
+
+                  const xPos = u.valToPos(curveX, "x", true)
+                  const yPos = u.valToPos(curveY, "y", true)
+
+                  // Draw only if within chart bounding box
+                  if (
+                    xPos >= u.bbox.left &&
+                    xPos <= u.bbox.left + u.bbox.width &&
+                    yPos >= u.bbox.top &&
+                    yPos <= u.bbox.top + u.bbox.height
+                  ) {
+                    ctx.save()
+
+                    // Minimal, clean cross mark '×' at apex: white in dark mode, dark slate in light mode
+                    const strokeColor = isDark ? "#ffffff" : "#0f172a"
+                    const shadowColor = isDark ? "rgba(0, 0, 0, 0.75)" : "rgba(255, 255, 255, 0.85)"
+                    const arm = 3.5
+
+                    // High-contrast outline so white mark pops over any colored spectrum trace
+                    ctx.beginPath()
+                    ctx.strokeStyle = shadowColor
+                    ctx.lineWidth = 2.6
+                    ctx.lineCap = "round"
+                    ctx.moveTo(xPos - arm, yPos - arm)
+                    ctx.lineTo(xPos + arm, yPos + arm)
+                    ctx.moveTo(xPos + arm, yPos - arm)
+                    ctx.lineTo(xPos - arm, yPos + arm)
+                    ctx.stroke()
+
+                    // Crisp foreground cross
+                    ctx.beginPath()
+                    ctx.strokeStyle = strokeColor
+                    ctx.lineWidth = 1.4
+                    ctx.lineCap = "round"
+                    ctx.moveTo(xPos - arm, yPos - arm)
+                    ctx.lineTo(xPos + arm, yPos + arm)
+                    ctx.moveTo(xPos + arm, yPos - arm)
+                    ctx.lineTo(xPos - arm, yPos + arm)
+                    ctx.stroke()
+
+                    ctx.restore()
+                  }
+                })
+              }
+            }
+
+            // 2. Dominant Frequency & Harmonic Cursors (1X .. 10X) - Sleek & High Density
+            const domFreq =
+              st.dominantFreq || st.fftData?.dominant_frequency_hz || 0
+            if (
+              st.showDominant &&
+              domFreq > 0 &&
+              (st.mode === "fft" || st.mode === "defects")
+            ) {
               const maxOrder = Math.max(1, Math.min(10, st.harmonicOrdersCount))
               for (let order = 1; order <= maxOrder; order++) {
                 const hFreq = domFreq * order
                 const xPos = u.valToPos(hFreq, "x", true)
                 if (xPos >= u.bbox.left && xPos <= u.bbox.left + u.bbox.width) {
                   ctx.save()
+
+                  // Clean dashed guideline
                   ctx.beginPath()
-                  ctx.setLineDash(order === 1 ? [4, 4] : [2, 3])
-                  ctx.strokeStyle = order === 1 ? (isDark ? THEME.dominant : "#d97706") : (isDark ? "rgba(245, 158, 11, 0.45)" : "rgba(217, 119, 6, 0.45)")
-                  ctx.lineWidth = order === 1 ? 1.3 : 0.8
+                  ctx.setLineDash(order === 1 ? [4, 3] : [2, 3])
+                  ctx.strokeStyle =
+                    order === 1
+                      ? isDark
+                        ? "rgba(245, 158, 11, 0.75)"
+                        : "rgba(217, 119, 6, 0.75)"
+                      : isDark
+                      ? "rgba(245, 158, 11, 0.3)"
+                      : "rgba(217, 119, 6, 0.3)"
+                  ctx.lineWidth = order === 1 ? 1.0 : 0.7
                   ctx.moveTo(xPos, u.bbox.top)
                   ctx.lineTo(xPos, u.bbox.top + u.bbox.height)
                   ctx.stroke()
 
-                  ctx.fillStyle = order === 1 ? (isDark ? THEME.dominant : "#d97706") : (isDark ? "rgba(245, 158, 11, 0.85)" : "rgba(217, 119, 6, 0.85)")
-                  ctx.font = order === 1 ? "600 9px 'Noto Sans Mono', monospace" : "500 8.5px 'Noto Sans Mono', monospace"
-                  ctx.textAlign = "left"
-                  ctx.fillText(
-                    `${order}X (${hFreq.toFixed(1)} Hz)`,
-                    xPos + 3,
-                    u.bbox.top + (order === 1 ? 14 : 14 + (order % 3) * 10)
+                  // Top micro-pill badge
+                  const hLabel =
+                    order === 1 ? `1X ${hFreq.toFixed(1)}Hz` : `${order}X`
+                  ctx.font = "600 8px 'Noto Sans', sans-serif"
+                  const tw = ctx.measureText(hLabel).width
+                  const bw = tw + 6
+                  const bh = 12
+                  const bx = Math.max(
+                    u.bbox.left + 2,
+                    Math.min(u.bbox.left + u.bbox.width - bw - 2, xPos - bw / 2)
                   )
+                  const by = u.bbox.top + 2 + (order % 2) * 13
+
+                  ctx.fillStyle = isDark
+                    ? "rgba(24, 24, 27, 0.9)"
+                    : "rgba(255, 255, 255, 0.94)"
+                  ctx.strokeStyle =
+                    order === 1
+                      ? isDark
+                        ? "rgba(245, 158, 11, 0.8)"
+                        : "rgba(217, 119, 6, 0.8)"
+                      : isDark
+                      ? "rgba(245, 158, 11, 0.35)"
+                      : "rgba(217, 119, 6, 0.35)"
+                  ctx.lineWidth = 0.8
+                  ctx.beginPath()
+                  if (ctx.roundRect) {
+                    ctx.roundRect(bx, by, bw, bh, 2.5)
+                  } else {
+                    ctx.rect(bx, by, bw, bh)
+                  }
+                  ctx.fill()
+                  ctx.stroke()
+
+                  ctx.fillStyle =
+                    order === 1
+                      ? isDark
+                        ? "#fbbf24"
+                        : "#b45309"
+                      : isDark
+                      ? "rgba(251, 191, 36, 0.85)"
+                      : "rgba(180, 83, 9, 0.85)"
+                  ctx.textAlign = "center"
+                  ctx.textBaseline = "middle"
+                  ctx.fillText(hLabel, bx + bw / 2, by + bh / 2 + 0.5)
+
                   ctx.restore()
                 }
               }
             }
 
-            // 2. Bearing Defect Lines (BPFO, BPFI, BSF, FTF) with Distinct Diagnostic Theming
-            if (st.showDefects && st.currentDefectFreqs && (st.mode === "fft" || st.mode === "defects")) {
+            // 3. Bearing Defect Lines (BPFO, BPFI, BSF, FTF) - Sleek Diagnostic Micro-Pills
+            if (
+              st.showDefects &&
+              st.currentDefectFreqs &&
+              (st.mode === "fft" || st.mode === "defects")
+            ) {
               const defectsList = [
                 {
                   key: "BPFO",
@@ -2213,61 +2416,80 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
               let badgeIndex = 0
               defectsList.forEach((item) => {
-                if (!item.enabled || item.freq == null || isNaN(item.freq) || item.freq <= 0) return
+                if (
+                  !item.enabled ||
+                  item.freq == null ||
+                  isNaN(item.freq) ||
+                  item.freq <= 0
+                )
+                  return
 
                 const ordersToPlot = st.mode === "defects" ? [1, 2, 3] : [1]
                 ordersToPlot.forEach((ord) => {
                   const targetFreq = item.freq! * ord
                   const xPos = u.valToPos(targetFreq, "x", true)
 
-                  if (xPos >= u.bbox.left && xPos <= u.bbox.left + u.bbox.width) {
+                  if (
+                    xPos >= u.bbox.left &&
+                    xPos <= u.bbox.left + u.bbox.width
+                  ) {
                     ctx.save()
 
-                    // Vertical defect line
+                    // Vertical defect hairline
                     ctx.beginPath()
-                    ctx.setLineDash(ord === 1 ? [5, 3] : [2, 3])
-                    ctx.strokeStyle = ord === 1 ? item.theme.color : item.theme.colorMuted
-                    ctx.lineWidth = ord === 1 ? 1.4 : 0.9
+                    ctx.setLineDash(ord === 1 ? [4, 3] : [2, 3])
+                    ctx.strokeStyle =
+                      ord === 1 ? item.theme.color : item.theme.colorMuted
+                    ctx.lineWidth = ord === 1 ? 1.0 : 0.7
                     ctx.moveTo(xPos, u.bbox.top)
                     ctx.lineTo(xPos, u.bbox.top + u.bbox.height)
                     ctx.stroke()
 
-                    // Contrast Pill Badge at Top
+                    // Sleek top micro-badge
                     const labelText =
                       ord === 1
                         ? `${item.key} ${targetFreq.toFixed(1)}Hz`
                         : `${ord}×${item.key} ${targetFreq.toFixed(1)}Hz`
-
-                    ctx.font = "600 9px 'Noto Sans Mono', monospace"
+                    ctx.font = "600 8px 'Noto Sans', sans-serif"
                     const tw = ctx.measureText(labelText).width
-                    const bw = tw + 14
-                    const bh = 15
-                    const by = u.bbox.top + 22 + (badgeIndex % 4) * 16
+                    const dotSpace = 6
+                    const bw = tw + dotSpace + 8
+                    const bh = 12
+                    const bx = Math.max(
+                      u.bbox.left + 2,
+                      Math.min(
+                        u.bbox.left + u.bbox.width - bw - 2,
+                        xPos - bw / 2
+                      )
+                    )
+                    const by = u.bbox.top + 2 + (badgeIndex % 2) * 13
 
-                    // Pill background box
-                    ctx.fillStyle = "rgba(24, 24, 27, 0.95)"
+                    // Pill container
+                    ctx.fillStyle = isDark
+                      ? "rgba(15, 23, 42, 0.92)"
+                      : "rgba(255, 255, 255, 0.94)"
                     ctx.strokeStyle = item.theme.color
-                    ctx.lineWidth = 1
+                    ctx.lineWidth = 0.8
                     ctx.beginPath()
                     if (ctx.roundRect) {
-                      ctx.roundRect(xPos + 2, by, bw, bh, 3)
+                      ctx.roundRect(bx, by, bw, bh, 2.5)
                     } else {
-                      ctx.rect(xPos + 2, by, bw, bh)
+                      ctx.rect(bx, by, bw, bh)
                     }
                     ctx.fill()
                     ctx.stroke()
 
-                    // Colored indicator dot inside pill
+                    // Colored indicator dot
                     ctx.fillStyle = item.theme.color
                     ctx.beginPath()
-                    ctx.arc(xPos + 7, by + bh / 2, 2.5, 0, 2 * Math.PI)
+                    ctx.arc(bx + 4.5, by + bh / 2, 2, 0, 2 * Math.PI)
                     ctx.fill()
 
-                    // High-contrast white defect text
-                    ctx.fillStyle = "#ffffff"
+                    // Text
+                    ctx.fillStyle = isDark ? "#f8fafc" : "#0f172a"
                     ctx.textAlign = "left"
                     ctx.textBaseline = "middle"
-                    ctx.fillText(labelText, xPos + 12, by + bh / 2 + 0.5)
+                    ctx.fillText(labelText, bx + 9.5, by + bh / 2 + 0.5)
 
                     ctx.restore()
                   }
@@ -2912,9 +3134,18 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
   // Instant Annotations Redraw Effect (Sub-millisecond canvas redraw without recreating uPlot or shifting scales)
   useEffect(() => {
+    const domFreq =
+      isLive && liveStats.dominant_frequency_hz > 0
+        ? liveStats.dominant_frequency_hz
+        : fftData?.dominant_frequency_hz || activeTopPeaks[0]?.freq || 0
+
     annotationsStateRef.current = {
       showDominant,
       showDefects,
+      showPeaks,
+      activeTopPeaks,
+      dominantPeaksCount,
+      dominantFreq: domFreq,
       currentDefectFreqs,
       faultBPFO,
       faultBPFI,
@@ -2927,7 +3158,23 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     if (uplotInstanceRef.current) {
       uplotInstanceRef.current.redraw()
     }
-  }, [showDefects, showDominant, currentDefectFreqs, faultBPFO, faultBPFI, faultBSF, faultFTF, harmonicOrdersCount, mode, fftData])
+  }, [
+    showDefects,
+    showDominant,
+    showPeaks,
+    activeTopPeaks,
+    dominantPeaksCount,
+    isLive,
+    liveStats.dominant_frequency_hz,
+    currentDefectFreqs,
+    faultBPFO,
+    faultBPFI,
+    faultBSF,
+    faultFTF,
+    harmonicOrdersCount,
+    mode,
+    fftData,
+  ])
 
   // Time Series uPlot Render & Lifecycle Effect (Only recreates on structure change)
   useEffect(() => {
@@ -4949,6 +5196,43 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       Markers:
                     </span>
                     <div className="flex items-center bg-muted/20 p-0.5 rounded border border-border/60 text-[11px]">
+                      {/* Dominant Peaks Marker Toggle + Number Input (Compact & Dense in Header) */}
+                      {(mode === "fft" || mode === "defects") && (
+                        <div
+                          className={`flex items-center rounded border transition-all ${
+                            showPeaks
+                              ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
+                              : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40 font-medium"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setShowPeaks((prev) => !prev)}
+                            className="px-1.5 py-0.5 flex items-center gap-1 font-sans text-[11px] cursor-pointer"
+                            title={`Toggle Dominant Peak Markers (× on top ${dominantPeaksCount} peaks)`}
+                          >
+                            <Crosshair className="h-3 w-3" />
+                            <span>Peaks</span>
+                          </button>
+                          {showPeaks && (
+                            <input
+                              type="number"
+                              min={1}
+                              max={10}
+                              value={dominantPeaksCount}
+                              onChange={(e) => {
+                                const val = parseInt(e.target.value, 10)
+                                if (!isNaN(val)) {
+                                  setDominantPeaksCount(Math.max(1, Math.min(10, val)))
+                                }
+                              }}
+                              className="w-5 h-4 px-0.5 text-[10px] font-sans font-semibold text-center border-l border-border/60 bg-transparent text-foreground focus:outline-none tabular-nums"
+                              title="Number of dominant peaks to mark on curve (1-10)"
+                            />
+                          )}
+                        </div>
+                      )}
+
                       {/* Harmonics / Peak Cursor Toggle */}
                       {(mode === "fft" || mode === "defects") && (
                         <button
