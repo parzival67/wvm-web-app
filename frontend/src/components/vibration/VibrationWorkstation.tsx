@@ -67,6 +67,7 @@ interface VibrationWorkstationProps {
 type AnalysisMode = "fft" | "timedomain" | "defects"
 type SpectrumType = "fft" | "psd"
 type VibrationUnit = "accel" | "vel" | "disp"
+type AmplitudeScale = "standard" | "peak" | "rms" | "pk-pk"
 type AxisType = "x" | "y" | "z"
 
 
@@ -374,6 +375,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const [hpCutoffFreq, setHpCutoffFreq] = useState<number>(2.0)
   const [yScaleType, setYScaleType] = useState<"linear" | "log">("linear")
   const [xScaleType, setXScaleType] = useState<"linear" | "log">("linear")
+  const [amplitudeScale, setAmplitudeScale] = useState<AmplitudeScale>("standard")
   const [harmonicOrdersCount, setHarmonicOrdersCount] = useState<number>(5)
   const [faultBPFO, setFaultBPFO] = useState<boolean>(true)
   const [faultBPFI, setFaultBPFI] = useState<boolean>(true)
@@ -433,9 +435,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         const fn = Math.min(fftData.frequencies[fftData.frequencies.length - 1], 10000)
         const minPos = fftData.frequencies.find((f) => f > 0) || 1.0
         const effMin = xScaleType === "log" ? minPos : f0
-        if (sliderMax <= sliderMin || sliderMax === 0 || sliderMax > fn * 1.5 || sliderMin < effMin) {
+        if (sliderMax <= sliderMin || sliderMax === 0) {
           setSliderMin(effMin)
           setSliderMax(fn)
+        } else if (sliderMax > fn || sliderMin < effMin) {
+          const clampedMin = Math.max(effMin, Math.min(sliderMin, fn - 2))
+          const clampedMax = Math.min(fn, Math.max(sliderMax, clampedMin + 2))
+          setSliderMin(clampedMin)
+          setSliderMax(clampedMax)
         }
       }
     } else if (mode === "timedomain") {
@@ -446,9 +453,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           (timeData.times && timeData.times.length > 0
             ? timeData.times[timeData.times.length - 1]
             : timeData.values.length / (timeData.sample_rate || 26666.666))
-        if (sliderMax <= sliderMin || sliderMax === 0 || sliderMax > maxT * 1.5) {
+        if (sliderMax <= sliderMin || sliderMax === 0) {
           setSliderMin(minT)
           setSliderMax(maxT)
+        } else if (sliderMax > maxT || sliderMin < minT) {
+          const clampedMin = Math.max(minT, Math.min(sliderMin, maxT - 0.001))
+          const clampedMax = Math.min(maxT, Math.max(sliderMax, clampedMin + 0.001))
+          setSliderMin(clampedMin)
+          setSliderMax(clampedMax)
         }
       }
     }
@@ -513,6 +525,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     fftData: FftPlotResponse | null
     selectedUnit: VibrationUnit
     spectrumType: "standard" | "psd"
+    amplitudeScale: AmplitudeScale
+    unitSuffix: string
   }>({
     showDominant,
     showDefects,
@@ -530,6 +544,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     fftData,
     selectedUnit,
     spectrumType,
+    amplitudeScale: "standard",
+    unitSuffix: "g",
   })
 
   // Synchronize initialMachineId prop changes (e.g. from Fleet overview)
@@ -984,7 +1000,6 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     if (!activeCheckpointId) return
     setLoading(true)
     setError(null)
-    setTimeZoomRange(null)
 
     try {
       // Fetch both FFT spectrum and Time-Domain waveform concurrently (capped at 10kHz max)
@@ -998,19 +1013,25 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           selectedUnit,
           windowFunction,
           hpCutoffFreq,
-          "linear"
+          "linear",
+          spectrumType
         )
         .catch((err) => {
           console.warn("FFT fetch warning:", err)
           return null
         })
 
-      const timeReq = api
-        .getTimeDomainPlot(activeCheckpointId, selectedAxis, 3000)
-        .catch((err) => {
-          console.warn("Time-domain fetch warning:", err)
-          return null
-        })
+      // Retain active time-domain zoom window across data / checkpoint changes
+      const activeTimeZoom = timeZoomRangeRef.current
+      const hasActiveTimeZoom = activeTimeZoom != null && activeTimeZoom.max > activeTimeZoom.min
+
+      const timeReq = (hasActiveTimeZoom
+        ? api.getTimeDomainPlot(activeCheckpointId, selectedAxis, 3000, activeTimeZoom.min, activeTimeZoom.max)
+        : api.getTimeDomainPlot(activeCheckpointId, selectedAxis, 3000)
+      ).catch((err) => {
+        console.warn("Time-domain fetch warning:", err)
+        return null
+      })
 
       const [fftRes, timeRes] = await Promise.all([
         fftReq,
@@ -1019,6 +1040,26 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
       setFftData(fftRes)
       setTimeData(timeRes)
+
+      // Time zoom retention verification against new timeRes
+      if (hasActiveTimeZoom && activeTimeZoom != null) {
+        const totalDur =
+          timeRes?.total_session_duration ||
+          (timeRes?.times && timeRes.times.length > 0 ? timeRes.times[timeRes.times.length - 1] : 5.0)
+        if (activeTimeZoom.min < totalDur) {
+          const clampedMin = Math.max(0, activeTimeZoom.min)
+          const clampedMax = Math.min(totalDur, Math.max(clampedMin + 0.0002, activeTimeZoom.max))
+          setTimeZoomRange({ min: clampedMin, max: clampedMax })
+          timeZoomRangeRef.current = { min: clampedMin, max: clampedMax }
+          setManualStartSec(clampedMin.toFixed(4))
+          setManualEndSec(clampedMax.toFixed(4))
+        } else {
+          setTimeZoomRange(null)
+          timeZoomRangeRef.current = null
+          setManualStartSec("")
+          setManualEndSec("")
+        }
+      }
 
       if (!fftRes && !timeRes) {
         const currentCp = checkpoints.find((c) => c.id === activeCheckpointId)
@@ -1031,31 +1072,66 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         }
       }
 
-      // Only initialize/reset slider range if checkpoint, sensor, or axis changed
-      const isNewCheckpointOrSensor =
-        prevCheckpointRef.current !== activeCheckpointId ||
-        prevMasterRef.current !== selectedMasterId ||
-        prevAxisRef.current !== selectedAxis
+      // Check if this is initial mount or a change of checkpoint, sensor, or axis
+      const isInitialMount = prevCheckpointRef.current === null && prevMasterRef.current === null
       prevCheckpointRef.current = activeCheckpointId
       prevMasterRef.current = selectedMasterId
       prevAxisRef.current = selectedAxis
 
-      if (isNewCheckpointOrSensor) {
-        if (mode === "fft" || mode === "defects") {
-          if (fftRes && fftRes.frequencies.length > 0) {
-            setSliderMin(fftRes.frequencies[0])
-            setSliderMax(Math.min(fftRes.frequencies[fftRes.frequencies.length - 1], 10000))
+      if (mode === "fft" || mode === "defects") {
+        if (fftRes && fftRes.frequencies.length > 0) {
+          const f0 = fftRes.frequencies[0]
+          const fn = Math.min(fftRes.frequencies[fftRes.frequencies.length - 1], 10000)
+          const minPos = fftRes.frequencies.find((f) => f > 0) || 1.0
+          const effMin = xScaleTypeRef.current === "log" ? minPos : f0
+
+          const curMin = sliderMinRef.current
+          const curMax = sliderMaxRef.current
+
+          if (isInitialMount || curMax <= curMin || curMax === 0) {
+            setSliderMin(effMin)
+            setSliderMax(fn)
+            sliderMinRef.current = effMin
+            sliderMaxRef.current = fn
+          } else {
+            // Retain user's active zoom & pan range, clamping within the newly loaded data boundary
+            const clampedMin = Math.max(effMin, Math.min(curMin, fn - 2))
+            const clampedMax = Math.min(fn, Math.max(curMax, clampedMin + 2))
+            setSliderMin(clampedMin)
+            setSliderMax(clampedMax)
+            sliderMinRef.current = clampedMin
+            sliderMaxRef.current = clampedMax
+            if (uplotInstanceRef.current) {
+              uplotInstanceRef.current.setScale("x", { min: clampedMin, max: clampedMax })
+              if (!fftAutoscaleYRef.current && fftManualYMaxRef.current != null) {
+                uplotInstanceRef.current.setScale("y", { min: fftManualYMinRef.current ?? 0, max: fftManualYMaxRef.current })
+              }
+              uplotInstanceRef.current.redraw()
+            }
           }
-        } else if (mode === "timedomain") {
-          if (timeRes && timeRes.values.length > 0) {
-            const minT = timeRes.times && timeRes.times.length > 0 ? timeRes.times[0] : 0
-            const maxT =
-              timeRes.total_session_duration ||
-              (timeRes.times && timeRes.times.length > 0
-                ? timeRes.times[timeRes.times.length - 1]
-                : timeRes.values.length / (timeRes.sample_rate || 26666.666))
+        }
+      } else if (mode === "timedomain") {
+        if (timeRes && timeRes.values.length > 0) {
+          const minT = timeRes.times && timeRes.times.length > 0 ? timeRes.times[0] : 0
+          const maxT =
+            timeRes.total_session_duration ||
+            (timeRes.times && timeRes.times.length > 0
+              ? timeRes.times[timeRes.times.length - 1]
+              : timeRes.values.length / (timeRes.sample_rate || 26666.666))
+          const curMin = sliderMinRef.current
+          const curMax = sliderMaxRef.current
+          if (isInitialMount || curMax <= curMin || curMax === 0) {
             setSliderMin(minT)
             setSliderMax(maxT)
+            sliderMinRef.current = minT
+            sliderMaxRef.current = maxT
+          } else {
+            const clampedMin = Math.max(minT, Math.min(curMin, maxT - 0.001))
+            const clampedMax = Math.min(maxT, Math.max(curMax, clampedMin + 0.001))
+            setSliderMin(clampedMin)
+            setSliderMax(clampedMax)
+            sliderMinRef.current = clampedMin
+            sliderMaxRef.current = clampedMax
           }
         }
       }
@@ -1064,7 +1140,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     } finally {
       setLoading(false)
     }
-  }, [isLive, activeCheckpointId, selectedAxis, selectedUnit, mode, selectedMasterId, fftLines, windowFunction, hpCutoffFreq])
+  }, [isLive, activeCheckpointId, selectedAxis, selectedUnit, mode, selectedMasterId, fftLines, windowFunction, hpCutoffFreq, spectrumType])
 
   useEffect(() => {
     fetchData()
@@ -1084,6 +1160,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     let isMounted = true
     setBaseLoading(true)
 
+    const activeTimeZoom = timeZoomRangeRef.current
+    const hasActiveTimeZoom = activeTimeZoom != null && activeTimeZoom.max > activeTimeZoom.min
+
     Promise.all([
       api
         .getRecentBaseFftPlot(
@@ -1102,12 +1181,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           console.warn("Baseline FFT fetch error/warning:", err)
           return null
         }),
-      api
-        .getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 3000)
-        .catch((err) => {
-          console.warn("Baseline Time fetch error/warning:", err)
-          return null
-        }),
+      (hasActiveTimeZoom
+        ? api.getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 3000, activeTimeZoom.min, activeTimeZoom.max)
+        : api.getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 3000)
+      ).catch((err) => {
+        console.warn("Baseline Time fetch error/warning:", err)
+        return null
+      }),
     ]).then(([baseFftRes, baseTimeRes]) => {
       if (!isMounted) return
       setBaseFftData(baseFftRes)
@@ -1486,6 +1566,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const applyPreset = (preset: "iso" | "bearing" | "shock") => {
     if (preset === "iso") {
       setSelectedUnit("vel")
+      setAmplitudeScale("standard")
       setHpCutoffFreq(2.0)
       setWindowFunction("hann")
       setFftLines(2500)
@@ -1493,6 +1574,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       setShowDominant(true)
     } else if (preset === "bearing") {
       setSelectedUnit("accel")
+      setAmplitudeScale("peak")
       setHpCutoffFreq(2.0)
       setWindowFunction("hann")
       setFftLines(6400)
@@ -1504,6 +1586,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       setFaultFTF(true)
     } else if (preset === "shock") {
       setSelectedUnit("accel")
+      setAmplitudeScale("peak")
       setHpCutoffFreq(0.0)
       setWindowFunction("rectangular")
       setFftLines(6400)
@@ -1598,23 +1681,48 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           } else {
             const twoPiF = 2.0 * Math.PI * Math.max(f, 1.0)
             if (selectedUnit === "vel") {
-              // Velocity RMS = (g_peak * 9806.65 / (2*pi*f)) / sqrt(2)  [mm/s RMS]
-              convertedMag = (mag * 9806.65 / twoPiF) / Math.SQRT2
+              const vPeak = (mag * 9806.65) / twoPiF
+              if (amplitudeScale === "peak") {
+                convertedMag = vPeak
+              } else if (amplitudeScale === "pk-pk") {
+                convertedMag = 2.0 * vPeak
+              } else {
+                // standard (ISO) or rms -> mm/s RMS
+                convertedMag = vPeak / Math.SQRT2
+              }
             } else if (selectedUnit === "disp") {
-              // Displacement Peak-to-Peak = 2.0 * (g_peak * 9806.65 * 1000 / (2*pi*f)^2)  [microns pk-pk]
-              convertedMag = (2.0 * mag * 9806.65 * 1000.0) / (twoPiF * twoPiF)
+              const dPeak = (mag * 9806.65 * 1000.0) / (twoPiF * twoPiF)
+              if (amplitudeScale === "peak") {
+                convertedMag = dPeak
+              } else if (amplitudeScale === "rms") {
+                convertedMag = dPeak / Math.SQRT2
+              } else {
+                // standard (ISO) or pk-pk -> microns pk-pk
+                convertedMag = 2.0 * dPeak
+              }
             }
+          }
+        } else if (selectedUnit === "accel") {
+          if (amplitudeScale === "rms") {
+            convertedMag = mag / Math.SQRT2
+          } else if (amplitudeScale === "pk-pk") {
+            convertedMag = 2.0 * mag
+          } else {
+            convertedMag = mag
           }
         }
 
         if (spectrumType === "psd") {
           // Power Spectral Density = (Amplitude_rms)^2 / deltaF
           if (selectedUnit === "vel") {
-            return (convertedMag * convertedMag) / deltaF
+            const vRms = (mag * 9806.65) / (2.0 * Math.PI * Math.max(f, 1.0) * Math.SQRT2)
+            return (vRms * vRms) / deltaF
           } else if (selectedUnit === "disp") {
-            return (convertedMag * convertedMag) / (8.0 * deltaF)
+            const dRms = (mag * 9806.65 * 1000.0) / (Math.pow(2.0 * Math.PI * Math.max(f, 1.0), 2) * Math.SQRT2)
+            return (dRms * dRms) / deltaF
           } else {
-            return (convertedMag * convertedMag) / (2.0 * deltaF)
+            const aRms = mag / Math.SQRT2
+            return (aRms * aRms) / deltaF
           }
         }
         return convertedMag
@@ -1651,20 +1759,45 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             } else {
               const twoPiF = 2.0 * Math.PI * Math.max(f, 1.0)
               if (selectedUnit === "vel") {
-                bVal = (bMag * 9806.65 / twoPiF) / Math.SQRT2
+                const vPeak = (bMag * 9806.65) / twoPiF
+                if (amplitudeScale === "peak") {
+                  bVal = vPeak
+                } else if (amplitudeScale === "pk-pk") {
+                  bVal = 2.0 * vPeak
+                } else {
+                  bVal = vPeak / Math.SQRT2
+                }
               } else if (selectedUnit === "disp") {
-                bVal = (2.0 * bMag * 9806.65 * 1000.0) / (twoPiF * twoPiF)
+                const dPeak = (bMag * 9806.65 * 1000.0) / (twoPiF * twoPiF)
+                if (amplitudeScale === "peak") {
+                  bVal = dPeak
+                } else if (amplitudeScale === "rms") {
+                  bVal = dPeak / Math.SQRT2
+                } else {
+                  bVal = 2.0 * dPeak
+                }
               }
+            }
+          } else if (selectedUnit === "accel") {
+            if (amplitudeScale === "rms") {
+              bVal = bMag / Math.SQRT2
+            } else if (amplitudeScale === "pk-pk") {
+              bVal = 2.0 * bMag
+            } else {
+              bVal = bMag
             }
           }
 
           if (spectrumType === "psd") {
             if (selectedUnit === "vel") {
-              bVal = (bVal * bVal) / baseDeltaF
+              const vRms = (bMag * 9806.65) / (2.0 * Math.PI * Math.max(f, 1.0) * Math.SQRT2)
+              bVal = (vRms * vRms) / baseDeltaF
             } else if (selectedUnit === "disp") {
-              bVal = (bVal * bVal) / (8.0 * baseDeltaF)
+              const dRms = (bMag * 9806.65 * 1000.0) / (Math.pow(2.0 * Math.PI * Math.max(f, 1.0), 2) * Math.SQRT2)
+              bVal = (dRms * dRms) / baseDeltaF
             } else {
-              bVal = (bVal * bVal) / (2.0 * baseDeltaF)
+              const aRms = bMag / Math.SQRT2
+              bVal = (aRms * aRms) / baseDeltaF
             }
           }
           return yScaleType === "log" ? (bVal > 0 ? bVal : 1e-10) : bVal
@@ -1675,9 +1808,16 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         seriesArrays.push(new Array(xVals.length).fill(null))
       }
 
-      const unitSuffix = spectrumType === "psd"
-        ? (selectedUnit === "vel" ? "(mm/s)²/Hz" : selectedUnit === "disp" ? "µm²/Hz" : "g²/Hz")
-        : (selectedUnit === "vel" ? "mm/s" : selectedUnit === "disp" ? "µm" : "g")
+      let unitSuffix = "g"
+      if (spectrumType === "psd") {
+        unitSuffix = selectedUnit === "vel" ? "(mm/s)²/Hz" : selectedUnit === "disp" ? "µm²/Hz" : "g²/Hz"
+      } else if (selectedUnit === "vel") {
+        unitSuffix = amplitudeScale === "peak" ? "mm/s pk" : amplitudeScale === "pk-pk" ? "mm/s pk-pk" : "mm/s RMS"
+      } else if (selectedUnit === "disp") {
+        unitSuffix = amplitudeScale === "peak" ? "µm pk" : amplitudeScale === "rms" ? "µm RMS" : "µm pk-pk"
+      } else {
+        unitSuffix = amplitudeScale === "rms" ? "g RMS" : amplitudeScale === "pk-pk" ? "g pk-pk" : "g pk"
+      }
 
       return {
         x: xVals,
@@ -1713,7 +1853,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         unitSuffix: "g",
       }
     }
-  }, [mode, fftData, baseFftData, timeData, baseTimeData, showBaseline, selectedUnit, yScaleType, xScaleType, spectrumType])
+  }, [mode, fftData, baseFftData, timeData, baseTimeData, showBaseline, selectedUnit, yScaleType, xScaleType, spectrumType, amplitudeScale])
 
   // Active Top Peaks for Dominant Peak Markers (Live Stream & Offline Checkpoint Mode)
   const activeTopPeaks = useMemo(() => {
@@ -2483,16 +2623,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     ctx.lineTo(xPos - arm, yPos + arm)
                     ctx.stroke()
 
-                    // Frequency & Amplitude (g-level) badge next to crosshair
+                    // Frequency & Amplitude badge next to crosshair
                     const freqStr = `${curveX >= 100 ? curveX.toFixed(1) : curveX.toFixed(2)} Hz`
-                    let unitLabel = "g"
-                    if (st.spectrumType === "psd") {
-                      unitLabel = "g²/Hz"
-                    } else if (st.selectedUnit === "mm_s") {
-                      unitLabel = "mm/s"
-                    } else if (st.selectedUnit === "um") {
-                      unitLabel = "µm"
-                    }
+                    const unitLabel = st.unitSuffix || (st.selectedUnit === "vel" ? "mm/s" : st.selectedUnit === "disp" ? "µm" : "g")
 
                     const ampValFormatted =
                       curveY >= 10
@@ -2504,7 +2637,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                             : curveY > 0
                               ? curveY.toFixed(4)
                               : "0"
-                    const ampStr = unitLabel === "g" ? `${ampValFormatted}g` : `${ampValFormatted} ${unitLabel}`
+                    const ampStr = `${ampValFormatted} ${unitLabel}`
 
                     // Measure text for minimal, dense badge
                     ctx.font = "500 9px 'Noto Sans Mono', monospace"
@@ -2948,10 +3081,22 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     ? "PSD (µm²/Hz)"
                     : "PSD (g²/Hz)"
                 : selectedUnit === "vel"
-                  ? "Velocity (mm/s RMS)"
+                  ? amplitudeScale === "peak"
+                    ? "Velocity (mm/s pk)"
+                    : amplitudeScale === "pk-pk"
+                      ? "Velocity (mm/s pk-pk)"
+                      : "Velocity (mm/s RMS)"
                   : selectedUnit === "disp"
-                    ? "Displacement (µm pk-pk)"
-                    : "Acceleration (g pk)"
+                    ? amplitudeScale === "peak"
+                      ? "Displacement (µm pk)"
+                      : amplitudeScale === "rms"
+                        ? "Displacement (µm RMS)"
+                        : "Displacement (µm pk-pk)"
+                    : amplitudeScale === "rms"
+                      ? "Acceleration (g RMS)"
+                      : amplitudeScale === "pk-pk"
+                        ? "Acceleration (g pk-pk)"
+                        : "Acceleration (g pk)"
               : "Acceleration (g)",
           labelSize: 20,
           labelFont: "500 11px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
@@ -3055,7 +3200,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         uplotInstanceRef.current = null
       }
     }
-  }, [showBaseline, mode, selectedUnit, yScaleType, xScaleType, showTimeSeries, isDark, spectrumType])
+  }, [showBaseline, mode, selectedUnit, yScaleType, xScaleType, showTimeSeries, isDark, spectrumType, amplitudeScale])
 
   // In-Place Data Update Effect for Main Spectrum (Zero Canvas Rebuilding / Zero Flashing)
   useEffect(() => {
@@ -3080,6 +3225,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     u.setData(sData as any, false)
     if (sliderMaxRef.current > sliderMinRef.current) {
       u.setScale("x", { min: sliderMinRef.current, max: sliderMaxRef.current })
+    }
+    if (!fftAutoscaleYRef.current && fftManualYMaxRef.current != null) {
+      u.setScale("y", { min: fftManualYMinRef.current ?? 0, max: fftManualYMaxRef.current })
     }
     u.redraw()
   }, [chartSeriesData, showBaseline])
@@ -3445,6 +3593,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       fftData,
       selectedUnit,
       spectrumType,
+      amplitudeScale,
+      unitSuffix: chartSeriesData?.unitSuffix || "g",
     }
     if (uplotInstanceRef.current) {
       uplotInstanceRef.current.redraw()
@@ -3467,6 +3617,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     fftData,
     selectedUnit,
     spectrumType,
+    amplitudeScale,
+    chartSeriesData?.unitSuffix,
   ])
 
   // Time Series uPlot Render & Lifecycle Effect (Only recreates on structure change)
@@ -5813,6 +5965,44 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {/* FFT Amplitude Scale Selector (Auto / Peak / RMS / Pk-Pk) */}
+                  {(mode === "fft" || mode === "defects") && spectrumType !== "psd" && (
+                    <>
+                      <div className="h-3.5 w-px bg-border/60 shrink-0" />
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="text-[10px] font-sans font-medium uppercase text-muted-foreground mr-0.5">
+                          Scale:
+                        </span>
+                        <div className="flex items-center bg-muted/20 p-0.5 rounded border border-border/60 text-[11px]">
+                          {(["standard", "peak", "rms", "pk-pk"] as AmplitudeScale[]).map((scale) => {
+                            const label = scale === "standard" ? "Auto" : scale === "peak" ? "Peak" : scale === "rms" ? "RMS" : "Pk-Pk"
+                            const tooltip = scale === "standard"
+                              ? "Standard ISO Convention (Accel: Peak, Vel: RMS, Disp: Pk-Pk)"
+                              : scale === "peak"
+                                ? "Peak (0-Pk) Amplitude"
+                                : scale === "rms"
+                                  ? "RMS Amplitude"
+                                  : "Peak-to-Peak Amplitude"
+                            return (
+                              <button
+                                key={scale}
+                                type="button"
+                                onClick={() => setAmplitudeScale(scale)}
+                                className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${amplitudeScale === scale
+                                  ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
+                                  : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
+                                  }`}
+                                title={tooltip}
+                              >
+                                {label}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 {/* Right: Overlays & Display Tools */}
@@ -6379,6 +6569,61 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {/* Amplitude Detection Scaling (Standard vs Peak vs RMS vs Pk-Pk) */}
+                  {(mode === "fft" || mode === "defects") && spectrumType !== "psd" && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-foreground/80" title="FFT Amplitude Detection Scale">
+                        Amp Detect:
+                      </span>
+                      <div className="flex items-center bg-muted/30 border border-border/70 rounded-md p-0.5 w-[175px]">
+                        <button
+                          type="button"
+                          onClick={() => setAmplitudeScale("standard")}
+                          className={`flex-1 py-1 rounded text-[11px] font-medium text-center transition-all cursor-pointer border font-sans ${amplitudeScale === "standard"
+                            ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
+                            : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                            }`}
+                          title="Standard ISO Convention (Accel: Peak, Velocity: RMS, Displacement: Pk-Pk)"
+                        >
+                          Auto
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAmplitudeScale("peak")}
+                          className={`flex-1 py-1 rounded text-[11px] font-medium text-center transition-all cursor-pointer border font-sans ${amplitudeScale === "peak"
+                            ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
+                            : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                            }`}
+                          title="Peak Amplitude (0-Pk) across all units"
+                        >
+                          Peak
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAmplitudeScale("rms")}
+                          className={`flex-1 py-1 rounded text-[11px] font-medium text-center transition-all cursor-pointer border font-sans ${amplitudeScale === "rms"
+                            ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
+                            : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                            }`}
+                          title="Root-Mean-Square (RMS) Amplitude across all units"
+                        >
+                          RMS
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAmplitudeScale("pk-pk")}
+                          className={`flex-1 py-1 rounded text-[11px] font-medium text-center transition-all cursor-pointer border font-sans ${amplitudeScale === "pk-pk"
+                            ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
+                            : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                            }`}
+                          title="Peak-to-Peak (2×Peak) Amplitude across all units"
+                        >
+                          Pk-Pk
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
