@@ -79,6 +79,7 @@ class Checkpoint(Base):
     # Trigger Status & Context
     trigger_type = Column(String(20), default="interval", nullable=True)
     trigger_details = Column(JSON, nullable=True)
+    name = Column(String(200), nullable=True)  # User-provided session name (manual captures)
 
     # Relationships
     master_table = relationship("MasterTable", back_populates="checkpoints")

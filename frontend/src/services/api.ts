@@ -97,6 +97,7 @@ export interface Checkpoint {
   // Trigger origin & metadata
   trigger_type?: "interval" | "threshold" | "machining" | "manual" | string | null
   trigger_details?: any
+  name?: string | null
 }
 
 export interface BearingDefectResults {
@@ -173,6 +174,7 @@ export interface CheckpointBrief {
   is_base: boolean
   velocity_rms?: number | null
   trigger_type?: "interval" | "threshold" | "machining" | "manual" | string | null
+  name?: string | null
   has_waveform?: boolean
 }
 
@@ -836,6 +838,11 @@ export const api = {
     const res = await apiClient.post(`/checkpoint/${checkpointId}/set-base`, null, {
       params: { is_base: isBase },
     })
+    return res.data
+  },
+
+  setCheckpointName: async (checkpointId: number, name: string): Promise<{ message: string; id: number; name: string }> => {
+    const res = await apiClient.patch(`/checkpoint/${checkpointId}/name`, { name })
     return res.data
   },
 

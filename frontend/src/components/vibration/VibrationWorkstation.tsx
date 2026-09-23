@@ -12,6 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Circle,
   Filter,
   Gauge,
   GripHorizontal,
@@ -31,6 +32,7 @@ import {
   Camera,
   X,
   Crosshair,
+  HelpCircle,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -51,6 +53,7 @@ import {
   BearingDefectResults,
 } from "@/services/api"
 import { useTheme } from "@/context/ThemeContext"
+import { EngineeringHelpModal } from "./EngineeringHelpModal"
 
 interface VibrationWorkstationProps {
   machines: Machine[]
@@ -58,6 +61,7 @@ interface VibrationWorkstationProps {
   initialMachineId?: number
   initialCheckpointId?: number
   onNavigateToFleet?: () => void
+  onOpenHelp?: () => void
 }
 
 type AnalysisMode = "fft" | "timedomain" | "defects"
@@ -193,7 +197,7 @@ export const getCheckpointTag = (cp: { trigger_type?: string | null; is_base?: b
   if (cp.is_base) {
     return {
       tag: "BAS",
-      className: "bg-rose-500/15 text-rose-500 border-rose-500/30 font-bold",
+      className: "bg-rose-50 text-rose-700 border-rose-200/90 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/80",
       title: "Baseline Reference",
     }
   }
@@ -201,27 +205,27 @@ export const getCheckpointTag = (cp: { trigger_type?: string | null; is_base?: b
   if (raw === "idle" || raw === "threshold") {
     return {
       tag: "IDL",
-      className: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
+      className: "bg-emerald-50 text-emerald-700 border-emerald-200/90 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/80",
       title: "Idle State CT Threshold Trigger",
     }
   }
   if (raw === "manual") {
     return {
       tag: "MAN",
-      className: "bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30",
+      className: "bg-purple-50 text-purple-700 border-purple-200/90 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/80",
       title: "Manual On-Demand Trigger",
     }
   }
   if (raw === "machining" || raw === "production" || raw === "cut") {
     return {
       tag: "CUT",
-      className: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
+      className: "bg-amber-50 text-amber-700 border-amber-200/90 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/80",
       title: "Machining / Production Trigger",
     }
   }
   return {
     tag: "INT",
-    className: "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30",
+    className: "bg-sky-50 text-sky-700 border-sky-200/90 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/80",
     title: "Periodic Interval Capture",
   }
 }
@@ -238,9 +242,19 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   initialMachineId,
   initialCheckpointId,
   onNavigateToFleet,
+  onOpenHelp,
 }) => {
   const { theme } = useTheme()
   const isDark = theme === "dark" || (theme === "system" && typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches)
+
+  const [localHelpOpen, setLocalHelpOpen] = useState(false)
+  const handleOpenHelp = useCallback(() => {
+    if (onOpenHelp) {
+      onOpenHelp()
+    } else {
+      setLocalHelpOpen(true)
+    }
+  }, [onOpenHelp])
 
   // Cascading Selection State
   const [selectedMachineId, setSelectedMachineId] = useState<number | null>(
@@ -301,12 +315,20 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   // Left Side Panel UI States
   const [leftPanelCollapsed, setLeftPanelCollapsed] = useState<boolean>(false)
   const [isFilterOpen, setIsFilterOpen] = useState<boolean>(false)
-  const [sortField, setSortField] = useState<"date" | "time" | "rms" | "tag">("date")
+  const [sortField, setSortField] = useState<"date" | "time" | "name" | "rms" | "tag" | "peak">("date")
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc")
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({})
   const [timestampFilterPreset, setTimestampFilterPreset] = useState<"all" | "today" | "latest10" | "high_rms">("all")
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>("all")
   const [triggerTypeFilter, setTriggerTypeFilter] = useState<"all" | "interval" | "idle" | "threshold" | "manual" | "machining" | "production">("all")
+
+  // Manual Live Recording States (Data Aggregator DB Storage, max 10 mins)
+  const [isRecording, setIsRecording] = useState<boolean>(false)
+  const [recordingElapsedSec, setRecordingElapsedSec] = useState<number>(0)
+  const [recordingCheckpointId, setRecordingCheckpointId] = useState<number | null>(null)
+  const [showNameModal, setShowNameModal] = useState<boolean>(false)
+  const [sessionNameInput, setSessionNameInput] = useState<string>("")
+  const [isSavingName, setIsSavingName] = useState<boolean>(false)
 
   // Diagnostics Controls
   const [mode, setMode] = useState<AnalysisMode>("fft")
@@ -489,6 +511,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     harmonicOrdersCount: number
     mode: AnalysisMode
     fftData: FftPlotResponse | null
+    selectedUnit: VibrationUnit
+    spectrumType: "standard" | "psd"
   }>({
     showDominant,
     showDefects,
@@ -504,6 +528,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     harmonicOrdersCount,
     mode,
     fftData,
+    selectedUnit,
+    spectrumType,
   })
 
   // Synchronize initialMachineId prop changes (e.g. from Fleet overview)
@@ -592,6 +618,80 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       isMounted = false
     }
   }, [selectedMasterId, initialCheckpointId])
+
+  // Refresh checkpoints without full page reset
+  const [isRefreshingEntries, setIsRefreshingEntries] = useState(false)
+  const refreshCheckpoints = useCallback(async () => {
+    if (!selectedMasterId || isRefreshingEntries) return
+    setIsRefreshingEntries(true)
+    try {
+      const [briefs, cps] = await Promise.all([
+        api.getCheckpointsBrief(selectedMasterId).catch(() => [] as CheckpointBrief[]),
+        api.getCheckpoints(selectedMasterId).catch(() => [] as Checkpoint[]),
+      ])
+      setBriefCheckpoints(briefs)
+      setCheckpoints(cps)
+    } finally {
+      setIsRefreshingEntries(false)
+    }
+  }, [selectedMasterId, isRefreshingEntries])
+
+  // Live Manual Recording Handlers (Max limit 10 minutes)
+  const handleStartRecording = useCallback(() => {
+    if (!liveWsRef.current || liveWsRef.current.readyState !== WebSocket.OPEN) {
+      console.warn("[LiveWS] Cannot start recording: WebSocket is not open.")
+      return
+    }
+    liveWsRef.current.send(JSON.stringify({ action: "start_recording" }))
+    setIsRecording(true)
+    setRecordingElapsedSec(0)
+  }, [])
+
+  const handleStopRecording = useCallback(() => {
+    if (!liveWsRef.current || liveWsRef.current.readyState !== WebSocket.OPEN) return
+    liveWsRef.current.send(JSON.stringify({ action: "stop_recording", reason: "user_stopped" }))
+    setIsRecording(false)
+  }, [])
+
+  const handleSaveSessionName = useCallback(async () => {
+    if (!recordingCheckpointId) {
+      setShowNameModal(false)
+      return
+    }
+    const cleanName = sessionNameInput.trim()
+    setIsSavingName(true)
+    try {
+      if (cleanName) {
+        await api.setCheckpointName(recordingCheckpointId, cleanName)
+      }
+      setShowNameModal(false)
+      setSessionNameInput("")
+      await refreshCheckpoints()
+    } catch (err) {
+      console.error("Failed to save checkpoint session name:", err)
+    } finally {
+      setIsSavingName(false)
+    }
+  }, [recordingCheckpointId, sessionNameInput, refreshCheckpoints])
+
+  // Timer for manual recording (max 10 mins = 600s)
+  useEffect(() => {
+    let timer: any = null
+    if (isRecording) {
+      timer = setInterval(() => {
+        setRecordingElapsedSec((prev) => {
+          if (prev >= 600) {
+            handleStopRecording()
+            return 600
+          }
+          return prev + 1
+        })
+      }, 1000)
+    }
+    return () => {
+      if (timer) clearInterval(timer)
+    }
+  }, [isRecording, handleStopRecording])
 
   // Helper to format ISO timestamp into clean date & time parts
   const formatTimestamp = useCallback((ts?: string | null) => {
@@ -717,6 +817,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         const rmsA = a.accel_rms ?? a.velocity_rms ?? 0
         const rmsB = b.accel_rms ?? b.velocity_rms ?? 0
         return sortDirection === "asc" ? rmsA - rmsB : rmsB - rmsA
+      } else if (sortField === "peak") {
+        const peakA = a.accel_peak ?? 0
+        const peakB = b.accel_peak ?? 0
+        return sortDirection === "asc" ? peakA - peakB : peakB - peakA
+      } else if (sortField === "name") {
+        const nameA = a.name || ""
+        const nameB = b.name || ""
+        return sortDirection === "asc" ? nameA.localeCompare(nameB) : nameB.localeCompare(nameA)
       } else if (sortField === "tag") {
         const tagA = getCheckpointTag(a).tag
         const tagB = getCheckpointTag(b).tag
@@ -735,6 +843,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
   const isDateOrPresetFilterActive = timestampFilterPreset !== "all" || selectedDateFilter !== "all"
   const isFilterActive = isDateOrPresetFilterActive || triggerTypeFilter !== "all"
+  const isManualFilter = triggerTypeFilter === "manual"
+
+  // Reset name sort if user leaves manual filter tab
+  useEffect(() => {
+    if (!isManualFilter && sortField === "name") {
+      setSortField("date")
+    }
+  }, [isManualFilter, sortField])
 
   // Automatically keep activeCheckpointId synchronized with visible filtered checkpoints
   useEffect(() => {
@@ -1077,10 +1193,32 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         if (isLivePausedRef.current) return
         try {
           const frame = JSON.parse(event.data)
-          if (frame.type === "live_status") {
+          if (frame.type === "recording_started") {
+            setIsRecording(true)
+            setRecordingElapsedSec(0)
+            if (frame.checkpoint_id) setRecordingCheckpointId(frame.checkpoint_id)
+          } else if (frame.type === "recording_stopped") {
+            setIsRecording(false)
+            if (frame.checkpoint_id) {
+              setRecordingCheckpointId(frame.checkpoint_id)
+              setShowNameModal(true)
+            }
+            refreshCheckpoints()
+          } else if (frame.type === "live_status") {
             setLiveStatusMsg(frame.message || frame.status || "")
             if (typeof frame.packets_received === "number") {
               setLiveStats((prev) => ({ ...prev, packets: frame.packets_received }))
+            }
+            if (frame.recording) {
+              if (typeof frame.recording.is_recording === "boolean") {
+                setIsRecording(frame.recording.is_recording)
+              }
+              if (typeof frame.recording.elapsed_sec === "number" && frame.recording.is_recording) {
+                setRecordingElapsedSec(frame.recording.elapsed_sec)
+              }
+              if (frame.recording.checkpoint_id) {
+                setRecordingCheckpointId(frame.recording.checkpoint_id)
+              }
             }
           } else if (frame.type === "live_axis_changed") {
             const newAxis = (frame.axis || "z").toLowerCase() as AxisType
@@ -1089,6 +1227,17 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               selectedAxisRef.current = newAxis
             }
           } else if (frame.type === "live_frame") {
+            if (frame.recording) {
+              if (typeof frame.recording.is_recording === "boolean") {
+                setIsRecording(frame.recording.is_recording)
+              }
+              if (typeof frame.recording.elapsed_sec === "number" && frame.recording.is_recording) {
+                setRecordingElapsedSec(frame.recording.elapsed_sec)
+              }
+              if (frame.recording.checkpoint_id) {
+                setRecordingCheckpointId(frame.recording.checkpoint_id)
+              }
+            }
             setLiveStatusMsg((curr) => (curr ? "" : curr))
             if (frame.fft) setFftData(frame.fft)
             if (frame.time) {
@@ -1114,9 +1263,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             const rawPeaks = k.top_peaks || frame.fft?.top_peaks || []
             const topPeaks = Array.isArray(rawPeaks)
               ? rawPeaks.map((p: any) => ({
-                  freq: typeof p.freq === "number" ? p.freq : Number(p.freq) || 0,
-                  amp: typeof p.amp === "number" ? p.amp : Number(p.amp) || 0,
-                }))
+                freq: typeof p.freq === "number" ? p.freq : Number(p.freq) || 0,
+                amp: typeof p.amp === "number" ? p.amp : Number(p.amp) || 0,
+              }))
               : []
 
             setLiveStats({
@@ -2103,12 +2252,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             if (!dot) {
               dot = document.createElement("div")
               dot.className = "u-snap-pt pointer-events-none absolute z-40 rounded-full"
-              dot.style.width = "6px"
-              dot.style.height = "6px"
+              dot.style.width = "5px"
+              dot.style.height = "5px"
               dot.style.transform = "translate(-50%, -50%)"
               dot.style.backgroundColor = isDark ? "#38bdf8" : "#0284c7"
-              dot.style.border = isDark ? "1.5px solid #0a0a0a" : "1.5px solid #ffffff"
-              dot.style.boxShadow = isDark ? "0 0 6px rgba(56, 189, 248, 0.9)" : "0 0 6px rgba(2, 132, 199, 0.7)"
+              dot.style.border = isDark ? "1px solid #0f172a" : "1px solid #ffffff"
+              dot.style.boxShadow = isDark ? "0 0 4px rgba(56, 189, 248, 0.6)" : "0 0 4px rgba(2, 132, 199, 0.4)"
               u.over.appendChild(dot)
             }
 
@@ -2315,7 +2464,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     // High-contrast outline so white mark pops over any colored spectrum trace
                     ctx.beginPath()
                     ctx.strokeStyle = shadowColor
-                    ctx.lineWidth = 2.6
+                    ctx.lineWidth = 2.2
                     ctx.lineCap = "round"
                     ctx.moveTo(xPos - arm, yPos - arm)
                     ctx.lineTo(xPos + arm, yPos + arm)
@@ -2326,13 +2475,100 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     // Crisp foreground cross
                     ctx.beginPath()
                     ctx.strokeStyle = strokeColor
-                    ctx.lineWidth = 1.4
+                    ctx.lineWidth = 1.2
                     ctx.lineCap = "round"
                     ctx.moveTo(xPos - arm, yPos - arm)
                     ctx.lineTo(xPos + arm, yPos + arm)
                     ctx.moveTo(xPos + arm, yPos - arm)
                     ctx.lineTo(xPos - arm, yPos + arm)
                     ctx.stroke()
+
+                    // Frequency & Amplitude (g-level) badge next to crosshair
+                    const freqStr = `${curveX >= 100 ? curveX.toFixed(1) : curveX.toFixed(2)} Hz`
+                    let unitLabel = "g"
+                    if (st.spectrumType === "psd") {
+                      unitLabel = "g²/Hz"
+                    } else if (st.selectedUnit === "mm_s") {
+                      unitLabel = "mm/s"
+                    } else if (st.selectedUnit === "um") {
+                      unitLabel = "µm"
+                    }
+
+                    const ampValFormatted =
+                      curveY >= 10
+                        ? curveY.toFixed(2)
+                        : curveY >= 1
+                          ? curveY.toFixed(3)
+                          : curveY >= 0.001
+                            ? curveY.toFixed(3)
+                            : curveY > 0
+                              ? curveY.toFixed(4)
+                              : "0"
+                    const ampStr = unitLabel === "g" ? `${ampValFormatted}g` : `${ampValFormatted} ${unitLabel}`
+
+                    // Measure text for minimal, dense badge
+                    ctx.font = "500 9px 'Noto Sans Mono', monospace"
+                    const sepStr = " · "
+                    const freqWidth = ctx.measureText(freqStr).width
+                    const sepWidth = ctx.measureText(sepStr).width
+                    const ampWidth = ctx.measureText(ampStr).width
+                    const totalTextWidth = freqWidth + sepWidth + ampWidth
+
+                    const padH = 4
+                    const badgeW = totalTextWidth + padH * 2
+                    const badgeH = 13.5
+                    const radius = 2
+
+                    // Position badge beside the crosshair with collision detection
+                    let badgeX = xPos + arm + 4
+                    const rightBoundary = u.bbox.left + u.bbox.width - 2
+                    if (badgeX + badgeW > rightBoundary) {
+                      badgeX = xPos - arm - 4 - badgeW
+                    }
+                    if (badgeX < u.bbox.left + 2) {
+                      badgeX = u.bbox.left + 2
+                    }
+
+                    let badgeY = yPos - badgeH / 2
+                    if (badgeY < u.bbox.top + 2) {
+                      badgeY = u.bbox.top + 2
+                    } else if (badgeY + badgeH > u.bbox.top + u.bbox.height - 2) {
+                      badgeY = u.bbox.top + u.bbox.height - badgeH - 2
+                    }
+
+                    // Background pill
+                    ctx.fillStyle = isDark ? "rgba(13, 14, 18, 0.88)" : "rgba(255, 255, 255, 0.92)"
+                    ctx.strokeStyle = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.14)"
+                    ctx.lineWidth = 0.8
+                    ctx.beginPath()
+                    if (ctx.roundRect) {
+                      ctx.roundRect(badgeX, badgeY, badgeW, badgeH, radius)
+                    } else {
+                      ctx.rect(badgeX, badgeY, badgeW, badgeH)
+                    }
+                    ctx.fill()
+                    ctx.stroke()
+
+                    // Render text: Frequency in neutral tone, separator, Amplitude in cyan/sky accent
+                    const textY = badgeY + badgeH / 2 + 0.5
+                    let curX = badgeX + padH
+                    ctx.textBaseline = "middle"
+                    ctx.textAlign = "left"
+
+                    // Frequency
+                    ctx.fillStyle = isDark ? "#cbd5e1" : "#475569"
+                    ctx.fillText(freqStr, curX, textY)
+                    curX += freqWidth
+
+                    // Separator
+                    ctx.fillStyle = isDark ? "#64748b" : "#94a3b8"
+                    ctx.fillText(sepStr, curX, textY)
+                    curX += sepWidth
+
+                    // Amplitude (g level)
+                    ctx.fillStyle = isDark ? "#38bdf8" : "#0284c7"
+                    ctx.font = "600 9px 'Noto Sans Mono', monospace"
+                    ctx.fillText(ampStr, curX, textY)
 
                     ctx.restore()
                   }
@@ -2364,8 +2600,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                         ? "rgba(245, 158, 11, 0.75)"
                         : "rgba(217, 119, 6, 0.75)"
                       : isDark
-                      ? "rgba(245, 158, 11, 0.3)"
-                      : "rgba(217, 119, 6, 0.3)"
+                        ? "rgba(245, 158, 11, 0.3)"
+                        : "rgba(217, 119, 6, 0.3)"
                   ctx.lineWidth = order === 1 ? 1.0 : 0.7
                   ctx.moveTo(xPos, u.bbox.top)
                   ctx.lineTo(xPos, u.bbox.top + u.bbox.height)
@@ -2393,8 +2629,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                         ? "rgba(245, 158, 11, 0.8)"
                         : "rgba(217, 119, 6, 0.8)"
                       : isDark
-                      ? "rgba(245, 158, 11, 0.35)"
-                      : "rgba(217, 119, 6, 0.35)"
+                        ? "rgba(245, 158, 11, 0.35)"
+                        : "rgba(217, 119, 6, 0.35)"
                   ctx.lineWidth = 0.8
                   ctx.beginPath()
                   if (ctx.roundRect) {
@@ -2411,8 +2647,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                         ? "#fbbf24"
                         : "#b45309"
                       : isDark
-                      ? "rgba(251, 191, 36, 0.85)"
-                      : "rgba(180, 83, 9, 0.85)"
+                        ? "rgba(251, 191, 36, 0.85)"
+                        : "rgba(180, 83, 9, 0.85)"
                   ctx.textAlign = "center"
                   ctx.textBaseline = "middle"
                   ctx.fillText(hLabel, bx + bw / 2, by + bh / 2 + 0.5)
@@ -3207,6 +3443,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       harmonicOrdersCount,
       mode,
       fftData,
+      selectedUnit,
+      spectrumType,
     }
     if (uplotInstanceRef.current) {
       uplotInstanceRef.current.redraw()
@@ -3227,6 +3465,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     harmonicOrdersCount,
     mode,
     fftData,
+    selectedUnit,
+    spectrumType,
   ])
 
   // Time Series uPlot Render & Lifecycle Effect (Only recreates on structure change)
@@ -3258,12 +3498,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             if (!dot) {
               dot = document.createElement("div")
               dot.className = "u-snap-pt-time pointer-events-none absolute z-40 rounded-full"
-              dot.style.width = "6px"
-              dot.style.height = "6px"
+              dot.style.width = "5px"
+              dot.style.height = "5px"
               dot.style.transform = "translate(-50%, -50%)"
               dot.style.backgroundColor = isDark ? "#38bdf8" : "#0284c7"
-              dot.style.border = isDark ? "1.5px solid #0a0a0a" : "1.5px solid #ffffff"
-              dot.style.boxShadow = isDark ? "0 0 6px rgba(56, 189, 248, 0.9)" : "0 0 6px rgba(2, 132, 199, 0.7)"
+              dot.style.border = isDark ? "1px solid #0f172a" : "1px solid #ffffff"
+              dot.style.boxShadow = isDark ? "0 0 4px rgba(56, 189, 248, 0.6)" : "0 0 4px rgba(2, 132, 199, 0.4)"
               u.over.appendChild(dot)
             }
 
@@ -4035,6 +4275,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             </Button>
           )}
 
+
           {/* Time Series Toggle Button (Minimal) */}
           <Button
             variant="outline"
@@ -4080,6 +4321,18 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             <span>Settings</span>
           </Button>
 
+          {/* Docs & Formulas Modal Button */}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleOpenHelp}
+            className="h-7 px-2.5 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer bg-muted/20 text-muted-foreground hover:text-sky-400 border-border/70 hover:bg-muted/40"
+            title="Vibration Engineering Documentation & Formulas"
+          >
+            <HelpCircle className="h-3.5 w-3.5 text-sky-400" />
+            <span className="hidden sm:inline">Docs</span>
+          </Button>
+
           {onNavigateToFleet ? (
             <Button
               variant="outline"
@@ -4118,23 +4371,46 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             <div className="[writing-mode:vertical-lr] rotate-180 flex items-center gap-2 text-[10px] font-sans font-semibold tracking-wider text-muted-foreground group-hover:text-foreground uppercase">
               <span>{isLive ? "Live Telemetry" : "Target & Captures"}</span>
             </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={(e) => {
+                e.stopPropagation()
+                handleOpenHelp()
+              }}
+              className="h-6 w-6 rounded text-muted-foreground hover:text-sky-400 hover:bg-muted/50 mt-3 cursor-pointer"
+              title="Vibration Engineering Docs & Formulas"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+            </Button>
           </div>
         ) : (
-          <div className="w-[305px] xl:w-[330px] shrink-0 flex flex-col gap-2 bg-card border border-border/70 rounded-md p-2.5 overflow-hidden h-full">
-            {/* Panel Header with Collapse Toggle */}
+          <div className="w-[340px] xl:w-[370px] shrink-0 flex flex-col gap-2 bg-card border border-border/70 rounded-md p-2.5 overflow-hidden h-full">
+            {/* Panel Header with Help and Collapse Toggle */}
             <div className="flex items-center justify-between pb-1 border-b border-border/50 shrink-0">
               <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground font-sans">
                 {isLive ? "Live Telemetry & Controls" : "Target & Captures"}
               </span>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setLeftPanelCollapsed(true)}
-                className="h-5 w-5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 cursor-pointer"
-                title="Collapse Left Panel"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={handleOpenHelp}
+                  className="h-5 w-5 rounded text-muted-foreground hover:text-sky-400 hover:bg-muted/50 cursor-pointer"
+                  title="Vibration Engineering Docs & Formulas"
+                >
+                  <HelpCircle className="h-3.5 w-3.5 text-sky-400" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setLeftPanelCollapsed(true)}
+                  className="h-5 w-5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 cursor-pointer"
+                  title="Collapse Left Panel"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </Button>
+              </div>
             </div>
 
             {/* Top Section: Machine & Point Selector */}
@@ -4148,7 +4424,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   value={selectedMachineId != null ? String(selectedMachineId) : ""}
                   onValueChange={(val) => setSelectedMachineId(Number(val) || null)}
                 >
-                  <SelectTrigger className="h-7 px-2 py-0.5 text-xs font-medium font-sans rounded border border-border/60 bg-muted/20 hover:bg-muted/40 text-foreground focus:ring-1 focus:ring-sky-500 cursor-pointer w-[205px] xl:w-[225px] gap-1.5 shadow-none truncate">
+                  <SelectTrigger className="h-7 px-2 py-0.5 text-xs font-medium font-sans rounded border border-border/60 bg-muted/20 hover:bg-muted/40 text-foreground focus:ring-1 focus:ring-sky-500 cursor-pointer w-[235px] xl:w-[260px] gap-1.5 shadow-none truncate">
                     <SelectValue placeholder="Select Machine" />
                   </SelectTrigger>
                   <SelectContent className="bg-popover border-border text-foreground shadow-xl z-50 max-h-64">
@@ -4171,7 +4447,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   onValueChange={(val) => setSelectedMasterId(Number(val) || null)}
                   disabled={availableSensors.length === 0}
                 >
-                  <SelectTrigger className="h-7 px-2 py-0.5 text-xs font-medium font-sans rounded border border-border/60 bg-muted/20 hover:bg-muted/40 text-foreground focus:ring-1 focus:ring-sky-500 cursor-pointer w-[205px] xl:w-[225px] gap-1.5 disabled:opacity-50 shadow-none truncate">
+                  <SelectTrigger className="h-7 px-2 py-0.5 text-xs font-medium font-sans rounded border border-border/60 bg-muted/20 hover:bg-muted/40 text-foreground focus:ring-1 focus:ring-sky-500 cursor-pointer w-[235px] xl:w-[260px] gap-1.5 disabled:opacity-50 shadow-none truncate">
                     <SelectValue placeholder="Select Point" />
                   </SelectTrigger>
                   <SelectContent className="bg-popover border-border text-foreground shadow-xl z-50 max-h-64">
@@ -4236,9 +4512,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   >
                     <div className="flex items-center gap-1.5">
                       <Filter className={`h-3 w-3 ${isDateOrPresetFilterActive ? "text-sky-500" : "text-muted-foreground"}`} />
-                      <span className="text-[10.5px] font-bold font-mono uppercase tracking-wider text-muted-foreground">Filter</span>
+                      <span className="text-[10.5px] font-bold font-sans uppercase tracking-wider text-muted-foreground">Filter</span>
                       {isDateOrPresetFilterActive && (
-                        <span className="px-1 py-0 rounded text-[9px] font-semibold bg-sky-500/15 text-sky-500 font-mono">
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-sky-500/15 text-sky-500 font-sans">
                           {selectedDateFilter !== "all"
                             ? selectedDateFilter
                             : timestampFilterPreset === "high_rms"
@@ -4310,15 +4586,15 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                             if (val !== "all") setTimestampFilterPreset("all")
                           }}
                         >
-                          <SelectTrigger className="h-6 text-[10px] bg-background/80 border-border/80 font-mono flex-1 px-2">
+                          <SelectTrigger className="h-6 text-[10px] bg-background/80 border-border/80 font-sans tabular-nums flex-1 px-2">
                             <SelectValue placeholder="All Dates" />
                           </SelectTrigger>
                           <SelectContent className="max-h-[220px]">
-                            <SelectItem value="all" className="text-[10px] font-mono">
+                            <SelectItem value="all" className="text-[10px] font-sans">
                               All Dates ({checkpoints.length})
                             </SelectItem>
                             {availableDatesWithCounts.map(([d, count]) => (
-                              <SelectItem key={d} value={d} className="text-[10px] font-mono">
+                              <SelectItem key={d} value={d} className="text-[10px] font-sans tabular-nums">
                                 {d} ({count})
                               </SelectItem>
                             ))}
@@ -4373,28 +4649,40 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   {/* Table Header Row */}
                   <div className="px-2 py-1 bg-muted/30 border-b border-border/70 flex items-center justify-between shrink-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[10.5px] font-bold font-mono uppercase tracking-wider text-foreground">
+                      <span className="text-[10.5px] font-bold font-sans uppercase tracking-wider text-foreground">
                         Captures
                       </span>
-                      <span className="text-[10px] font-semibold text-sky-500">
+                      <span className="text-[10px] font-semibold text-sky-500 font-sans tabular-nums">
                         {isFilterActive
                           ? `${filteredCheckpoints.length}/${checkpoints.length}`
                           : `${filteredCheckpoints.length}`
                         }
                       </span>
                       {isFilterActive && (
-                        <span className="text-[9px] text-muted-foreground font-mono">filtered</span>
+                        <span className="text-[9px] text-muted-foreground font-sans">filtered</span>
                       )}
                     </div>
-                    {activeCheckpointId && (
+                    <div className="flex items-center gap-1.5">
+                      {activeCheckpointId && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveCheckpointId(null)}
+                          className="px-1.5 py-0.5 rounded text-[9.5px] font-sans font-medium text-sky-600 dark:text-sky-400 hover:text-sky-500 hover:bg-sky-500/10 border border-sky-500/30 transition-colors cursor-pointer"
+                          title="Deselect active capture"
+                        >
+                          Clear
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => setActiveCheckpointId(null)}
-                        className="text-[10px] font-semibold text-sky-500 hover:text-sky-400 hover:underline cursor-pointer"
+                        onClick={refreshCheckpoints}
+                        disabled={isRefreshingEntries}
+                        className="h-5 w-5 flex items-center justify-center rounded text-muted-foreground hover:text-sky-500 hover:bg-muted/50 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                        title="Refresh entries"
                       >
-                        Clear
+                        <RefreshCw className={`h-3 w-3 ${isRefreshingEntries ? "animate-spin" : ""}`} />
                       </button>
-                    )}
+                    </div>
                   </div>
 
                   {/* Trigger Filter Tabs */}
@@ -4416,8 +4704,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                           type="button"
                           onClick={() => setTriggerTypeFilter(tab.id as any)}
                           className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold tracking-wide transition-colors cursor-pointer ${active
-                              ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border border-sky-500/30 font-bold"
-                              : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                            ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border border-sky-500/30 font-bold"
+                            : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
                             }`}
                           title={tab.title}
                         >
@@ -4428,74 +4716,175 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   </div>
 
                   {/* Column Headers */}
-                  <div className="grid grid-cols-[18px_1fr_1fr_34px_48px_18px] items-center px-1 py-1 bg-muted/20 border-b border-border/60 text-[9.5px] font-bold font-mono uppercase tracking-wider text-muted-foreground select-none shrink-0">
-                    <div className="text-center"></div>
-                    <div
-                      onClick={() => {
-                        if (sortField === "date") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                        else {
-                          setSortField("date")
-                          setSortDirection("desc")
-                        }
-                      }}
-                      className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 text-sky-600 dark:text-sky-400 truncate"
-                    >
-                      <span>DATE</span>
-                      {sortField === "date" ? (
-                        sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
-                      ) : (
-                        <ArrowUpDown className="h-2 w-2 opacity-50" />
-                      )}
+                  {isManualFilter ? (
+                    <div className="grid grid-cols-[16px_68px_52px_1fr_38px_18px] items-center pl-1.5 pr-1.5 py-1 bg-muted/20 border-b border-border/60 text-[9px] font-semibold font-sans uppercase tracking-wider text-muted-foreground select-none shrink-0">
+                      <div className="w-4"></div>
+                      <div
+                        onClick={() => {
+                          if (sortField === "date") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                          else {
+                            setSortField("date")
+                            setSortDirection("desc")
+                          }
+                        }}
+                        className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 text-sky-600 dark:text-sky-400 truncate"
+                      >
+                        <span>DATE</span>
+                        {sortField === "date" ? (
+                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
+                        ) : (
+                          <ArrowUpDown className="h-2 w-2 opacity-30" />
+                        )}
+                      </div>
+                      <div
+                        onClick={() => {
+                          if (sortField === "time") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                          else {
+                            setSortField("time")
+                            setSortDirection("desc")
+                          }
+                        }}
+                        className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 truncate"
+                      >
+                        <span>TIME</span>
+                        {sortField === "time" ? (
+                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
+                        ) : (
+                          <ArrowUpDown className="h-2 w-2 opacity-30" />
+                        )}
+                      </div>
+                      <div
+                        onClick={() => {
+                          if (sortField === "name") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                          else {
+                            setSortField("name")
+                            setSortDirection("asc")
+                          }
+                        }}
+                        className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 truncate pl-0.5"
+                        title="Session name"
+                      >
+                        <span>NAME</span>
+                        {sortField === "name" ? (
+                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
+                        ) : (
+                          <ArrowUpDown className="h-2 w-2 opacity-30" />
+                        )}
+                      </div>
+                      <div
+                        onClick={() => {
+                          if (sortField === "tag") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                          else {
+                            setSortField("tag")
+                            setSortDirection("asc")
+                          }
+                        }}
+                        className="flex items-center justify-center gap-0.5 cursor-pointer hover:text-sky-500 text-center"
+                        title="Filter / trigger tag (3 letters)"
+                      >
+                        <span>TAG</span>
+                        {sortField === "tag" ? (
+                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
+                        ) : (
+                          <ArrowUpDown className="h-2 w-2 opacity-30" />
+                        )}
+                      </div>
+                      <div></div>
                     </div>
-                    <div
-                      onClick={() => {
-                        if (sortField === "time") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                        else {
-                          setSortField("time")
-                          setSortDirection("desc")
-                        }
-                      }}
-                      className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 truncate"
-                    >
-                      <span>TIME</span>
-                      {sortField === "time" ? (
-                        sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
-                      ) : (
-                        <ArrowUpDown className="h-2 w-2 opacity-50" />
-                      )}
+                  ) : (
+                    <div className="grid grid-cols-[16px_68px_52px_38px_48px_1fr_18px] items-center pl-1.5 pr-1.5 py-1 bg-muted/20 border-b border-border/60 text-[9px] font-semibold font-sans uppercase tracking-wider text-muted-foreground select-none shrink-0">
+                      <div className="w-4"></div>
+                      <div
+                        onClick={() => {
+                          if (sortField === "date") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                          else {
+                            setSortField("date")
+                            setSortDirection("desc")
+                          }
+                        }}
+                        className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 text-sky-600 dark:text-sky-400 truncate"
+                      >
+                        <span>DATE</span>
+                        {sortField === "date" ? (
+                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
+                        ) : (
+                          <ArrowUpDown className="h-2 w-2 opacity-30" />
+                        )}
+                      </div>
+                      <div
+                        onClick={() => {
+                          if (sortField === "time") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                          else {
+                            setSortField("time")
+                            setSortDirection("desc")
+                          }
+                        }}
+                        className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 truncate"
+                      >
+                        <span>TIME</span>
+                        {sortField === "time" ? (
+                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
+                        ) : (
+                          <ArrowUpDown className="h-2 w-2 opacity-30" />
+                        )}
+                      </div>
+                      <div
+                        onClick={() => {
+                          if (sortField === "tag") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                          else {
+                            setSortField("tag")
+                            setSortDirection("asc")
+                          }
+                        }}
+                        className="flex items-center justify-center gap-0.5 cursor-pointer hover:text-sky-500 text-center"
+                        title="Filter / trigger tag (3 letters)"
+                      >
+                        <span>TAG</span>
+                        {sortField === "tag" ? (
+                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
+                        ) : (
+                          <ArrowUpDown className="h-2 w-2 opacity-30" />
+                        )}
+                      </div>
+                      <div
+                        onClick={() => {
+                          if (sortField === "peak") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                          else {
+                            setSortField("peak")
+                            setSortDirection("desc")
+                          }
+                        }}
+                        className="text-right cursor-pointer hover:text-sky-500 pr-1 truncate"
+                        title="Peak acceleration (g)"
+                      >
+                        <span>PEAK</span>
+                        {sortField === "peak" ? (
+                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5 inline ml-0.5" /> : <ChevronDown className="h-2.5 w-2.5 inline ml-0.5" />
+                        ) : (
+                          <ArrowUpDown className="h-2 w-2 opacity-30 inline ml-0.5" />
+                        )}
+                      </div>
+                      <div
+                        onClick={() => {
+                          if (sortField === "rms") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                          else {
+                            setSortField("rms")
+                            setSortDirection("desc")
+                          }
+                        }}
+                        className="text-right cursor-pointer hover:text-sky-500 pr-1 truncate"
+                        title="RMS vibration severity"
+                      >
+                        <span>RMS</span>
+                        {sortField === "rms" ? (
+                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5 inline ml-0.5" /> : <ChevronDown className="h-2.5 w-2.5 inline ml-0.5" />
+                        ) : (
+                          <ArrowUpDown className="h-2 w-2 opacity-30 inline ml-0.5" />
+                        )}
+                      </div>
+                      <div></div>
                     </div>
-                    <div
-                      onClick={() => {
-                        if (sortField === "tag") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                        else {
-                          setSortField("tag")
-                          setSortDirection("asc")
-                        }
-                      }}
-                      className="flex items-center justify-center gap-0.5 cursor-pointer hover:text-sky-500 text-center"
-                      title="Filter / trigger tag (3 letters)"
-                    >
-                      <span>TAG</span>
-                      {sortField === "tag" ? (
-                        sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
-                      ) : (
-                        <ArrowUpDown className="h-2 w-2 opacity-30" />
-                      )}
-                    </div>
-                    <div
-                      onClick={() => {
-                        if (sortField === "rms") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                        else {
-                          setSortField("rms")
-                          setSortDirection("desc")
-                        }
-                      }}
-                      className="text-right cursor-pointer hover:text-sky-500 pr-1 truncate"
-                    >
-                      RMS
-                    </div>
-                    <div></div>
-                  </div>
+                  )}
 
                   {/* Virtualized Checkpoints Scroll Area */}
                   <div
@@ -4504,7 +4893,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     className="flex-1 overflow-y-auto custom-scrollbar min-h-0 relative select-none"
                   >
                     {filteredCheckpoints.length === 0 ? (
-                      <div className="p-3 text-center text-xs text-muted-foreground font-mono">
+                      <div className="p-3 text-center text-xs text-muted-foreground font-sans">
                         {selectedMasterId ? "No checkpoints found." : "Select a machine and point."}
                       </div>
                     ) : (
@@ -4568,94 +4957,180 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                                 right: 0,
                                 height: `${height}px`,
                               }}
-                              className={`transition-colors border-b border-border/40 overflow-hidden ${isSelected ? "bg-sky-500/10 dark:bg-white/5" : "hover:bg-muted/30"
+                              className={`group transition-all border-b border-border/40 overflow-hidden ${isSelected
+                                ? "bg-sky-100 dark:bg-sky-950/70"
+                                : "hover:bg-muted/40"
                                 }`}
                             >
                               {/* Table Row Main */}
-                              <div
-                                onClick={() => setActiveCheckpointId(cp.id)}
-                                className="grid grid-cols-[18px_1fr_1fr_34px_48px_18px] items-center px-1 py-1.5 cursor-pointer text-[11px] font-mono h-[30px]"
-                              >
-                                {/* Selection Checkbox */}
-                                <div className="flex items-center justify-center">
-                                  <input
-                                    type="checkbox"
-                                    checked={isSelected}
-                                    onChange={() => setActiveCheckpointId(cp.id)}
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="h-3.5 w-3.5 rounded border-border text-sky-600 focus:ring-sky-500 cursor-pointer"
-                                  />
-                                </div>
-
-                                {/* Date */}
-                                <div className="font-semibold text-foreground flex items-center gap-1 truncate">
-                                  <span className="truncate">{dt.date}</span>
-                                  {cp.is_base && (
-                                    <span
-                                      className="inline-block h-1.5 w-1.5 rounded-full bg-rose-500 shrink-0"
-                                      title="Baseline Reference"
-                                    />
-                                  )}
-                                </div>
-
-                                {/* Time */}
-                                <div className="text-muted-foreground truncate">{dt.time}</div>
-
-                                {/* Tag (3 letters) */}
-                                <div className="flex items-center justify-center">
-                                  <span
-                                    className={`text-[7.5px] px-1 py-0.2 rounded border font-bold font-mono tracking-tight shrink-0 ${tagInfo.className}`}
-                                    title={tagInfo.title}
-                                  >
-                                    {tagInfo.tag}
-                                  </span>
-                                </div>
-
-                                {/* RMS with Status Indicator */}
+                              {isManualFilter ? (
                                 <div
-                                  className="flex items-center justify-end gap-1 pr-1"
-                                  title={rmsTooltip}
+                                  onClick={() => setActiveCheckpointId(cp.id)}
+                                  className="grid grid-cols-[16px_68px_52px_1fr_38px_18px] items-center pl-1.5 pr-1.5 py-1 cursor-pointer text-[10px] font-sans h-[30px]"
                                 >
-                                  {statusDot}
-                                  <span
-                                    className={`font-semibold ${isCritical
-                                      ? "text-rose-500 font-bold"
-                                      : isWarning
-                                        ? "text-amber-500 dark:text-amber-400"
-                                        : rmsVal != null
-                                          ? "text-foreground"
-                                          : "text-muted-foreground"
-                                      }`}
-                                  >
-                                    {rmsVal != null ? rmsVal.toFixed(1) : "—"}
-                                  </span>
-                                </div>
-
-                                {/* Expand Accordion Button */}
-                                <div className="flex items-center justify-center">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => toggleRowExpand(cp.id, e)}
-                                    className={`p-0.5 rounded border border-border/70 hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer ${isExpanded ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/40" : ""
-                                      }`}
-                                    title={isExpanded ? "Collapse KPI details" : "Expand KPI details"}
-                                  >
-                                    {isExpanded ? (
-                                      <ChevronUp className="h-2.5 w-2.5" />
+                                  {/* Selection Indicator */}
+                                  <div className="flex items-center justify-start">
+                                    {isSelected ? (
+                                      <span
+                                        className="flex h-3 w-3 items-center justify-center rounded-full border-2 border-sky-600 bg-sky-500/30 text-sky-600"
+                                        title="Active capture"
+                                      >
+                                        <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />
+                                      </span>
                                     ) : (
-                                      <ChevronDown className="h-2.5 w-2.5" />
+                                      <span
+                                        className="flex h-3 w-3 items-center justify-center rounded-full border border-border/80 group-hover:border-sky-500 group-hover:bg-sky-500/10 transition-all opacity-40 group-hover:opacity-100"
+                                        title="Click to select capture"
+                                      />
                                     )}
-                                  </button>
+                                  </div>
+
+                                  {/* Date */}
+                                  <div className="truncate">
+                                    <span className={`truncate text-[10px] font-sans tabular-nums tracking-tight ${isSelected ? "font-semibold text-sky-950 dark:text-sky-100" : "font-normal text-foreground"}`}>
+                                      {dt.date}
+                                    </span>
+                                  </div>
+
+                                  {/* Time */}
+                                  <div className={`truncate text-[10px] font-sans tabular-nums tracking-tight ${isSelected ? "text-sky-800/90 dark:text-sky-200/90 font-medium" : "text-muted-foreground"}`}>
+                                    {dt.time}
+                                  </div>
+
+                                  {/* Name (Dedicated Column - taking up 1fr) */}
+                                  <div className="truncate text-[10.5px] font-sans font-medium px-0.5" title={cp.name || "—"}>
+                                    {cp.name ? (
+                                      <span className="text-sky-600 dark:text-sky-400 font-semibold truncate block">{cp.name}</span>
+                                    ) : (
+                                      <span className="text-muted-foreground/35 italic font-normal">—</span>
+                                    )}
+                                  </div>
+
+                                  {/* Tag Chip */}
+                                  <div className="flex items-center justify-center">
+                                    <span
+                                      className={`inline-flex items-center justify-center w-[26px] h-[14px] rounded-[3px] text-[8px] font-bold font-sans border leading-none shrink-0 ${tagInfo.className}`}
+                                      title={tagInfo.title}
+                                    >
+                                      {tagInfo.tag}
+                                    </span>
+                                  </div>
+
+                                  {/* Expand Accordion Button */}
+                                  <div className="flex items-center justify-center">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => toggleRowExpand(cp.id, e)}
+                                      className={`p-0.5 rounded text-muted-foreground/60 hover:text-foreground hover:bg-muted/60 transition-all cursor-pointer ${isExpanded ? "text-sky-600 dark:text-sky-400" : ""
+                                        }`}
+                                      title={isExpanded ? "Collapse KPI details" : "Expand KPI details"}
+                                    >
+                                      <ChevronDown
+                                        className={`h-3 w-3 transition-transform duration-200 ${isExpanded ? "rotate-180 text-sky-500" : ""}`}
+                                      />
+                                    </button>
+                                  </div>
                                 </div>
-                              </div>
+                              ) : (
+                                <div
+                                  onClick={() => setActiveCheckpointId(cp.id)}
+                                  className="grid grid-cols-[16px_68px_52px_38px_48px_1fr_18px] items-center pl-1.5 pr-1.5 py-1 cursor-pointer text-[10px] font-sans h-[30px]"
+                                >
+                                  {/* Selection Indicator */}
+                                  <div className="flex items-center justify-start">
+                                    {isSelected ? (
+                                      <span
+                                        className="flex h-3 w-3 items-center justify-center rounded-full border-2 border-sky-600 bg-sky-500/30 text-sky-600"
+                                        title="Active capture"
+                                      >
+                                        <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />
+                                      </span>
+                                    ) : (
+                                      <span
+                                        className="flex h-3 w-3 items-center justify-center rounded-full border border-border/80 group-hover:border-sky-500 group-hover:bg-sky-500/10 transition-all opacity-40 group-hover:opacity-100"
+                                        title="Click to select capture"
+                                      />
+                                    )}
+                                  </div>
+
+                                  {/* Date */}
+                                  <div className="truncate">
+                                    <span className={`truncate text-[10px] font-sans tabular-nums tracking-tight ${isSelected ? "font-semibold text-sky-950 dark:text-sky-100" : "font-normal text-foreground"}`}>
+                                      {dt.date}
+                                    </span>
+                                  </div>
+
+                                  {/* Time */}
+                                  <div className={`truncate text-[10px] font-sans tabular-nums tracking-tight ${isSelected ? "text-sky-800/90 dark:text-sky-200/90 font-medium" : "text-muted-foreground"}`}>
+                                    {dt.time}
+                                  </div>
+
+                                  {/* Tag Chip */}
+                                  <div className="flex items-center justify-center">
+                                    <span
+                                      className={`inline-flex items-center justify-center w-[26px] h-[14px] rounded-[3px] text-[8px] font-bold font-sans border leading-none shrink-0 ${tagInfo.className}`}
+                                      title={tagInfo.title}
+                                    >
+                                      {tagInfo.tag}
+                                    </span>
+                                  </div>
+
+                                  {/* PEAK Value */}
+                                  <div
+                                    className="flex items-center justify-end pr-1 truncate"
+                                    title={cp.accel_peak != null ? `Peak Acceleration: ${cp.accel_peak.toFixed(2)} g` : "Peak not available"}
+                                  >
+                                    <span className={`tabular-nums text-[10px] font-sans ${isSelected ? "text-sky-950 dark:text-sky-100 font-medium" : cp.accel_peak != null ? "text-foreground font-medium" : "text-muted-foreground/60"}`}>
+                                      {cp.accel_peak != null ? `${cp.accel_peak.toFixed(1)}g` : "—"}
+                                    </span>
+                                  </div>
+
+                                  {/* RMS with Status Indicator */}
+                                  <div
+                                    className="flex items-center justify-end gap-1.5 pr-0.5 truncate"
+                                    title={rmsTooltip}
+                                  >
+                                    {statusDot}
+                                    <span
+                                      className={`font-semibold tabular-nums text-[10px] font-sans ${isCritical
+                                        ? "text-rose-600 font-bold"
+                                        : isWarning
+                                          ? "text-amber-600 dark:text-amber-400"
+                                          : isSelected
+                                            ? "text-sky-950 dark:text-sky-100"
+                                            : rmsVal != null
+                                              ? "text-foreground"
+                                              : "text-muted-foreground"
+                                        }`}
+                                    >
+                                      {rmsVal != null ? rmsVal.toFixed(1) : "—"}
+                                    </span>
+                                  </div>
+
+                                  {/* Expand Accordion Button */}
+                                  <div className="flex items-center justify-center">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => toggleRowExpand(cp.id, e)}
+                                      className={`p-0.5 rounded text-muted-foreground/60 hover:text-foreground hover:bg-muted/60 transition-all cursor-pointer ${isExpanded ? "text-sky-600 dark:text-sky-400" : ""
+                                        }`}
+                                      title={isExpanded ? "Collapse KPI details" : "Expand KPI details"}
+                                    >
+                                      <ChevronDown
+                                        className={`h-3 w-3 transition-transform duration-200 ${isExpanded ? "rotate-180 text-sky-500" : ""}`}
+                                      />
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
 
                               {/* Expandable Accordion KPI Details */}
                               {isExpanded && (
-                                <div className="bg-muted/40 dark:bg-muted/20 border-t border-border/50 px-2.5 py-1.5 space-y-1.5 text-[10.5px] font-mono select-text">
+                                <div className="bg-muted/40 dark:bg-muted/20 border-t border-border/50 px-2.5 py-1.5 space-y-1.5 text-[10.5px] font-sans tabular-nums select-text">
                                   <div className="grid grid-cols-3 gap-1">
                                     <div>
                                       <div className="text-[8px] uppercase tracking-wider text-muted-foreground font-sans font-bold truncate">
-                                        MEAN
+                                        RMS
                                       </div>
                                       <div className="font-semibold text-foreground truncate">
                                         {cp.accel_rms != null
@@ -4677,7 +5152,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                                     </div>
                                     <div>
                                       <div className="text-[8px] uppercase tracking-wider text-muted-foreground font-sans font-bold truncate">
-                                        RIPPLE
+                                        P2P
                                       </div>
                                       <div className="font-semibold text-foreground truncate">
                                         {cp.accel_p2p != null
@@ -4687,7 +5162,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                                     </div>
                                   </div>
 
-                                  <div className="border-t border-dashed border-border/60 pt-1 text-[9.5px] font-mono text-muted-foreground whitespace-nowrap overflow-hidden flex items-center justify-between">
+                                  <div className="border-t border-dashed border-border/60 pt-1 text-[9.5px] font-sans tabular-nums text-muted-foreground whitespace-nowrap overflow-hidden flex items-center justify-between">
                                     <div className="truncate">
                                       <span className="text-muted-foreground">Window: </span>
                                       <span className="text-foreground font-medium">
@@ -4700,6 +5175,24 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                                       </span>
                                     ) : null}
                                   </div>
+
+                                  {/* Session Name (For MAN tag and named captures) */}
+                                  {(tagInfo.tag === "MAN" || cp.trigger_type === "manual" || cp.name) && (
+                                    <div className="border-t border-dashed border-border/60 pt-1 text-[9.5px] text-muted-foreground flex items-center justify-between gap-1.5">
+                                      <span className="shrink-0 font-sans font-semibold text-foreground/85 flex items-center gap-1">
+                                        <span className="inline-flex items-center justify-center w-[26px] h-[14px] rounded-[3px] text-[8px] font-bold font-sans border leading-none bg-purple-50 text-purple-700 border-purple-200/90 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/80 shrink-0">
+                                          MAN
+                                        </span>
+                                        <span>Session Name:</span>
+                                      </span>
+                                      <span
+                                        className="text-sky-600 dark:text-sky-400 font-semibold font-sans text-[10.5px] truncate"
+                                        title={cp.name || "—"}
+                                      >
+                                        {cp.name ? cp.name : <span className="text-muted-foreground/40 italic font-normal">—</span>}
+                                      </span>
+                                    </div>
+                                  )}
 
                                   {cp.trigger_type && (
                                     <div className="border-t border-dashed border-border/60 pt-1 text-[9.5px] text-muted-foreground flex items-center justify-between">
@@ -4753,8 +5246,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                         type="button"
                         onClick={handleTogglePauseLive}
                         className={`h-5 px-1.5 text-[10px] font-sans font-medium rounded border flex items-center gap-1 cursor-pointer transition-colors ${isLivePaused
-                            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/35 hover:bg-emerald-500/25"
-                            : "bg-muted/30 hover:bg-rose-500/15 text-muted-foreground hover:text-rose-500 border-border/70 hover:border-rose-500/35"
+                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/35 hover:bg-emerald-500/25"
+                          : "bg-muted/30 hover:bg-rose-500/15 text-muted-foreground hover:text-rose-500 border-border/70 hover:border-rose-500/35"
                           }`}
                         title={isLivePaused ? "Resume Live Stream" : "Pause Live Stream"}
                       >
@@ -4789,6 +5282,64 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       <span className="truncate">{liveStatusMsg}</span>
                     </div>
                   ) : null}
+                </div>
+
+                {/* Manual Recording Card (Data Aggregator DB Storage, max 10 mins) */}
+                <div className="p-2.5 rounded-md border border-border/70 bg-card/60 flex flex-col gap-2 shrink-0">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold font-sans uppercase tracking-wider text-muted-foreground">
+                      Measurement Recording
+                    </span>
+                    <span className="inline-flex items-center justify-center w-[26px] h-[14px] rounded-[3px] text-[8px] font-bold font-sans border leading-none bg-purple-50 text-purple-700 border-purple-200/90 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/80 shrink-0">
+                      MAN
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-col">
+                      <div className="flex items-center gap-1.5 text-xs font-sans tabular-nums font-semibold">
+                        {isRecording ? (
+                          <>
+                            <span className="relative flex h-2 w-2 items-center justify-center shrink-0">
+                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-75" />
+                              <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-rose-500" />
+                            </span>
+                            <span className="text-rose-500 tabular-nums font-bold">
+                              {formatLiveElapsed(recordingElapsedSec)}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground font-sans tabular-nums">/ 10:00</span>
+                          </>
+                        ) : (
+                          <span className="text-muted-foreground text-[11px] font-sans">Ready to record</span>
+                        )}
+                      </div>
+                      <span className="text-[9.5px] text-muted-foreground/80 font-sans">
+                        Aggregator DB store &bull; Max 10 mins
+                      </span>
+                    </div>
+
+                    {isRecording ? (
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        onClick={handleStopRecording}
+                        className="h-7 px-2.5 text-xs font-sans font-semibold gap-1.5 rounded cursor-pointer shadow-xs"
+                      >
+                        <Square className="h-2.5 w-2.5 fill-current" />
+                        <span>Stop</span>
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleStartRecording}
+                        className="h-7 px-2.5 text-xs font-sans font-semibold gap-1.5 rounded cursor-pointer bg-card/60 text-rose-500 hover:text-rose-400 hover:bg-rose-500/10 border-rose-500/35 hover:border-rose-500/60 shadow-xs"
+                      >
+                        <Circle className="h-2.5 w-2.5 fill-rose-500 text-rose-500" />
+                        <span>Record</span>
+                      </Button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Instantaneous Vibration Metrics Card */}
@@ -4913,11 +5464,23 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 <div className="xl:col-span-7 flex flex-col justify-between min-w-0">
                   {/* Section Header */}
                   <div className="flex items-center justify-between pb-1 mb-1 border-b border-border/40">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 truncate">
                       <Activity className="h-3 w-3 text-sky-500/80 shrink-0" />
-                      <span className="text-[9.5px] font-sans font-bold uppercase tracking-wider text-muted-foreground">
+                      <span className="text-[9.5px] font-sans font-bold uppercase tracking-wider text-muted-foreground shrink-0">
                         Vibration & Signal Metrics
                       </span>
+                      {!isLive && currentCp && (currentCp.trigger_type === "manual" || currentCp.name) && (
+                        <div className="flex items-center gap-1.5 ml-2 pl-2 border-l border-border/50 text-[10px] font-sans truncate">
+                          <span className="inline-flex items-center justify-center w-[26px] h-[14px] rounded-[3px] text-[8px] font-bold font-sans border leading-none bg-purple-50 text-purple-700 border-purple-200/90 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/80 shrink-0">
+                            MAN
+                          </span>
+                          {currentCp.name ? (
+                            <span className="text-sky-600 dark:text-sky-400 font-semibold truncate max-w-[200px] xl:max-w-[320px]" title={currentCp.name}>
+                              {currentCp.name}
+                            </span>
+                          ) : null}
+                        </div>
+                      )}
                     </div>
                     {fftData && (
                       <div className="flex items-center gap-1.5 text-[8.5px] font-sans">
@@ -5263,11 +5826,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       {/* Dominant Peaks Marker Toggle + Number Input (Compact & Dense in Header) */}
                       {(mode === "fft" || mode === "defects") && (
                         <div
-                          className={`flex items-center rounded border transition-all ${
-                            showPeaks
-                              ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
-                              : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40 font-medium"
-                          }`}
+                          className={`flex items-center rounded border transition-all ${showPeaks
+                            ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
+                            : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40 font-medium"
+                            }`}
                         >
                           <button
                             type="button"
@@ -5890,6 +6452,82 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* Modal Prompt: Session Name on Recording Stop (Tag MAN) */}
+        {showNameModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+            <div className="w-full max-w-sm rounded-lg border border-border/80 bg-popover shadow-2xl p-4 flex flex-col gap-3.5">
+              <div className="flex items-center justify-between border-b border-border/50 pb-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-purple-500/20 text-purple-400">
+                    <Radio className="h-3.5 w-3.5" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-semibold text-foreground">Save Recorded Session</h3>
+                    <p className="text-[11px] text-muted-foreground">Session #{recordingCheckpointId} saved to database</p>
+                  </div>
+                </div>
+                <span className="inline-flex items-center justify-center w-[26px] h-[14px] rounded-[3px] text-[8px] font-bold font-sans border leading-none bg-purple-50 text-purple-700 border-purple-200/90 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/80 shrink-0">
+                  MAN
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-xs font-medium text-foreground block">
+                  Enter Session Name:
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={sessionNameInput}
+                  onChange={(e) => setSessionNameInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleSaveSessionName()
+                    if (e.key === "Escape") setShowNameModal(false)
+                  }}
+                  placeholder="e.g. Spindle 1500 RPM full load..."
+                  className="w-full h-8 px-2.5 text-xs rounded border border-border/80 bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sky-500"
+                />
+                <div className="flex items-center justify-between text-[10.5px] text-muted-foreground font-sans">
+                  <span>Tag: <strong className="text-purple-600 dark:text-purple-400 font-semibold">MAN</strong></span>
+                  <span>Max duration: 10 mins</span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setShowNameModal(false)
+                    setSessionNameInput("")
+                  }}
+                  disabled={isSavingName}
+                  className="h-7 text-xs font-sans"
+                >
+                  Skip Name
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={handleSaveSessionName}
+                  disabled={isSavingName}
+                  className="h-7 text-xs font-sans bg-sky-600 hover:bg-sky-500 text-white gap-1.5"
+                >
+                  {isSavingName ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
+                  <span>Save Name</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Fallback Engineering Help Modal (if rendered stand-alone without onOpenHelp) */}
+        {!onOpenHelp && (
+          <EngineeringHelpModal
+            open={localHelpOpen}
+            onOpenChange={setLocalHelpOpen}
+          />
         )}
       </div>
     </div>

@@ -7,6 +7,7 @@ directly over WebSockets with 100% signal integrity and ZERO database writes.
 """
 import time
 import json
+import zlib
 import socket
 import struct
 import asyncio
@@ -14,7 +15,7 @@ import threading
 import queue
 import itertools
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Dict, Set, Optional, List, Any, Tuple
 import numpy as np
 from loguru import logger
@@ -30,7 +31,7 @@ from config import (
     BASE_UDP_PORT
 )
 from db import SessionLocal
-from models.models import MasterTable as MasterTableModel
+from models.models import MasterTable as MasterTableModel, Checkpoint as CheckpointModel, WaveformChunk as WaveformChunkModel
 from services.signal_processing import compute_time_domain_metrics
 
 DEFAULT_SAMPLE_RATE = 26666.666
@@ -196,6 +197,16 @@ class LiveStreamSession:
         self.broadcast_thread: Optional[threading.Thread] = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None
 
+        # Manual live measurement recording state (max 10 mins)
+        self.is_recording: bool = False
+        self.recording_start_time: Optional[float] = None
+        self.recording_checkpoint_id: Optional[int] = None
+        self.recording_samples: List[int] = []
+        self.recording_chunk_buffer: List[int] = []
+        self.recording_chunk_start: Optional[datetime] = None
+        self.MAX_RECORDING_DURATION_SEC: float = 600.0
+        self.recording_lock = threading.Lock()
+
     def set_dsp_params(
         self,
         fft_lines: Optional[int] = None,
@@ -301,6 +312,12 @@ class LiveStreamSession:
 
     def stop(self):
         """Clean teardown: dispatches STOP command and terminates threads."""
+        if self.is_recording:
+            try:
+                self.stop_recording(reason="session_closed")
+            except Exception as e:
+                logger.warning(f"[LiveStream #{self.device_id}] Note closing recording on stop: {e}")
+
         self.stop_event.set()
         try:
             self.send_command("STOP")
@@ -320,10 +337,200 @@ class LiveStreamSession:
                 self.mqtt_client.disconnect()
             except Exception:
                 pass
-        logger.info(f"[LiveStream #{self.device_id}] Stopped session. Zero DB records written.")
+        logger.info(f"[LiveStream #{self.device_id}] Stopped session.")
+
+    def start_recording(self) -> Dict[str, Any]:
+        with self.recording_lock:
+            if self.is_recording:
+                return {
+                    "type": "recording_status",
+                    "status": "already_recording",
+                    "checkpoint_id": self.recording_checkpoint_id,
+                    "elapsed_sec": round(time.time() - (self.recording_start_time or time.time()), 1)
+                }
+
+            db = SessionLocal()
+            try:
+                master = db.query(MasterTableModel).filter(MasterTableModel.device_id == self.device_id).first()
+                target_master_id = master.id if master else (self.master_id or 1)
+
+                cp = CheckpointModel(
+                    master_id=target_master_id,
+                    start=datetime.now(),
+                    is_base=False,
+                    trigger_type="manual",
+                    trigger_details={
+                        "source": "live_recording",
+                        "device_id": self.device_id,
+                        "axis": self.axis.upper()
+                    },
+                    name=None
+                )
+                db.add(cp)
+                db.commit()
+                db.refresh(cp)
+                self.recording_checkpoint_id = cp.id
+                self.is_recording = True
+                self.recording_start_time = time.time()
+                self.recording_samples = []
+                self.recording_chunk_buffer = []
+                self.recording_chunk_start = datetime.now()
+                logger.info(f"[LiveStream #{self.device_id}] Started manual recording into Checkpoint #{cp.id} (Master #{target_master_id})")
+            except Exception as e:
+                logger.error(f"[LiveStream #{self.device_id}] Failed to create Checkpoint for recording: {e}")
+                db.rollback()
+                return {"type": "recording_error", "message": str(e)}
+            finally:
+                db.close()
+
+            status_payload = {
+                "type": "recording_started",
+                "device_id": self.device_id,
+                "master_id": self.master_id,
+                "checkpoint_id": self.recording_checkpoint_id,
+                "max_duration_sec": self.MAX_RECORDING_DURATION_SEC,
+                "start_time": datetime.now(timezone.utc).isoformat()
+            }
+            if self.loop and self.subscribers:
+                asyncio.run_coroutine_threadsafe(self._dispatch_all(json.dumps(status_payload)), self.loop)
+
+            return status_payload
+
+    def _flush_recording_chunk(self, raw_samples_int16: List[int], start_dt: Optional[datetime]):
+        if not raw_samples_int16 or not self.recording_checkpoint_id:
+            return
+        cid = self.recording_checkpoint_id
+        ax = self.axis.upper()
+        sens = self.sensitivity
+        t_start = start_dt or datetime.now()
+
+        def _do_write():
+            db = SessionLocal()
+            try:
+                raw_arr = np.array(raw_samples_int16, dtype=np.int16)
+                compressed = zlib.compress(raw_arr.tobytes(), level=4)
+                chunk = WaveformChunkModel(
+                    checkpoint_id=cid,
+                    axis=ax,
+                    start_time=t_start,
+                    sample_rate=DEFAULT_SAMPLE_RATE,
+                    sample_count=len(raw_arr),
+                    sensitivity=sens,
+                    compression="zlib",
+                    raw_bytes=compressed
+                )
+                db.add(chunk)
+                db.commit()
+            except Exception as e:
+                logger.error(f"[LiveStream #{self.device_id}] Waveform chunk write error: {e}")
+                db.rollback()
+            finally:
+                db.close()
+
+        threading.Thread(target=_do_write, daemon=True).start()
+
+    def stop_recording(self, reason: str = "user_stopped") -> Optional[Dict[str, Any]]:
+        with self.recording_lock:
+            if not self.is_recording or not self.recording_checkpoint_id:
+                return None
+
+            self.is_recording = False
+            cid = self.recording_checkpoint_id
+            start_time = self.recording_start_time
+            all_samples = list(self.recording_samples)
+            chunk_rem = list(self.recording_chunk_buffer)
+            chunk_start = self.recording_chunk_start
+
+            # Reset state
+            self.recording_checkpoint_id = None
+            self.recording_start_time = None
+            self.recording_samples = []
+            self.recording_chunk_buffer = []
+            self.recording_chunk_start = None
+
+        # Synchronously flush remaining samples so all data is committed before notifying
+        if chunk_rem:
+            db = SessionLocal()
+            try:
+                raw_arr = np.array(chunk_rem, dtype=np.int16)
+                compressed = zlib.compress(raw_arr.tobytes(), level=4)
+                chunk = WaveformChunkModel(
+                    checkpoint_id=cid,
+                    axis=self.axis.upper(),
+                    start_time=chunk_start or datetime.now(),
+                    sample_rate=DEFAULT_SAMPLE_RATE,
+                    sample_count=len(raw_arr),
+                    sensitivity=self.sensitivity,
+                    compression="zlib",
+                    raw_bytes=compressed
+                )
+                db.add(chunk)
+                db.commit()
+            except Exception as e:
+                logger.error(f"[LiveStream #{self.device_id}] Final chunk write error: {e}")
+                db.rollback()
+            finally:
+                db.close()
+
+        total_sample_count = len(all_samples)
+        duration_sec = round(float(total_sample_count / DEFAULT_SAMPLE_RATE), 2) if total_sample_count > 0 else 0.0
+
+        metrics = {}
+        if total_sample_count > 0:
+            try:
+                raw_array = np.array(all_samples, dtype=np.int16)
+                samples_g = raw_array.astype(np.float64) * self.sensitivity
+                metrics = compute_time_domain_metrics(samples_g, DEFAULT_SAMPLE_RATE)
+            except Exception as e:
+                logger.warning(f"[LiveStream #{self.device_id}] Stop metrics calculation note: {e}")
+
+        db = SessionLocal()
+        try:
+            cp = db.query(CheckpointModel).filter(CheckpointModel.id == cid).first()
+            if cp:
+                cp.end = datetime.now()
+                cp.duration = duration_sec
+                cp.axis = self.axis.upper()
+                cp.accel_rms = metrics.get("accel_rms")
+                cp.accel_peak = metrics.get("accel_peak")
+                cp.accel_p2p = metrics.get("accel_p2p")
+                cp.crest_factor = metrics.get("crest_factor")
+                cp.kurtosis = metrics.get("kurtosis")
+                cp.velocity_rms = metrics.get("velocity_rms")
+                cp.iso_zone = metrics.get("iso_zone")
+                db.commit()
+                logger.info(
+                    f"[LiveStream #{self.device_id}] Finalized Checkpoint #{cid} "
+                    f"({total_sample_count} pts, {duration_sec}s, Axis {cp.axis}). "
+                    f"RMS={cp.accel_rms}, Vel RMS={cp.velocity_rms}"
+                )
+        except Exception as e:
+            logger.error(f"[LiveStream #{self.device_id}] Failed to finalize Checkpoint #{cid}: {e}")
+            db.rollback()
+        finally:
+            db.close()
+
+        stop_payload = {
+            "type": "recording_stopped",
+            "device_id": self.device_id,
+            "master_id": self.master_id,
+            "checkpoint_id": cid,
+            "duration": duration_sec,
+            "sample_count": total_sample_count,
+            "reason": reason,
+            "axis": self.axis.lower(),
+            "metrics": metrics
+        }
+        if self.loop and self.subscribers:
+            asyncio.run_coroutine_threadsafe(self._dispatch_all(json.dumps(stop_payload)), self.loop)
+
+        return stop_payload
 
     def set_axis(self, new_axis: str):
         """Update live measurement axis."""
+        if self.is_recording:
+            logger.warning(f"[LiveStream #{self.device_id}] Cannot switch axis while live recording is active.")
+            return
         clean = new_axis.upper().strip()
         if clean in ("X", "Y", "Z"):
             self.axis = clean
@@ -543,6 +750,22 @@ class LiveStreamSession:
                 batch_data.extend(arr.tolist())
                 batch_sample_count += B
 
+                if self.is_recording:
+                    elapsed = time.time() - (self.recording_start_time or time.time())
+                    if elapsed >= self.MAX_RECORDING_DURATION_SEC:
+                        logger.info(f"[LiveStream #{self.device_id}] 10-minute limit reached, auto-stopping recording.")
+                        threading.Thread(target=self.stop_recording, kwargs={"reason": "max_duration_reached"}, daemon=True).start()
+                    else:
+                        with self.recording_lock:
+                            if self.is_recording:
+                                self.recording_samples.extend(raw_samples)
+                                self.recording_chunk_buffer.extend(raw_samples)
+                                if len(self.recording_chunk_buffer) >= 26624:
+                                    to_flush = self.recording_chunk_buffer[:26624]
+                                    self.recording_chunk_buffer = self.recording_chunk_buffer[26624:]
+                                    self._flush_recording_chunk(to_flush, self.recording_chunk_start)
+                                    self.recording_chunk_start = datetime.now()
+
             if batch_sample_count > 0:
                 with self._lock:
                     self.t_data.extend(batch_times)
@@ -568,7 +791,13 @@ class LiveStreamSession:
                     "device_id": self.device_id,
                     "packets_received": self.packet_count,
                     "elapsed_sec": int(time.time() - self.start_time),
-                    "axis": self.axis.lower()
+                    "axis": self.axis.lower(),
+                    "recording": {
+                        "is_recording": self.is_recording,
+                        "elapsed_sec": round(time.time() - self.recording_start_time, 1) if (self.is_recording and self.recording_start_time) else 0.0,
+                        "max_duration_sec": self.MAX_RECORDING_DURATION_SEC,
+                        "checkpoint_id": self.recording_checkpoint_id
+                    }
                 }
 
             avail = int(min(t_len, req_samples))
@@ -719,6 +948,12 @@ class LiveStreamSession:
                 "dominant_frequency_hz": round(dominant_freq, 2),
                 "dominant_amplitude": dominant_amp,
                 "top_peaks": top_peaks
+            },
+            "recording": {
+                "is_recording": self.is_recording,
+                "elapsed_sec": round(time.time() - self.recording_start_time, 1) if (self.is_recording and self.recording_start_time) else 0.0,
+                "max_duration_sec": self.MAX_RECORDING_DURATION_SEC,
+                "checkpoint_id": self.recording_checkpoint_id
             },
             "stats": {
                 "packets_received": self.packet_count,

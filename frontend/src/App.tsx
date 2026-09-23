@@ -6,6 +6,7 @@ import { FleetOverviewPage } from "@/pages/FleetOverviewPage"
 import { VibrationWorkstation } from "@/components/vibration/VibrationWorkstation"
 import { MachineModal } from "@/components/config/MachineModal"
 import { SensorModal } from "@/components/config/SensorModal"
+import { EngineeringHelpModal } from "@/components/vibration/EngineeringHelpModal"
 import {
   api,
   Machine,
@@ -80,6 +81,7 @@ export const AppContent: React.FC = () => {
   const [sensorModalOpen, setSensorModalOpen] = useState<boolean>(false)
   const [editingSensor, setEditingSensor] = useState<MasterTable | null>(null)
   const [preselectedMachineId, setPreselectedMachineId] = useState<number | undefined>(undefined)
+  const [helpModalOpen, setHelpModalOpen] = useState<boolean>(false)
 
   // Synchronized route navigation handler
   const navigate = useCallback(
@@ -233,6 +235,7 @@ export const AppContent: React.FC = () => {
         onToggle={toggleSidebar}
         activeNav={activeNav}
         onSelectNav={(id) => navigate(id as NavSection)}
+        onOpenHelp={() => setHelpModalOpen(true)}
       />
 
         {/* Main Workspace Area (Each section hosts its own top toolbar) */}
@@ -275,6 +278,7 @@ export const AppContent: React.FC = () => {
               onNavigateToDiagnostics={(machineId, checkpointId) => {
                 navigate("vibration", { machineId, checkpointId })
               }}
+              onOpenHelp={() => setHelpModalOpen(true)}
             />
           )}
 
@@ -285,6 +289,7 @@ export const AppContent: React.FC = () => {
               initialMachineId={diagMachineId}
               initialCheckpointId={diagCheckpointId}
               onNavigateToFleet={() => navigate("fleet")}
+              onOpenHelp={() => setHelpModalOpen(true)}
             />
           )}
         </main>
@@ -306,6 +311,12 @@ export const AppContent: React.FC = () => {
         machines={machines}
         initialData={editingSensor}
         preselectedMachineId={preselectedMachineId}
+      />
+
+      {/* Vibration Engineering Documentation & Help Modal */}
+      <EngineeringHelpModal
+        open={helpModalOpen}
+        onOpenChange={setHelpModalOpen}
       />
     </div>
   )

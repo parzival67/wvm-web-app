@@ -92,8 +92,17 @@ async def websocket_live_stream(
                     session.paused = True
                 elif action == "resume":
                     session.paused = False
-            except Exception:
-                pass
+                elif action == "start_recording":
+                    logger.info(f"[Edge WS Live #{clean_device_id}] Starting manual recording session...")
+                    res = session.start_recording()
+                    await websocket.send_text(json.dumps(res))
+                elif action == "stop_recording":
+                    logger.info(f"[Edge WS Live #{clean_device_id}] Stopping manual recording session...")
+                    res = session.stop_recording(reason=cmd.get("reason", "user_stopped"))
+                    if res:
+                        await websocket.send_text(json.dumps(res))
+            except Exception as cmd_err:
+                logger.warning(f"[Edge WS Live #{clean_device_id}] Command parsing/execution error: {cmd_err}")
 
     except WebSocketDisconnect:
         logger.info(f"[Edge WS Live #{clean_device_id}] Client disconnected.")

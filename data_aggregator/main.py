@@ -60,6 +60,7 @@ def startup_event():
 
             conn.execute(text("ALTER TABLE checkpoint ADD COLUMN IF NOT EXISTS trigger_type VARCHAR(20) DEFAULT 'interval'"))
             conn.execute(text("ALTER TABLE checkpoint ADD COLUMN IF NOT EXISTS trigger_details JSON"))
+            conn.execute(text("ALTER TABLE checkpoint ADD COLUMN IF NOT EXISTS name VARCHAR(200)"))
     except Exception as e:
         logger.warning(f"Column migration notice: {e}")
 

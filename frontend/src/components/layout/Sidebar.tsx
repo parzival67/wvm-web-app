@@ -8,6 +8,7 @@ import {
   Sun,
   Moon,
   Cpu,
+  HelpCircle,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
@@ -18,6 +19,7 @@ interface SidebarProps {
   onToggle: () => void
   activeNav: string
   onSelectNav: (id: string) => void
+  onOpenHelp?: () => void
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -25,6 +27,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggle,
   activeNav,
   onSelectNav,
+  onOpenHelp,
 }) => {
   const { theme, setTheme } = useTheme()
 
@@ -132,8 +135,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
           })}
         </nav>
 
-        {/* Footer Area: Theme Toggle */}
-        <div className="border-t border-[#262626] p-2">
+        {/* Footer Area: Docs/Help & Theme Toggle */}
+        <div className="border-t border-[#262626] p-2 space-y-1">
+          {onOpenHelp && (
+            collapsed ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={onOpenHelp}
+                    className="w-full h-7 text-xs font-normal rounded-[3px] text-neutral-400 hover:text-sky-400 hover:bg-[#181818] cursor-pointer"
+                    title="Docs & Formulas"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5 text-sky-400" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="right" className="rounded-[3px] p-2 text-xs bg-[#181818] text-neutral-100 border border-[#333333] shadow-lg">
+                  <p className="font-semibold text-xs text-neutral-100">Docs &amp; Formulas</p>
+                  <p className="text-[10px] text-neutral-400">Engineering guide, FFT vs Peak, ISO 10816</p>
+                </TooltipContent>
+              </Tooltip>
+            ) : (
+              <Button
+                variant="ghost"
+                size="default"
+                onClick={onOpenHelp}
+                className="w-full h-7 text-xs font-normal rounded-[3px] text-neutral-400 hover:text-sky-400 hover:bg-[#181818] cursor-pointer justify-start gap-2"
+              >
+                <HelpCircle className="h-3.5 w-3.5 text-sky-400" />
+                <span>Docs &amp; Formulas</span>
+              </Button>
+            )
+          )}
+
+          {/* Theme Toggle */}
           <Button
             variant="ghost"
             size={collapsed ? "icon" : "default"}

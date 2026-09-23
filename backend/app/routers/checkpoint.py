@@ -101,6 +101,7 @@ def get_checkpoints_brief(
         CheckpointModel.is_base,
         CheckpointModel.velocity_rms,
         CheckpointModel.trigger_type,
+        CheckpointModel.name,
         has_waveform_subq.label("has_waveform")
     )
     if master_id is not None:
@@ -124,10 +125,28 @@ def get_checkpoints_brief(
             "is_base": bool(r.is_base),
             "velocity_rms": r.velocity_rms,
             "trigger_type": getattr(r, "trigger_type", "interval") or "interval",
+            "name": getattr(r, "name", None),
             "has_waveform": bool(r.has_waveform)
         } 
         for r in results
     ]
+
+
+from pydantic import BaseModel
+
+class CheckpointNamePayload(BaseModel):
+    name: str
+
+@router.patch("/{checkpoint_id}/name")
+def update_checkpoint_name(checkpoint_id: int, payload: CheckpointNamePayload, db: Session = Depends(get_db)):
+    """Update checkpoint name (e.g. for manually recorded sessions)."""
+    checkpoint = db.query(CheckpointModel).filter(CheckpointModel.id == checkpoint_id).first()
+    if not checkpoint:
+        raise HTTPException(status_code=404, detail="Checkpoint not found")
+    checkpoint.name = payload.name.strip()
+    db.commit()
+    db.refresh(checkpoint)
+    return {"message": "Checkpoint name updated", "id": checkpoint.id, "name": checkpoint.name}
 
 
 @router.post("/{checkpoint_id}/set-base")

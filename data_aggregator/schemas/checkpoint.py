@@ -9,6 +9,8 @@ class CheckpointBase(BaseModel):
     end: Optional[datetime] = None
     duration: Optional[float] = None
     is_base: bool = False
+    name: Optional[str] = None
+    trigger_type: Optional[str] = "interval"
 
 
 

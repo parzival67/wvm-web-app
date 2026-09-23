@@ -19,6 +19,7 @@ class CheckpointBase(BaseModel):
     iso_zone: Optional[str] = None
     trigger_type: Optional[str] = "interval"  # "interval", "threshold", "machining", "manual"
     trigger_details: Optional[Dict[str, Any]] = None
+    name: Optional[str] = None
 
 
 class CheckpointCreate(CheckpointBase):
@@ -41,6 +42,7 @@ class CheckpointUpdate(BaseModel):
     iso_zone: Optional[str] = None
     trigger_type: Optional[str] = None
     trigger_details: Optional[Dict[str, Any]] = None
+    name: Optional[str] = None
 
 
 class Checkpoint(CheckpointBase):

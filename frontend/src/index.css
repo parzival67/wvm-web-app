@@ -176,7 +176,6 @@
   *::before,
   *::after {
     @apply border-border;
-    font-family: 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   }
 
   html,
@@ -231,19 +230,19 @@
   }
 
   .uplot .u-cursor-x {
-    border-right: 1px dashed rgba(2, 132, 199, 0.7) !important;
+    border-right: 1px dashed rgba(15, 23, 42, 0.3) !important;
   }
 
   .uplot .u-cursor-y {
-    border-bottom: 1px dashed rgba(2, 132, 199, 0.7) !important;
+    border-bottom: 1px dashed rgba(15, 23, 42, 0.3) !important;
   }
 
   .dark .uplot .u-cursor-x {
-    border-right: 1px dashed rgba(56, 189, 248, 0.65) !important;
+    border-right: 1px dashed rgba(255, 255, 255, 0.25) !important;
   }
 
   .dark .uplot .u-cursor-y {
-    border-bottom: 1px dashed rgba(56, 189, 248, 0.65) !important;
+    border-bottom: 1px dashed rgba(255, 255, 255, 0.25) !important;
   }
 
   .uplot .u-cursor-pt {
@@ -348,6 +347,41 @@
   .no-spinner {
     -moz-appearance: textfield;
     appearance: textfield;
+  }
+
+  /* KaTeX mathematical typesetting - pure default LaTeX font */
+  .katex-display {
+    margin: 0.2em 0 !important;
+  }
+  .katex {
+    font-family: KaTeX_Main, "Times New Roman", serif !important;
+    text-rendering: auto;
+  }
+  .katex * {
+    font-family: inherit;
+  }
+  .katex .mathnormal {
+    font-family: KaTeX_Math, "Times New Roman", serif !important;
+    font-style: italic !important;
+  }
+  .katex .mathit {
+    font-family: KaTeX_Math, "Times New Roman", serif !important;
+    font-style: italic !important;
+  }
+  .katex .mathrm,
+  .katex .text {
+    font-family: KaTeX_Main, "Times New Roman", serif !important;
+    font-style: normal !important;
+  }
+  .katex .mathbf {
+    font-family: KaTeX_Main, "Times New Roman", serif !important;
+    font-weight: bold !important;
+  }
+  .katex .amsrm {
+    font-family: KaTeX_AMS, serif !important;
+  }
+  .katex .mainrm {
+    font-family: KaTeX_Main, serif !important;
   }
 }
 

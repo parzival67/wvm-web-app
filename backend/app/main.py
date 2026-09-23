@@ -57,6 +57,7 @@ def startup_event():
             # Checkpoint trigger columns
             conn.execute(text("ALTER TABLE checkpoint ADD COLUMN IF NOT EXISTS trigger_type VARCHAR(20) DEFAULT 'interval'"))
             conn.execute(text("ALTER TABLE checkpoint ADD COLUMN IF NOT EXISTS trigger_details JSON"))
+            conn.execute(text("ALTER TABLE checkpoint ADD COLUMN IF NOT EXISTS name VARCHAR(200)"))
 
         logger.info("Database schema initialized and columns verified.")
         # Eagerly initialize State Node MQTT manager

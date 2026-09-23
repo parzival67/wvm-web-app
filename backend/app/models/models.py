@@ -102,6 +102,7 @@ class Checkpoint(Base):
     # Trigger metadata tag & snapshot
     trigger_type = Column(String(20), default="interval", nullable=True, index=True)  # "interval", "threshold", "machining", "manual"
     trigger_details = Column(JSON, nullable=True)                                     # Runtime context e.g. {"current_a": 3.82, "node": "s3-a73c30"}
+    name = Column(String(200), nullable=True)                                         # User-provided session name (manual captures)
 
     # Relationships
     master_table = relationship("MasterTable", back_populates="checkpoints")
