@@ -229,8 +229,14 @@ class StateNodeManager:
                 if current_val is None:
                     continue
 
-                c_min = pt.idle_current_min if pt.idle_current_min is not None else 1.5
-                c_max = pt.idle_current_max if pt.idle_current_max is not None else 4.5
+                if pt.idle_current is not None:
+                    target = float(pt.idle_current)
+                    tol = float(pt.idle_tolerance_pct if pt.idle_tolerance_pct is not None else 10.0)
+                    c_min = max(0.0, round(target * (1.0 - tol / 100.0), 2))
+                    c_max = round(target * (1.0 + tol / 100.0), 2)
+                else:
+                    c_min = pt.idle_current_min if pt.idle_current_min is not None else 1.5
+                    c_max = pt.idle_current_max if pt.idle_current_max is not None else 4.5
                 dwell_sec = pt.idle_dwell_sec if pt.idle_dwell_sec is not None else 3.0
                 cooldown_sec = pt.cooldown_sec if pt.cooldown_sec is not None else 300
 
@@ -294,6 +300,10 @@ class StateNodeManager:
                 node_copy["last_seen_sec_ago"] = int(age)
                 result.append(node_copy)
         return result
+
+    def list_nodes(self, max_stale_sec: float = 15.0) -> List[Dict[str, Any]]:
+        """Alias for get_discovered_nodes."""
+        return self.get_discovered_nodes(max_stale_sec=max_stale_sec)
 
     def get_node(self, device_id: str, max_stale_sec: float = 15.0) -> Optional[Dict[str, Any]]:
         now = time.time()

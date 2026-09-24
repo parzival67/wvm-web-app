@@ -9,7 +9,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { StateNode, StateNodeRemoteConfig, api } from "@/services/api"
+import { StateNode, StateNodeRemoteConfig, MasterTable, api } from "@/services/api"
 import {
   Sliders,
   CheckCircle2,
@@ -65,14 +65,14 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
       const c = existingConfig[ch] || {}
       const scale = c.scale_factor != null ? Number(c.scale_factor) : 0.030
       const cutoff = c.noise_cutoff != null ? Number(c.noise_cutoff) : 0.050
-      const idle = c.idle_threshold != null ? Number(c.idle_threshold) : undefined
+      const idle = c.idle_threshold != null && (c.idle_threshold as any) !== "" ? Number(c.idle_threshold) : 3.00
       const prod = c.production_threshold != null ? Number(c.production_threshold) : undefined
       init[ch] = {
         enabled: c.enabled !== false,
         scale_factor: (Number.isFinite(scale) ? scale : 0.030).toFixed(3),
         bias_mv: Math.round(c.bias_mv != null ? Number(c.bias_mv) : 1650.0),
         noise_cutoff: (Number.isFinite(cutoff) ? cutoff : 0.050).toFixed(3),
-        idle_threshold: idle != null && Number.isFinite(idle) ? idle.toFixed(2) : "",
+        idle_threshold: (Number.isFinite(idle) ? idle : 3.00).toFixed(2),
         production_threshold: prod != null && Number.isFinite(prod) ? prod.toFixed(2) : "",
       }
     })
@@ -103,14 +103,14 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
         const c = cfgs[ch] || {}
         const scale = c.scale_factor != null ? Number(c.scale_factor) : 0.030
         const cutoff = c.noise_cutoff != null ? Number(c.noise_cutoff) : 0.050
-        const idle = c.idle_threshold != null ? Number(c.idle_threshold) : undefined
+        const idle = c.idle_threshold != null && (c.idle_threshold as any) !== "" ? Number(c.idle_threshold) : 3.00
         const prod = c.production_threshold != null ? Number(c.production_threshold) : undefined
         updated[ch] = {
           enabled: c.enabled !== false,
           scale_factor: (Number.isFinite(scale) ? scale : 0.030).toFixed(3),
           bias_mv: Math.round(c.bias_mv != null ? Number(c.bias_mv) : 1650.0),
           noise_cutoff: (Number.isFinite(cutoff) ? cutoff : 0.050).toFixed(3),
-          idle_threshold: idle != null && Number.isFinite(idle) ? idle.toFixed(2) : "",
+          idle_threshold: (Number.isFinite(idle) ? idle : 3.00).toFixed(2),
           production_threshold: prod != null && Number.isFinite(prod) ? prod.toFixed(2) : "",
         }
       })
@@ -122,6 +122,30 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
   useEffect(() => {
     if (!isOpen || !node?.device_id) return
     let active = true
+
+    // Fetch mapped sensors to ensure default idle thresholds match mapped sensors
+    api.getMasterTables().then((tables) => {
+      if (active && Array.isArray(tables)) {
+        const mapped = tables.filter((t) => t.state_node_id === node.device_id)
+        setChannels((prev) => {
+          let changed = false
+          const next = { ...prev }
+          CHANNELS.forEach((ch) => {
+            const sensor = mapped.find(
+              (s) => (s.state_node_channel || "ch0").toLowerCase() === ch.toLowerCase()
+            )
+            if (sensor && sensor.idle_current != null && Number.isFinite(Number(sensor.idle_current))) {
+              const sensorIdleStr = Number(sensor.idle_current).toFixed(2)
+              if (!next[ch]?.idle_threshold || next[ch].idle_threshold === "" || next[ch].idle_threshold === "3.00") {
+                next[ch] = { ...next[ch], idle_threshold: sensorIdleStr }
+                changed = true
+              }
+            }
+          })
+          return changed ? next : prev
+        })
+      }
+    }).catch(() => {})
 
     if (node.publish_interval_ms) {
       setPublishInterval(node.publish_interval_ms)
@@ -315,7 +339,7 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
               <Sliders className="h-4 w-4 text-slate-500 dark:text-zinc-400 shrink-0" />
               <DialogTitle className="text-sm font-semibold text-foreground truncate leading-none">
                 Configure State Node:{" "}
-                <span className="font-sans text-[15px] font-bold text-sky-600 dark:text-sky-400 ml-0.5">
+                <span className="font-mono text-[14px] font-bold text-sky-600 dark:text-sky-400 ml-0.5">
                   {node.device_id}
                 </span>
               </DialogTitle>
@@ -395,7 +419,7 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
                     Live Reading
                   </th>
                   <th className="py-2 px-2.5 text-center border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap font-medium">
-                    Idle Thresh
+                    Idle Thresh (A)
                   </th>
                   <th className="py-2 px-2.5 text-center border-r border-slate-200 dark:border-zinc-700 whitespace-nowrap font-medium">
                     Prod Thresh
@@ -484,12 +508,12 @@ export const StateNodeConfigModal: React.FC<StateNodeConfigModalProps> = ({
                           <input
                             type="number"
                             step={0.01}
-                            placeholder="0.00"
+                            placeholder="3.00"
                             value={cfg.idle_threshold}
                             onChange={(e) =>
                               handleChannelChange(ch, "idle_threshold", e.target.value)
                             }
-                            onBlur={() => handleBlurRound(ch, "idle_threshold")}
+                            onBlur={() => handleBlurRound(ch, "idle_threshold", 3.0)}
                             disabled={!cfg.enabled}
                             className="w-12 h-6 px-1 text-xs text-right font-sans tabular-nums bg-transparent border-0 focus:outline-none disabled:opacity-40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />

@@ -234,6 +234,29 @@ export const SensorModal: React.FC<SensorModalProps> = ({
   const [idleDurationSec, setIdleDurationSec] = useState<number>(initialData?.idle_duration_sec ?? (initialData?.sample_duration_sec ?? 5))
   const [availableStateNodes, setAvailableStateNodes] = useState<any[]>([])
 
+  const selectedStateNode = useMemo(() => {
+    return availableStateNodes.find((n) => n.device_id === stateNodeId) || null
+  }, [availableStateNodes, stateNodeId])
+
+  const handleSelectStateNode = (nodeId: string) => {
+    setStateNodeId(nodeId)
+    const node = availableStateNodes.find((n) => n.device_id === nodeId)
+    const ch = stateNodeChannel.toLowerCase().trim()
+    const chIdle = node?.channels_config?.[ch]?.idle_threshold
+    if (chIdle != null && Number.isFinite(Number(chIdle)) && Number(chIdle) > 0) {
+      setIdleCurrent(Number(chIdle))
+    }
+  }
+
+  const handleSelectStateNodeChannel = (channel: string) => {
+    setStateNodeChannel(channel)
+    const ch = channel.toLowerCase().trim()
+    const chIdle = selectedStateNode?.channels_config?.[ch]?.idle_threshold
+    if (chIdle != null && Number.isFinite(Number(chIdle)) && Number(chIdle) > 0) {
+      setIdleCurrent(Number(chIdle))
+    }
+  }
+
   const idleCalculatedMin = useMemo(() => {
     return Math.max(0, Number((idleCurrent * (1 - idleTolerancePct / 100)).toFixed(2)))
   }, [idleCurrent, idleTolerancePct])
@@ -1252,7 +1275,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                               <Label className="text-[11px] font-medium text-muted-foreground font-sans">Mapped State Node (CT)</Label>
                               <Select
                                 value={stateNodeId}
-                                onValueChange={setStateNodeId}
+                                onValueChange={handleSelectStateNode}
                               >
                                 <SelectTrigger className="h-7 text-xs rounded border-slate-200 dark:border-zinc-700 bg-background px-2.5 w-full font-sans">
                                   <SelectValue placeholder="Select Current State Node" />
@@ -1277,7 +1300,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                               <Label className="text-[11px] font-medium text-muted-foreground font-sans">Current Channel</Label>
                               <Select
                                 value={stateNodeChannel}
-                                onValueChange={setStateNodeChannel}
+                                onValueChange={handleSelectStateNodeChannel}
                               >
                                 <SelectTrigger className="h-7 text-xs rounded border-slate-200 dark:border-zinc-700 bg-background px-2.5 w-full font-sans">
                                   <SelectValue />
@@ -1343,6 +1366,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                               </Select>
                             </div>
                           </div>
+
 
                           {/* Visual Window Preview Pill */}
                           <div className="rounded border border-amber-500/20 bg-amber-500/5 px-2.5 py-1.5 flex items-center justify-between text-[11px] font-sans text-amber-700 dark:text-amber-400">

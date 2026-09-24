@@ -10,9 +10,10 @@ import { StateNodeConfigModal } from "./StateNodeConfigModal"
 
 interface StateNodesTabProps {
   searchQuery?: string
+  onRefreshData?: () => void
 }
 
-export const StateNodesTab: React.FC<StateNodesTabProps> = ({ searchQuery = "" }) => {
+export const StateNodesTab: React.FC<StateNodesTabProps> = ({ searchQuery = "", onRefreshData }) => {
   const [nodes, setNodes] = useState<StateNode[]>([])
   const [loading, setLoading] = useState<boolean>(true)
   const [selectedNode, setSelectedNode] = useState<StateNode | null>(null)
@@ -120,7 +121,7 @@ export const StateNodesTab: React.FC<StateNodesTabProps> = ({ searchQuery = "" }
                 <div>
                   {/* Compact Card Header */}
                   <div className="py-2 px-2.5 border-b border-border/60 bg-muted/20 flex items-center justify-between gap-2">
-                    <span className="font-bold text-sm text-foreground truncate tracking-tight">
+                    <span className="font-bold text-sm text-foreground truncate tracking-tight font-mono">
                       {node.device_id}
                     </span>
 
@@ -146,8 +147,6 @@ export const StateNodesTab: React.FC<StateNodesTabProps> = ({ searchQuery = "" }
                       const isEnabled = channelsCfg[chKey]?.enabled !== false
                       const scaleFactor = channelsCfg[chKey]?.scale_factor || 0.03
                       const rating = scaleFactor >= 0.045 ? "60A" : "30A"
-                      const idleThresh = channelsCfg[chKey]?.idle_threshold
-                      const prodThresh = channelsCfg[chKey]?.production_threshold
 
                       return (
                         <div
@@ -167,27 +166,16 @@ export const StateNodesTab: React.FC<StateNodesTabProps> = ({ searchQuery = "" }
                                   : "bg-muted-foreground/30"
                               }`}
                             />
-                            <div className="flex flex-col min-w-0">
-                              <div className="flex items-center gap-1">
-                                <span
-                                  className={`font-semibold text-xs ${
-                                    isEnabled ? "text-foreground" : "text-muted-foreground"
-                                  }`}
-                                >
-                                  CH{idx}
-                                </span>
-                                <span className="text-[10px] text-muted-foreground font-normal">
-                                  ({rating})
-                                </span>
-                              </div>
-                              {isEnabled && (idleThresh != null || prodThresh != null) && (
-                                <span className="text-[9.5px] text-muted-foreground/75 font-sans leading-none mt-0.5">
-                                  {idleThresh != null && `Idle: ${idleThresh}A`}
-                                  {idleThresh != null && prodThresh != null && " · "}
-                                  {prodThresh != null && `Prod: ${prodThresh}A`}
-                                </span>
-                              )}
-                            </div>
+                            <span
+                              className={`font-semibold text-xs ${
+                                isEnabled ? "text-foreground" : "text-muted-foreground"
+                              }`}
+                            >
+                              CH{idx}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground font-normal">
+                              ({rating})
+                            </span>
                           </div>
 
                           {/* True-RMS current reading */}
@@ -236,7 +224,10 @@ export const StateNodesTab: React.FC<StateNodesTabProps> = ({ searchQuery = "" }
             setIsConfigOpen(false)
             setSelectedNode(null)
           }}
-          onConfigSaved={fetchNodes}
+          onConfigSaved={() => {
+            fetchNodes()
+            onRefreshData?.()
+          }}
         />
       )}
     </div>

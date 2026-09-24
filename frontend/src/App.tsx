@@ -261,6 +261,7 @@ export const AppContent: React.FC = () => {
               onEditSensor={handleOpenEditSensor}
               onDeleteSensor={handleDeleteSensor}
               onOpenAddMachine={handleOpenAddMachine}
+              onRefreshData={refreshData}
             />
           )}
 

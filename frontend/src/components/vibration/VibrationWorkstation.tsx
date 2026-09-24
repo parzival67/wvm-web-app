@@ -524,7 +524,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     mode: AnalysisMode
     fftData: FftPlotResponse | null
     selectedUnit: VibrationUnit
-    spectrumType: "standard" | "psd"
+    spectrumType: SpectrumType
     amplitudeScale: AmplitudeScale
     unitSuffix: string
   }>({

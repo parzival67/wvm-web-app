@@ -20,6 +20,7 @@ interface ConfigurationPageProps {
   onEditSensor: (s: MasterTable) => void
   onDeleteSensor: (id: number) => void
   onOpenAddMachine: () => void
+  onRefreshData?: () => void
 }
 
 export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
@@ -34,6 +35,7 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
   onEditSensor,
   onDeleteSensor,
   onOpenAddMachine,
+  onRefreshData,
 }) => {
   const [activeTab, setActiveTab] = useState<string>("mapping")
   const [calculatorSensorId, setCalculatorSensorId] = useState<number | undefined>(undefined)
@@ -153,7 +155,7 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
 
         {/* Tab 2: ESP32-S3 Current State Nodes & Spindle Monitoring */}
         <TabsContent value="state_nodes" className="space-y-3 pt-1">
-          <StateNodesTab searchQuery={searchQuery} />
+          <StateNodesTab searchQuery={searchQuery} onRefreshData={onRefreshData} />
         </TabsContent>
 
         {/* Tab 3: Bearing Defect Diagnostic Calculator */}
