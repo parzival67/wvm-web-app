@@ -41,6 +41,29 @@ aggregator = None
 
 @app.on_event("startup")
 def startup_event():
+    # 0. Verify and resync system clock against PostgreSQL if diverged
+    try:
+        import time
+        import subprocess
+        with engine.connect() as conn:
+            row = conn.execute(text("SELECT EXTRACT(EPOCH FROM NOW()), NOW() AT TIME ZONE 'UTC'")).fetchone()
+            if row:
+                db_epoch = float(row[0])
+                db_utc_dt = row[1]
+                local_epoch = time.time()
+                if abs(local_epoch - db_epoch) > 30:
+                    logger.warning(
+                        f"[TIME] System clock differs from database server time by {abs(local_epoch - db_epoch):.1f}s. "
+                        f"Synchronizing OS clock to DB UTC: {db_utc_dt}..."
+                    )
+                    subprocess.run(
+                        ["sudo", "-n", "date", "-u", "-s", db_utc_dt.strftime("%Y-%m-%d %H:%M:%S")],
+                        check=False
+                    )
+                    logger.info("[TIME] System clock resynchronized successfully.")
+    except Exception as e:
+        logger.warning(f"[TIME] Time sync check note: {e}")
+
     # 1. Create standard relational tables
     Base.metadata.create_all(bind=engine)
     

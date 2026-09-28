@@ -3,6 +3,7 @@ import {
   Sliders,
   LayoutGrid,
   Activity,
+  TrendingUp,
   ChevronLeft,
   ChevronRight,
   Sun,
@@ -49,6 +50,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: "Vibration Diagnostics",
       icon: Activity,
       description: "FFT & Bearing Defect Spectral Overlays",
+    },
+    {
+      id: "analytics",
+      label: "Analytics & Trends",
+      icon: TrendingUp,
+      description: "ISO Severity & Long-Term Health Trends",
     },
   ]
 

@@ -18,7 +18,7 @@ import paho.mqtt.client as mqtt
 
 from app.config import MQTT_BROKER, MQTT_PORT, MQTT_USER, MQTT_PASSKEY
 from app.db import get_db
-from app.models.models import MasterTable as MasterTableModel
+from app.models.models import MasterTable as MasterTableModel, Checkpoint as CheckpointModel
 
 router = APIRouter(prefix="/devices", tags=["devices"])
 
@@ -275,13 +275,94 @@ class DeviceConfigRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 @router.get("/")
-def list_fleet_devices() -> List[Dict[str, Any]]:
+def list_fleet_devices(
+    max_stale_sec: float = Query(3600.0, description="Max stale seconds before marking offline (default 1 hour = 3600s)")
+) -> List[Dict[str, Any]]:
     """
     Get all discovered WVM sensor nodes from MQTT heartbeats.
-    Returns nodes seen within the last 60 seconds.
     """
     scanner = get_scanner()
-    return scanner.get_discovered_nodes(max_stale_sec=120.0)
+    return scanner.get_discovered_nodes(max_stale_sec=max_stale_sec)
+
+
+@router.get("/statuses")
+def get_sensor_statuses(
+    max_stale_sec: float = Query(3600.0, description="Max stale seconds (default 1 hour = 3600s)"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Get reachability and actual online/offline status for all registered sensor nodes.
+    Accounts for high update intervals (e.g. 1 hour or sensor-configured interval).
+    Checks both MQTT scanner heartbeats and recent checkpoint ingestions.
+    """
+    scanner = get_scanner()
+    now_epoch = time.time()
+    now_dt = datetime.now(timezone.utc)
+
+    # Discovered nodes from MQTT scanner
+    discovered_nodes = {n["device_id"]: n for n in scanner.get_discovered_nodes(max_stale_sec=max_stale_sec)}
+
+    sensors = db.query(MasterTableModel).all()
+    statuses: Dict[str, Dict[str, Any]] = {}
+
+    for s in sensors:
+        if not s.device_id:
+            continue
+
+        dev_id = s.device_id
+        interval = s.sample_interval_sec or 3600
+        # Effective threshold: at least 1 hour, or 1.5x the sensor's scheduled interval
+        effective_stale_sec = max(float(interval) * 1.5, max_stale_sec)
+
+        node_info = discovered_nodes.get(dev_id) or scanner._nodes.get(dev_id)
+
+        last_seen_epoch = node_info.get("last_seen_epoch") if node_info else None
+        last_seen_iso = node_info.get("last_seen") if node_info else None
+        ip = node_info.get("ip", "") if node_info else ""
+        rssi = node_info.get("rssi", None) if node_info else None
+
+        # Also check latest checkpoint timestamp from database
+        latest_cp = db.query(CheckpointModel.start, CheckpointModel.end).filter(
+            CheckpointModel.master_id == s.id
+        ).order_by(CheckpointModel.id.desc()).first()
+
+        if latest_cp:
+            cp_time = latest_cp.end or latest_cp.start
+            if cp_time:
+                if cp_time.tzinfo is None:
+                    cp_epoch = cp_time.replace(tzinfo=timezone.utc).timestamp()
+                else:
+                    cp_epoch = cp_time.timestamp()
+
+                if last_seen_epoch is None or cp_epoch > last_seen_epoch:
+                    last_seen_epoch = cp_epoch
+                    last_seen_iso = cp_time.isoformat()
+
+        if last_seen_epoch is not None:
+            age_sec = max(0, int(now_epoch - last_seen_epoch))
+            is_online = age_sec <= effective_stale_sec
+        else:
+            age_sec = None
+            is_online = False
+
+        statuses[dev_id] = {
+            "device_id": dev_id,
+            "sensor_id": s.id,
+            "online": is_online,
+            "reachable": is_online or scanner.is_connected,
+            "last_seen_sec_ago": age_sec,
+            "last_seen": last_seen_iso,
+            "ip": ip,
+            "rssi": rssi,
+            "effective_interval_sec": int(effective_stale_sec),
+            "state": "ONLINE" if is_online else "OFFLINE",
+        }
+
+    return {
+        "mqtt_connected": scanner.is_connected,
+        "timestamp": now_dt.isoformat(),
+        "statuses": statuses,
+    }
 
 
 @router.post("/discover")

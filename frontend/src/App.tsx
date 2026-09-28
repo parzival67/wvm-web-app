@@ -4,6 +4,7 @@ import { Sidebar } from "@/components/layout/Sidebar"
 import { ConfigurationPage } from "@/pages/ConfigurationPage"
 import { FleetOverviewPage } from "@/pages/FleetOverviewPage"
 import { VibrationWorkstation } from "@/components/vibration/VibrationWorkstation"
+import { AnalyticsPage } from "@/pages/AnalyticsPage"
 import { MachineModal } from "@/components/config/MachineModal"
 import { SensorModal } from "@/components/config/SensorModal"
 import { EngineeringHelpModal } from "@/components/vibration/EngineeringHelpModal"
@@ -15,7 +16,7 @@ import {
   MasterTableCreate,
 } from "@/services/api"
 
-export type NavSection = "config" | "fleet" | "vibration"
+export type NavSection = "config" | "fleet" | "vibration" | "analytics"
 
 interface NavState {
   section: NavSection
@@ -24,7 +25,7 @@ interface NavState {
 }
 
 function parseUrlRoute(): NavState {
-  // 1. Path segment (e.g. /vibration, /fleet, /config)
+  // 1. Path segment (e.g. /vibration, /fleet, /config, /analytics)
   const pathPart = window.location.pathname.replace(/^\/+/, "").split("/")[0].toLowerCase()
   // 2. Hash segment fallback (e.g. #vibration, #/vibration)
   const hashPart = window.location.hash.replace(/^[#/]+/, "").split("?")[0].toLowerCase()
@@ -39,6 +40,9 @@ function parseUrlRoute(): NavState {
   const machineId = machineIdParam && !isNaN(Number(machineIdParam)) ? Number(machineIdParam) : undefined
   const checkpointId = checkpointIdParam && !isNaN(Number(checkpointIdParam)) ? Number(checkpointIdParam) : undefined
 
+  if (pathPart === "analytics" || hashPart === "analytics") {
+    return { section: "analytics", machineId, checkpointId }
+  }
   if (pathPart === "vibration" || hashPart === "vibration") {
     return { section: "vibration", machineId, checkpointId }
   }
@@ -51,7 +55,7 @@ function parseUrlRoute(): NavState {
 
   // 4. LocalStorage memory fallback
   const saved = localStorage.getItem("wvm-active-nav") as NavSection
-  if (saved === "vibration" || saved === "fleet" || saved === "config") {
+  if (saved === "vibration" || saved === "fleet" || saved === "config" || saved === "analytics") {
     return { section: saved, machineId, checkpointId }
   }
 
@@ -246,6 +250,8 @@ export const AppContent: React.FC = () => {
           <main className={`flex-1 ${
             activeNav === "vibration"
               ? "overflow-hidden p-2"
+              : activeNav === "analytics"
+              ? "overflow-y-auto px-4 py-2.5 bg-white dark:bg-background"
               : "overflow-y-auto px-4 py-3 bg-white dark:bg-background"
           }`}>
           {activeNav === "config" && (
@@ -290,6 +296,18 @@ export const AppContent: React.FC = () => {
               initialMachineId={diagMachineId}
               initialCheckpointId={diagCheckpointId}
               onNavigateToFleet={() => navigate("fleet")}
+              onOpenHelp={() => setHelpModalOpen(true)}
+            />
+          )}
+
+          {activeNav === "analytics" && (
+            <AnalyticsPage
+              machines={machines}
+              masterTables={masterTables}
+              initialMachineId={diagMachineId}
+              onNavigateToDiagnostics={(machineId, checkpointId) => {
+                navigate("vibration", { machineId, checkpointId })
+              }}
               onOpenHelp={() => setHelpModalOpen(true)}
             />
           )}

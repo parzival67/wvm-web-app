@@ -99,7 +99,7 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
       const firstSensor = machineSensors[0]
       return {
         machine_id: m.id,
-        machine_name: m.model || m.type || `Machine #${m.id}`,
+        machine_name: m.model || m.type || `Machine ${m.id}`,
         machine_state: "DISCONNECTED",
         make: m.make,
         model: m.model,
@@ -308,9 +308,6 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
                     <div className="flex items-center gap-1.5">
                       <span className="font-bold text-sm text-foreground truncate tracking-tight">
                         {m.machine_name}
-                      </span>
-                      <span className="text-[10px] font-mono font-medium text-muted-foreground bg-muted px-1.5 py-0.2 rounded">
-                        #{m.machine_id}
                       </span>
                     </div>
                     <div className="text-[11px] text-muted-foreground truncate font-medium mt-0.5">

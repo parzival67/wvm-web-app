@@ -187,7 +187,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
   const [selectedPoint, setSelectedPoint] = useState("Spindle DE (Drive End)")
   const [customPoint, setCustomPoint] = useState("")
 
-  const [selectedBearingPreset, setSelectedBearingPreset] = useState<string>("SKF 6205 (Deep Groove Spindle/Motor)")
+  const [bearingModel, setBearingModel] = useState<string>("SKF 6205")
   const [noOfBalls, setNoOfBalls] = useState<number>(9)
   const [ballDiameter, setBallDiameter] = useState<number>(7.94)
   const [pitchDiameter, setPitchDiameter] = useState<number>(39.04)
@@ -427,10 +427,16 @@ export const SensorModal: React.FC<SensorModalProps> = ({
     }
   }
 
-  const handleBearingPresetChange = (val: string) => {
-    setSelectedBearingPreset(val)
-    const preset = BEARING_PRESETS.find((b) => b.name === val)
-    if (preset) {
+  const handleBearingModelChange = (val: string) => {
+    setBearingModel(val)
+    const normalized = val.trim().toLowerCase()
+    const preset = BEARING_PRESETS.find(
+      (b) =>
+        b.name.toLowerCase() === normalized ||
+        b.name.toLowerCase().startsWith(normalized) ||
+        normalized.includes(b.name.toLowerCase().split(" ")[1] || "")
+    )
+    if (preset && normalized.length >= 4) {
       setNoOfBalls(preset.no_of_balls)
       setBallDiameter(preset.ball_circle_diameter)
       setPitchDiameter(preset.pitch_circle_diameter)
@@ -465,9 +471,9 @@ export const SensorModal: React.FC<SensorModalProps> = ({
           Math.abs(b.pitch_circle_diameter - (initialData.pitch_circle_diameter || 0)) < 0.5
       )
       if (match) {
-        setSelectedBearingPreset(match.name)
+        setBearingModel(match.name)
       } else {
-        setSelectedBearingPreset("Custom / Other")
+        setBearingModel(initialData.no_of_balls ? "Custom Bearing" : "")
       }
 
       setTestResult(null)
@@ -500,7 +506,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       setCustomPoint("")
 
       const defaultPreset = BEARING_PRESETS[0]
-      setSelectedBearingPreset(defaultPreset.name)
+      setBearingModel(defaultPreset.name)
       setNoOfBalls(defaultPreset.no_of_balls)
       setBallDiameter(defaultPreset.ball_circle_diameter)
       setPitchDiameter(defaultPreset.pitch_circle_diameter)
@@ -614,7 +620,6 @@ export const SensorModal: React.FC<SensorModalProps> = ({
 
   const isInterval = triggerModes.includes("interval")
   const isThreshold = triggerModes.includes("threshold")
-  const isManual = triggerModes.includes("manual")
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -686,7 +691,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                         <SelectContent>
                           {machines.map((m) => (
                             <SelectItem key={m.id} value={String(m.id)} className="text-xs font-sans">
-                              {m.type} - {m.make} {m.model} (#{m.id})
+                              {m.type ? `${m.type} - ` : ""}{[m.make, m.model].filter(Boolean).join(" ") || `Machine ${m.id}`}
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -729,14 +734,9 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                       className="flex items-center justify-between cursor-pointer select-none"
                       onClick={() => setShowBearing((prev) => !prev)}
                     >
-                      <div>
-                        <span className="text-xs font-semibold text-foreground font-sans">
-                          Bearing Kinematics & Fault Frequencies
-                        </span>
-                        <p className="text-[11px] text-muted-foreground font-sans mt-0.5">
-                          Enable to specify bearing geometry and calculate defect orders (BPFO, BPFI, BSF, FTF).
-                        </p>
-                      </div>
+                      <span className="text-xs font-semibold text-foreground font-sans">
+                        Bearing Kinematics & Fault Frequencies
+                      </span>
                       <ToggleSwitch
                         checked={showBearing}
                         onChange={setShowBearing}
@@ -744,143 +744,197 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                     </div>
 
                     {showBearing && (
-                      <div className="space-y-3 pt-2.5 border-t border-slate-200 dark:border-zinc-700/80">
-                        <div className="space-y-1.5">
-                          <Label className="text-[11px] font-medium text-muted-foreground font-sans">Bearing Preset Catalog</Label>
-                          <Select
-                            value={selectedBearingPreset}
-                            onValueChange={handleBearingPresetChange}
-                          >
-                            <SelectTrigger className="h-8 text-xs rounded border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 w-full font-sans shadow-2xs">
-                              <SelectValue placeholder="Choose bearing preset" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {BEARING_PRESETS.map((b) => (
-                                <SelectItem key={b.name} value={b.name} className="text-xs font-sans">
-                                  {b.name}
-                                </SelectItem>
-                              ))}
-                              <SelectItem value="Custom / Other" className="text-xs font-sans">
-                                Custom Bearing Parameters...
-                              </SelectItem>
-                            </SelectContent>
-                          </Select>
+                      <div className="space-y-2.5 pt-2.5 border-t border-slate-200 dark:border-zinc-700/80">
+                        {/* Manual Text Entry for Bearing Designation */}
+                        <div className="space-y-1">
+                          <Label className="text-[11px] font-medium text-muted-foreground font-sans">
+                            Bearing Model / Designation
+                          </Label>
+                          <Input
+                            type="text"
+                            placeholder="e.g. SKF 6205, NSK 7008, 6206-2RS or Custom"
+                            value={bearingModel}
+                            onChange={(e) => handleBearingModelChange(e.target.value)}
+                            className="h-7 text-xs rounded border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 font-sans shadow-2xs"
+                          />
                         </div>
 
-                        {/* 5-parameter compact numerical row */}
-                        <div className="grid grid-cols-5 gap-2">
-                          <div className="space-y-1 text-center">
-                            <Label className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 block truncate font-sans uppercase tracking-wider">
-                              Balls (N)
-                            </Label>
-                            <Input
-                              type="number"
-                              min="1"
-                              max="64"
-                              value={noOfBalls}
-                              onChange={(e) => {
-                                setNoOfBalls(parseInt(e.target.value) || 0)
-                                setSelectedBearingPreset("Custom / Other")
-                              }}
-                              required={showBearing}
-                              className="h-7 text-xs font-semibold text-center font-sans tabular-nums rounded border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1 shadow-2xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            />
+                        {/* Parameter & Defect Calculation Tables formatted as Rows */}
+                        <div className="grid grid-cols-2 gap-2.5">
+                          {/* Left: Kinematic Parameters as Rows */}
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground font-sans">
+                              <span>Kinematic Parameters</span>
+                            </div>
+                            <div className="overflow-hidden rounded border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xs">
+                              <table className="w-full text-xs border-collapse">
+                                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
+                                  <tr>
+                                    <td className="py-1 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                                      Balls (N)
+                                    </td>
+                                    <td className="p-0 w-24">
+                                      <input
+                                        type="number"
+                                        min="1"
+                                        max="64"
+                                        value={noOfBalls}
+                                        onChange={(e) => setNoOfBalls(parseInt(e.target.value) || 0)}
+                                        required={showBearing}
+                                        className="w-full h-6 px-2 text-xs font-semibold text-right font-mono tabular-nums bg-transparent border-0 focus:outline-none focus:bg-sky-50/60 dark:focus:bg-sky-950/40 text-foreground [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                      />
+                                    </td>
+                                  </tr>
+                                  <tr>
+                                    <td className="py-1 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                                      Ball d (mm)
+                                    </td>
+                                    <td className="p-0 w-24">
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        value={ballDiameter}
+                                        onChange={(e) => setBallDiameter(parseFloat(e.target.value) || 0)}
+                                        required={showBearing}
+                                        className="w-full h-6 px-2 text-xs font-semibold text-right font-mono tabular-nums bg-transparent border-0 focus:outline-none focus:bg-sky-50/60 dark:focus:bg-sky-950/40 text-foreground [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                      />
+                                    </td>
+                                  </tr>
+                                  <tr>
+                                    <td className="py-1 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                                      Pitch D (mm)
+                                    </td>
+                                    <td className="p-0 w-24">
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        value={pitchDiameter}
+                                        onChange={(e) => setPitchDiameter(parseFloat(e.target.value) || 0)}
+                                        required={showBearing}
+                                        className="w-full h-6 px-2 text-xs font-semibold text-right font-mono tabular-nums bg-transparent border-0 focus:outline-none focus:bg-sky-50/60 dark:focus:bg-sky-950/40 text-foreground [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                      />
+                                    </td>
+                                  </tr>
+                                  <tr>
+                                    <td className="py-1 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                                      Angle θ (°)
+                                    </td>
+                                    <td className="p-0 w-24">
+                                      <input
+                                        type="number"
+                                        step="0.1"
+                                        min="0"
+                                        max="45"
+                                        value={contactAngle}
+                                        onChange={(e) => setContactAngle(parseFloat(e.target.value) || 0)}
+                                        required={showBearing}
+                                        className="w-full h-6 px-2 text-xs font-semibold text-right font-mono tabular-nums bg-transparent border-0 focus:outline-none focus:bg-sky-50/60 dark:focus:bg-sky-950/40 text-foreground [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                      />
+                                    </td>
+                                  </tr>
+                                  <tr>
+                                    <td className="py-1 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                                      Speed (RPM)
+                                    </td>
+                                    <td className="p-0 w-24">
+                                      <input
+                                        type="number"
+                                        step="1"
+                                        value={rpm}
+                                        onChange={(e) => setRpm(parseInt(e.target.value) || 0)}
+                                        required={showBearing}
+                                        className="w-full h-6 px-2 text-xs font-semibold text-right font-mono tabular-nums bg-transparent border-0 focus:outline-none focus:bg-sky-50/60 dark:focus:bg-sky-950/40 text-foreground [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                      />
+                                    </td>
+                                  </tr>
+                                </tbody>
+                              </table>
+                            </div>
                           </div>
-                          <div className="space-y-1 text-center">
-                            <Label className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 block truncate font-sans uppercase tracking-wider">
-                              Ball d (mm)
-                            </Label>
-                            <Input
-                              type="number"
-                              step="0.01"
-                              value={ballDiameter}
-                              onChange={(e) => {
-                                setBallDiameter(parseFloat(e.target.value) || 0)
-                                setSelectedBearingPreset("Custom / Other")
-                              }}
-                              required={showBearing}
-                              className="h-7 text-xs font-semibold text-center font-sans tabular-nums rounded border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1 shadow-2xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            />
-                          </div>
-                          <div className="space-y-1 text-center">
-                            <Label className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 block truncate font-sans uppercase tracking-wider">
-                              Pitch D (mm)
-                            </Label>
-                            <Input
-                              type="number"
-                              step="0.01"
-                              value={pitchDiameter}
-                              onChange={(e) => {
-                                setPitchDiameter(parseFloat(e.target.value) || 0)
-                                setSelectedBearingPreset("Custom / Other")
-                              }}
-                              required={showBearing}
-                              className="h-7 text-xs font-semibold text-center font-sans tabular-nums rounded border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1 shadow-2xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            />
-                          </div>
-                          <div className="space-y-1 text-center">
-                            <Label className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 block truncate font-sans uppercase tracking-wider">
-                              Angle θ (°)
-                            </Label>
-                            <Input
-                              type="number"
-                              step="0.1"
-                              min="0"
-                              max="45"
-                              value={contactAngle}
-                              onChange={(e) => {
-                                setContactAngle(parseFloat(e.target.value) || 0)
-                                setSelectedBearingPreset("Custom / Other")
-                              }}
-                              required={showBearing}
-                              className="h-7 text-xs font-semibold text-center font-sans tabular-nums rounded border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1 shadow-2xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            />
-                          </div>
-                          <div className="space-y-1 text-center">
-                            <Label className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 block truncate font-sans uppercase tracking-wider">
-                              Speed (RPM)
-                            </Label>
-                            <Input
-                              type="number"
-                              step="1"
-                              value={rpm}
-                              onChange={(e) => setRpm(parseInt(e.target.value) || 0)}
-                              required={showBearing}
-                              className="h-7 text-xs font-semibold text-center font-sans tabular-nums rounded border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1 shadow-2xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            />
+
+                          {/* Right: Calculated Fault Orders as Rows */}
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground font-sans">
+                              <span>Calculated Fault Orders</span>
+                              <span className="text-[10px] text-muted-foreground/75 font-mono">@ {rpm} RPM</span>
+                            </div>
+                            <div className="overflow-hidden rounded border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xs">
+                              <table className="w-full text-xs border-collapse">
+                                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
+                                  <tr>
+                                    <td className="py-1 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                                      BPFO <span className="text-[10px] font-normal text-muted-foreground/80">(Outer)</span>
+                                    </td>
+                                    <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                                      {liveDefects ? (
+                                        <>
+                                          <span className="font-bold text-sky-600 dark:text-sky-400 text-xs">{liveDefects.bpfo_orders.toFixed(2)}x</span>
+                                          <span className="text-[10px] text-muted-foreground ml-1">({liveDefects.bpfo_hz.toFixed(0)} Hz)</span>
+                                        </>
+                                      ) : (
+                                        <span className="text-muted-foreground/50 text-[11px]">—</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                  <tr>
+                                    <td className="py-1 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                                      BPFI <span className="text-[10px] font-normal text-muted-foreground/80">(Inner)</span>
+                                    </td>
+                                    <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                                      {liveDefects ? (
+                                        <>
+                                          <span className="font-bold text-sky-600 dark:text-sky-400 text-xs">{liveDefects.bpfi_orders.toFixed(2)}x</span>
+                                          <span className="text-[10px] text-muted-foreground ml-1">({liveDefects.bpfi_hz.toFixed(0)} Hz)</span>
+                                        </>
+                                      ) : (
+                                        <span className="text-muted-foreground/50 text-[11px]">—</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                  <tr>
+                                    <td className="py-1 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                                      BSF <span className="text-[10px] font-normal text-muted-foreground/80">(Ball)</span>
+                                    </td>
+                                    <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                                      {liveDefects ? (
+                                        <>
+                                          <span className="font-bold text-sky-600 dark:text-sky-400 text-xs">{liveDefects.bsf_orders.toFixed(2)}x</span>
+                                          <span className="text-[10px] text-muted-foreground ml-1">({liveDefects.bsf_hz.toFixed(0)} Hz)</span>
+                                        </>
+                                      ) : (
+                                        <span className="text-muted-foreground/50 text-[11px]">—</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                  <tr>
+                                    <td className="py-1 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                                      FTF <span className="text-[10px] font-normal text-muted-foreground/80">(Cage)</span>
+                                    </td>
+                                    <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                                      {liveDefects ? (
+                                        <>
+                                          <span className="font-bold text-sky-600 dark:text-sky-400 text-xs">{liveDefects.ftf_orders.toFixed(2)}x</span>
+                                          <span className="text-[10px] text-muted-foreground ml-1">({liveDefects.ftf_hz.toFixed(0)} Hz)</span>
+                                        </>
+                                      ) : (
+                                        <span className="text-muted-foreground/50 text-[11px]">—</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                  <tr>
+                                    <td className="py-1 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                                      Shaft 1X <span className="text-[10px] font-normal text-muted-foreground/80">(Speed)</span>
+                                    </td>
+                                    <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                                      <span className="font-semibold text-foreground text-xs">1.00x</span>
+                                      <span className="text-[10px] text-muted-foreground ml-1">({rpm ? (rpm / 60).toFixed(1) : 0} Hz)</span>
+                                    </td>
+                                  </tr>
+                                </tbody>
+                              </table>
+                            </div>
                           </div>
                         </div>
-
-                        {/* Defect Preview harmonic tiles */}
-                        {liveDefects && (
-                          <div className="grid grid-cols-4 gap-2 pt-0.5">
-                            {[
-                              { label: "BPFO", desc: "Outer Race", order: liveDefects.bpfo_orders, hz: liveDefects.bpfo_hz },
-                              { label: "BPFI", desc: "Inner Race", order: liveDefects.bpfi_orders, hz: liveDefects.bpfi_hz },
-                              { label: "BSF", desc: "Ball Spin", order: liveDefects.bsf_orders, hz: liveDefects.bsf_hz },
-                              { label: "FTF", desc: "Cage Train", order: liveDefects.ftf_orders, hz: liveDefects.ftf_hz },
-                            ].map((item) => (
-                              <div
-                                key={item.label}
-                                className="bg-white dark:bg-zinc-900 rounded border border-slate-200 dark:border-zinc-700 px-2.5 py-1.5 text-center shadow-2xs"
-                                title={`${item.label} (${item.desc}): ${item.order.toFixed(2)}X at ${item.hz.toFixed(0)} Hz`}
-                              >
-                                <div className="text-[10px] font-bold text-muted-foreground uppercase flex items-center justify-between">
-                                  <span className="text-foreground">{item.label}</span>
-                                  <span className="text-[9px] text-slate-400 dark:text-zinc-500 font-normal">{item.desc}</span>
-                                </div>
-                                <div className="mt-0.5 flex items-baseline justify-center gap-1 font-sans">
-                                  <span className="text-xs font-bold text-primary tabular-nums">
-                                    {item.order.toFixed(2)}<span className="text-[10px] text-primary/70 font-normal">x</span>
-                                  </span>
-                                  <span className="text-[10px] text-muted-foreground tabular-nums">
-                                    {item.hz.toFixed(0)}Hz
-                                  </span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
                       </div>
                     )}
                   </div>
@@ -1132,7 +1186,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                 </div>
               )}
 
-              {/* TAB 4: Trigger Strategy */}
+              {/* TAB 3: Trigger Strategy */}
               {activeTab === "triggers" && (
                 <div className="space-y-3 max-w-xl">
                   <div className="flex items-center justify-between border-b border-slate-200 dark:border-zinc-700 pb-2">
@@ -1140,28 +1194,22 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                       <h3 className="text-sm font-semibold text-foreground font-sans">Trigger Strategy</h3>
                       <p className="text-xs text-muted-foreground font-sans">Define conditions under which the vibration sensor records data.</p>
                     </div>
-                    <span className="text-[11px] font-sans px-2 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 font-medium border border-slate-200 dark:border-zinc-700">
-                      {triggerModes.length === 0 ? "No strategy active" : `${triggerModes.length} active`}
+                    <span className="text-[11px] font-sans px-2 py-0.5 rounded font-medium border bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 border-sky-200/80 dark:border-sky-800/60">
+                      {[isInterval, isThreshold].filter(Boolean).length === 0 ? "No strategy active" : `${[isInterval, isThreshold].filter(Boolean).length} active`}
                     </span>
                   </div>
 
                   <div className="space-y-2.5">
                     {/* 1. Periodic Interval Strategy */}
-                    <div
-                      className={`rounded border transition-all ${
-                        isInterval
-                          ? "border-slate-300 dark:border-zinc-600 bg-card shadow-2xs"
-                          : "border-slate-200 dark:border-zinc-700/60 bg-muted/10 opacity-75"
-                      }`}
-                    >
+                    <div className="rounded-md border border-slate-200 dark:border-zinc-700/80 bg-white dark:bg-zinc-900 shadow-2xs overflow-hidden transition-all">
                       <div
                         onClick={() => toggleTriggerMode("interval")}
-                        className="flex items-center justify-between p-2.5 cursor-pointer select-none"
+                        className="flex items-center justify-between p-2.5 cursor-pointer select-none hover:bg-slate-50/60 dark:hover:bg-zinc-800/40 transition-colors"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <div
                             className={`h-6 w-6 rounded flex items-center justify-center shrink-0 ${
-                              isInterval ? "bg-primary/10 text-primary" : "bg-muted/50 text-muted-foreground"
+                              isInterval ? "bg-sky-500/10 text-sky-600 dark:text-sky-400" : "bg-muted/50 text-muted-foreground"
                             }`}
                           >
                             <Clock className="h-3.5 w-3.5" />
@@ -1170,7 +1218,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                             <div className="flex items-center gap-2">
                               <span className="text-xs font-semibold text-foreground font-sans">Periodic Interval</span>
                               {isInterval && (
-                                <span className="text-[10.5px] font-sans text-primary font-medium">
+                                <span className="text-[10.5px] font-mono text-sky-600 dark:text-sky-400 font-medium">
                                   Every {sampleIntervalSec >= 60 ? `${Math.round(sampleIntervalSec / 60)}m` : `${sampleIntervalSec}s`} · {sampleDurationSec}s
                                 </span>
                               )}
@@ -1185,7 +1233,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                       </div>
 
                       {isInterval && (
-                        <div className="px-3 pb-3 pt-1 border-t border-slate-200 dark:border-zinc-700/60 grid grid-cols-2 gap-2.5 animate-in fade-in duration-150">
+                        <div className="px-3 pb-3 pt-2 border-t border-slate-100 dark:border-zinc-800 grid grid-cols-2 gap-2.5 bg-slate-50/40 dark:bg-zinc-900/40 animate-in fade-in duration-150">
                           <div className="space-y-1">
                             <Label className="text-[11px] font-medium text-muted-foreground font-sans">Sample Interval</Label>
                             <Select
@@ -1218,11 +1266,11 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
-                                <SelectItem value="1" className="text-xs font-sans">1 sec (~26k pts)</SelectItem>
-                                <SelectItem value="2" className="text-xs font-sans">2 sec (~53k pts)</SelectItem>
-                                <SelectItem value="3" className="text-xs font-sans">3 sec (~80k pts)</SelectItem>
-                                <SelectItem value="5" className="text-xs font-sans">5 sec (~133k pts)</SelectItem>
-                                <SelectItem value="10" className="text-xs font-sans">10 sec (~266k pts)</SelectItem>
+                                <SelectItem value="1" className="text-xs font-sans">1 sec</SelectItem>
+                                <SelectItem value="2" className="text-xs font-sans">2 sec</SelectItem>
+                                <SelectItem value="3" className="text-xs font-sans">3 sec</SelectItem>
+                                <SelectItem value="5" className="text-xs font-sans">5 sec</SelectItem>
+                                <SelectItem value="10" className="text-xs font-sans">10 sec</SelectItem>
                               </SelectContent>
                             </Select>
                           </div>
@@ -1231,21 +1279,15 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                     </div>
 
                     {/* 2. Idle Dry-Run Strategy */}
-                    <div
-                      className={`rounded border transition-all ${
-                        isThreshold
-                          ? "border-amber-400/40 bg-card shadow-2xs"
-                          : "border-slate-200 dark:border-zinc-700/60 bg-muted/10 opacity-75"
-                      }`}
-                    >
+                    <div className="rounded-md border border-slate-200 dark:border-zinc-700/80 bg-white dark:bg-zinc-900 shadow-2xs overflow-hidden transition-all">
                       <div
                         onClick={() => toggleTriggerMode("threshold")}
-                        className="flex items-center justify-between p-2.5 cursor-pointer select-none"
+                        className="flex items-center justify-between p-2.5 cursor-pointer select-none hover:bg-slate-50/60 dark:hover:bg-zinc-800/40 transition-colors"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <div
                             className={`h-6 w-6 rounded flex items-center justify-center shrink-0 ${
-                              isThreshold ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-muted/50 text-muted-foreground"
+                              isThreshold ? "bg-sky-500/10 text-sky-600 dark:text-sky-400" : "bg-muted/50 text-muted-foreground"
                             }`}
                           >
                             <Zap className="h-3.5 w-3.5" />
@@ -1254,8 +1296,8 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                             <div className="flex items-center gap-2">
                               <span className="text-xs font-semibold text-foreground font-sans">Idle Dry-Run (Current CT)</span>
                               {isThreshold && (
-                                <span className="text-[10.5px] font-sans text-amber-600 dark:text-amber-400 font-medium">
-                                  {idleCurrent}A (±{idleTolerancePct}%) · {idleCalculatedMin}A – {idleCalculatedMax}A · {idleDurationSec}s rec
+                                <span className="text-[10.5px] font-mono text-sky-600 dark:text-sky-400 font-medium">
+                                  {idleCurrent}A (±{idleTolerancePct}%) · {idleCalculatedMin}A–{idleCalculatedMax}A · {idleDurationSec}s
                                 </span>
                               )}
                             </div>
@@ -1269,15 +1311,15 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                       </div>
 
                       {isThreshold && (
-                        <div className="px-3 pb-3 pt-1 border-t border-slate-200 dark:border-zinc-700/60 space-y-2.5 animate-in fade-in duration-150">
-                          <div className="grid grid-cols-2 gap-2.5">
+                        <div className="px-3 pb-3 pt-2 border-t border-slate-100 dark:border-zinc-800 space-y-2.5 bg-slate-50/40 dark:bg-zinc-900/40 animate-in fade-in duration-150">
+                          <div className="grid grid-cols-2 gap-2.5 items-start">
                             <div className="space-y-1">
                               <Label className="text-[11px] font-medium text-muted-foreground font-sans">Mapped State Node (CT)</Label>
                               <Select
                                 value={stateNodeId}
                                 onValueChange={handleSelectStateNode}
                               >
-                                <SelectTrigger className="h-7 text-xs rounded border-slate-200 dark:border-zinc-700 bg-background px-2.5 w-full font-sans">
+                                <SelectTrigger className="h-7 text-xs rounded border-slate-200 dark:border-zinc-700 bg-background px-2.5 w-full font-mono text-sky-600 dark:text-sky-400">
                                   <SelectValue placeholder="Select Current State Node" />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -1287,8 +1329,8 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                                     </SelectItem>
                                   ) : (
                                     availableStateNodes.map((n) => (
-                                      <SelectItem key={n.device_id} value={n.device_id} className="text-xs font-sans">
-                                        {n.device_id} {n.is_online ? "(Online)" : "(Offline)"}
+                                      <SelectItem key={n.device_id} value={n.device_id} className="text-xs font-mono">
+                                        {n.device_id}
                                       </SelectItem>
                                     ))
                                   )}
@@ -1298,21 +1340,26 @@ export const SensorModal: React.FC<SensorModalProps> = ({
 
                             <div className="space-y-1">
                               <Label className="text-[11px] font-medium text-muted-foreground font-sans">Current Channel</Label>
-                              <Select
-                                value={stateNodeChannel}
-                                onValueChange={handleSelectStateNodeChannel}
-                              >
-                                <SelectTrigger className="h-7 text-xs rounded border-slate-200 dark:border-zinc-700 bg-background px-2.5 w-full font-sans">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {["ch0", "ch1", "ch2", "ch3"].map((ch, idx) => (
-                                    <SelectItem key={ch} value={ch} className="text-xs font-sans">
-                                      CH{idx} (GPIO {idx + 1})
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
+                              <div className="grid grid-cols-4 gap-1">
+                                {["CH0", "CH1", "CH2", "CH3"].map((label, idx) => {
+                                  const chId = `ch${idx}`
+                                  const isSelected = stateNodeChannel === chId
+                                  return (
+                                    <button
+                                      key={chId}
+                                      type="button"
+                                      onClick={() => handleSelectStateNodeChannel(chId)}
+                                      className={`h-7 rounded border text-center transition-all cursor-pointer flex items-center justify-center select-none ${
+                                        isSelected
+                                          ? "bg-sky-50 dark:bg-sky-950/60 border-sky-500 text-sky-600 dark:text-sky-400 shadow-2xs font-semibold"
+                                          : "bg-background border-slate-200 dark:border-zinc-700/80 text-muted-foreground hover:bg-slate-50 dark:hover:bg-zinc-800/60 hover:text-foreground"
+                                      }`}
+                                    >
+                                      <span className="text-xs font-mono font-semibold">{label}</span>
+                                    </button>
+                                  )
+                                })}
+                              </div>
                             </div>
                           </div>
 
@@ -1324,7 +1371,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                                 step="0.1"
                                 value={idleCurrent}
                                 onChange={(e) => setIdleCurrent(parseFloat(e.target.value) || 0)}
-                                className="h-7 text-xs text-center font-sans tabular-nums rounded border-slate-200 dark:border-zinc-700 px-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                className="h-7 text-xs text-center font-mono tabular-nums rounded border-slate-200 dark:border-zinc-700 px-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                               />
                             </div>
                             <div className="space-y-1">
@@ -1334,7 +1381,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                                 step="1"
                                 value={idleTolerancePct}
                                 onChange={(e) => setIdleTolerancePct(parseFloat(e.target.value) || 0)}
-                                className="h-7 text-xs text-center font-sans tabular-nums rounded border-slate-200 dark:border-zinc-700 px-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                className="h-7 text-xs text-center font-mono tabular-nums rounded border-slate-200 dark:border-zinc-700 px-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                               />
                             </div>
                             <div className="space-y-1">
@@ -1344,7 +1391,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                                 step="0.5"
                                 value={idleDwellSec}
                                 onChange={(e) => setIdleDwellSec(parseFloat(e.target.value) || 0)}
-                                className="h-7 text-xs text-center font-sans tabular-nums rounded border-slate-200 dark:border-zinc-700 px-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                className="h-7 text-xs text-center font-mono tabular-nums rounded border-slate-200 dark:border-zinc-700 px-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                               />
                             </div>
                             <div className="space-y-1">
@@ -1357,68 +1404,32 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  <SelectItem value="1" className="text-xs font-sans">1s (~26k pts)</SelectItem>
-                                  <SelectItem value="2" className="text-xs font-sans">2s (~53k pts)</SelectItem>
-                                  <SelectItem value="3" className="text-xs font-sans">3s (~80k pts)</SelectItem>
-                                  <SelectItem value="5" className="text-xs font-sans">5s (~133k pts)</SelectItem>
-                                  <SelectItem value="10" className="text-xs font-sans">10s (~266k pts)</SelectItem>
+                                  <SelectItem value="1" className="text-xs font-sans">1s</SelectItem>
+                                  <SelectItem value="2" className="text-xs font-sans">2s</SelectItem>
+                                  <SelectItem value="3" className="text-xs font-sans">3s</SelectItem>
+                                  <SelectItem value="5" className="text-xs font-sans">5s</SelectItem>
+                                  <SelectItem value="10" className="text-xs font-sans">10s</SelectItem>
                                 </SelectContent>
                               </Select>
                             </div>
                           </div>
 
-
-                          {/* Visual Window Preview Pill */}
-                          <div className="rounded border border-amber-500/20 bg-amber-500/5 px-2.5 py-1.5 flex items-center justify-between text-[11px] font-sans text-amber-700 dark:text-amber-400">
+                          {/* Visual Window Preview Box */}
+                          <div className="rounded border border-sky-200/60 dark:border-sky-900/50 bg-sky-50/30 dark:bg-sky-950/20 px-2.5 py-1.5 flex items-center justify-between text-[11px] font-sans">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-semibold">Active Window:</span>
-                              <span className="tabular-nums font-mono font-medium">{idleCalculatedMin}A – {idleCalculatedMax}A</span>
+                              <span className="font-medium text-muted-foreground">Trigger Window:</span>
+                              <span className="tabular-nums font-mono font-semibold text-sky-600 dark:text-sky-400">{idleCalculatedMin}A – {idleCalculatedMax}A</span>
                             </div>
-                            <span className="text-[10px] text-muted-foreground">
-                              Triggers burst ({idleDurationSec}s) when sustained for ≥ {idleDwellSec}s
+                            <span className="text-[10.5px] text-muted-foreground font-sans">
+                              Burst <strong className="text-sky-600 dark:text-sky-400 font-medium font-mono">{idleDurationSec}s</strong> when sustained ≥ <strong className="text-sky-600 dark:text-sky-400 font-medium font-mono">{idleDwellSec}s</strong>
                             </span>
                           </div>
                         </div>
                       )}
                     </div>
 
-                    {/* 3. Manual On-Demand Strategy */}
-                    <div
-                      className={`rounded border transition-all ${
-                        isManual
-                          ? "border-slate-300 dark:border-zinc-600 bg-card shadow-2xs"
-                          : "border-slate-200 dark:border-zinc-700/60 bg-muted/10 opacity-75"
-                      }`}
-                    >
-                      <div
-                        onClick={() => toggleTriggerMode("manual")}
-                        className="flex items-center justify-between p-2.5 cursor-pointer select-none"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <div
-                            className={`h-6 w-6 rounded flex items-center justify-center shrink-0 ${
-                              isManual ? "bg-primary/10 text-primary" : "bg-muted/50 text-muted-foreground"
-                            }`}
-                          >
-                            <Radio className="h-3.5 w-3.5" />
-                          </div>
-                          <div className="min-w-0">
-                            <span className="text-xs font-semibold text-foreground font-sans">Manual On-Demand</span>
-                            <span className="text-[10.5px] text-muted-foreground font-sans ml-2">
-                              {isManual ? "Enabled" : "Off"}
-                            </span>
-                          </div>
-                        </div>
-
-                        <ToggleSwitch
-                          checked={isManual}
-                          onChange={() => toggleTriggerMode("manual")}
-                        />
-                      </div>
-                    </div>
-
                     {/* Warning if no trigger mode is selected */}
-                    {triggerModes.length === 0 && (
+                    {![isInterval, isThreshold].some(Boolean) && (
                       <div className="p-2 rounded border border-amber-500/30 bg-amber-500/10 text-xs text-amber-700 dark:text-amber-400 flex items-center gap-2 font-sans">
                         <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                         <span>Please enable at least one trigger strategy so the sensor collects data.</span>
@@ -1434,7 +1445,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
           <div className="px-5 py-3.5 border-t border-slate-100 dark:border-zinc-800/80 flex items-center justify-between gap-2 bg-slate-50/50 dark:bg-zinc-900/30">
             <div className="text-xs text-muted-foreground font-sans truncate pr-2">
               <span className="text-muted-foreground">Mapping: </span>
-              <span className="text-foreground font-semibold">
+              <span className="text-sky-600 dark:text-sky-400 font-semibold">
                 {selectedPoint === "Custom / Other" ? customPoint || "Custom Point" : selectedPoint}
               </span>
               <span className="mx-1.5 text-slate-300 dark:text-zinc-600">·</span>

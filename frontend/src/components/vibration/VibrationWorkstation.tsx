@@ -33,8 +33,16 @@ import {
   X,
   Crosshair,
   HelpCircle,
+  Trash2,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog"
 import {
   Select,
   SelectContent,
@@ -312,6 +320,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const reconnectAttemptsRef = useRef<number>(0)
   const liveReconnectTimerRef = useRef<any>(null)
   const hasInitializedLiveSliderRef = useRef<boolean>(false)
+  const liveFftFreqsRef = useRef<number[] | null>(null)
+  const liveFftAxisRef = useRef<string | null>(null)
+  const cachedBaseFftRef = useRef<{ cacheKey: string; yBaseVals: (number | null)[] } | null>(null)
 
   // Left Side Panel UI States
   const [leftPanelCollapsed, setLeftPanelCollapsed] = useState<boolean>(false)
@@ -322,6 +333,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const [timestampFilterPreset, setTimestampFilterPreset] = useState<"all" | "today" | "latest10" | "high_rms">("all")
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>("all")
   const [triggerTypeFilter, setTriggerTypeFilter] = useState<"all" | "interval" | "idle" | "threshold" | "manual" | "machining" | "production">("all")
+
+  // Diagnostics Table Multi-Select & Delete Data States
+  const [isDeleteMode, setIsDeleteMode] = useState<boolean>(false)
+  const [selectedDeleteIds, setSelectedDeleteIds] = useState<Set<number>>(new Set())
+  const [lastSelectedId, setLastSelectedId] = useState<number | null>(null)
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState<boolean>(false)
+  const [isDeletingCheckpoints, setIsDeletingCheckpoints] = useState<boolean>(false)
+  const [deleteErrorMessage, setDeleteErrorMessage] = useState<string | null>(null)
 
   // Manual Live Recording States (Data Aggregator DB Storage, max 10 mins)
   const [isRecording, setIsRecording] = useState<boolean>(false)
@@ -592,6 +611,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
   // Fetch Checkpoints (full & brief) when sensor changes
   useEffect(() => {
+    setSelectedDeleteIds(new Set())
+    setLastSelectedId(null)
     if (!selectedMasterId) {
       setBriefCheckpoints([])
       setCheckpoints([])
@@ -1003,10 +1024,11 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
     try {
       // Fetch both FFT spectrum and Time-Domain waveform concurrently (capped at 10kHz max)
+      const targetAxis = selectedAxisRef.current || selectedAxis
       const fftReq = api
         .getFftPlot(
           activeCheckpointId,
-          selectedAxis,
+          targetAxis,
           fftLines,
           0,
           10000,
@@ -1014,7 +1036,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           windowFunction,
           hpCutoffFreq,
           "linear",
-          spectrumType
+          "fft"
         )
         .catch((err) => {
           console.warn("FFT fetch warning:", err)
@@ -1026,8 +1048,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       const hasActiveTimeZoom = activeTimeZoom != null && activeTimeZoom.max > activeTimeZoom.min
 
       const timeReq = (hasActiveTimeZoom
-        ? api.getTimeDomainPlot(activeCheckpointId, selectedAxis, 3000, activeTimeZoom.min, activeTimeZoom.max)
-        : api.getTimeDomainPlot(activeCheckpointId, selectedAxis, 3000)
+        ? api.getTimeDomainPlot(activeCheckpointId, targetAxis, 3000, activeTimeZoom.min, activeTimeZoom.max)
+        : api.getTimeDomainPlot(activeCheckpointId, targetAxis, 3000)
       ).catch((err) => {
         console.warn("Time-domain fetch warning:", err)
         return null
@@ -1140,7 +1162,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     } finally {
       setLoading(false)
     }
-  }, [isLive, activeCheckpointId, selectedAxis, selectedUnit, mode, selectedMasterId, fftLines, windowFunction, hpCutoffFreq, spectrumType])
+  }, [isLive, activeCheckpointId, selectedAxis, selectedUnit, mode, selectedMasterId, fftLines, windowFunction, hpCutoffFreq])
 
   useEffect(() => {
     fetchData()
@@ -1175,7 +1197,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           windowFunction,
           hpCutoffFreq,
           "linear",
-          spectrumType
+          "fft"
         )
         .catch((err) => {
           console.warn("Baseline FFT fetch error/warning:", err)
@@ -1209,7 +1231,6 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     fftLines,
     windowFunction,
     hpCutoffFreq,
-    spectrumType,
   ])
 
   // Live Streaming Lifecycle Effect with Auto-Reconnect and Axis Sync
@@ -1232,6 +1253,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
     if (!isLive || !selectedMasterId) {
       cleanupSocket()
+      liveFftFreqsRef.current = null
+      liveFftAxisRef.current = null
+      cachedBaseFftRef.current = null
       if (liveReconnectTimerRef.current) {
         clearTimeout(liveReconnectTimerRef.current)
         liveReconnectTimerRef.current = null
@@ -1319,7 +1343,24 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               }
             }
             setLiveStatusMsg((curr) => (curr ? "" : curr))
-            if (frame.fft) setFftData(frame.fft)
+            if (frame.fft) {
+              if (
+                Array.isArray(frame.fft.frequencies) &&
+                frame.fft.frequencies.length > 0
+              ) {
+                if (
+                  !liveFftFreqsRef.current ||
+                  liveFftFreqsRef.current.length !== frame.fft.frequencies.length ||
+                  liveFftAxisRef.current !== selectedAxis
+                ) {
+                  liveFftFreqsRef.current = frame.fft.frequencies
+                  liveFftAxisRef.current = selectedAxis
+                } else {
+                  frame.fft.frequencies = liveFftFreqsRef.current
+                }
+              }
+              setFftData(frame.fft)
+            }
             if (frame.time) {
               setTimeData(frame.time)
               if (modeRef.current === "timedomain") {
@@ -1405,16 +1446,27 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   }, [isLive, selectedMasterId])
 
   const handleToggleLive = useCallback(() => {
+    liveFftFreqsRef.current = null
+    liveFftAxisRef.current = null
+    cachedBaseFftRef.current = null
     setIsLive((prev) => {
       const next = !prev
       if (next) {
         setIsLivePaused(false)
       } else {
+        // Reset axis to sensor's configured measurement axis (or checkpoint axis / "z")
+        const configuredAxis = (
+          currentSensor?.measurement_axis ||
+          checkpoints.find((c) => c.id === activeCheckpointId)?.axis ||
+          "z"
+        ).toLowerCase() as AxisType
+        setSelectedAxis(configuredAxis)
+        selectedAxisRef.current = configuredAxis
         setTimeout(() => fetchData(), 100)
       }
       return next
     })
-  }, [fetchData])
+  }, [fetchData, currentSensor, checkpoints, activeCheckpointId])
 
   const handleTogglePauseLive = useCallback(() => {
     setIsLivePaused((prev) => {
@@ -1429,6 +1481,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   }, [])
 
   const handleChangeLiveAxis = useCallback((newAxis: AxisType) => {
+    liveFftFreqsRef.current = null
+    liveFftAxisRef.current = null
+    cachedBaseFftRef.current = null
     setSelectedAxis(newAxis)
     selectedAxisRef.current = newAxis
     if (isLive) {
@@ -1448,6 +1503,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   // Dynamically synchronize DSP analysis parameters (lines, window, hp cutoff) in Live Stream
   useEffect(() => {
     if (!isLive) return
+    liveFftFreqsRef.current = null
+    cachedBaseFftRef.current = null
     if (liveWsRef.current && liveWsRef.current.readyState === WebSocket.OPEN) {
       try {
         liveWsRef.current.send(
@@ -1672,136 +1729,203 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         const f = fftData.frequencies[i] || 0
         const mag = fftData.magnitudes[i] ?? 0
         let convertedMag = mag
+        let rmsVal = mag / Math.SQRT2
 
         if (needsConversion) {
           // 1 g = 9806.65 mm/s^2
-          const effectiveHp = Math.max(hpCutoffFreq, 0.5)
+          const effectiveHp = selectedUnit === "disp"
+            ? (hpCutoffFreq === 0 ? 0.5 : Math.max(hpCutoffFreq, 5.0))
+            : Math.max(hpCutoffFreq, 0.5)
           if (f < effectiveHp) {
             convertedMag = 0
+            rmsVal = 0
           } else {
             const twoPiF = 2.0 * Math.PI * Math.max(f, 1.0)
             if (selectedUnit === "vel") {
               const vPeak = (mag * 9806.65) / twoPiF
+              const vRms = vPeak / Math.SQRT2
+              rmsVal = vRms
               if (amplitudeScale === "peak") {
                 convertedMag = vPeak
               } else if (amplitudeScale === "pk-pk") {
                 convertedMag = 2.0 * vPeak
               } else {
-                // standard (ISO) or rms -> mm/s RMS
-                convertedMag = vPeak / Math.SQRT2
+                convertedMag = vRms
               }
             } else if (selectedUnit === "disp") {
               const dPeak = (mag * 9806.65 * 1000.0) / (twoPiF * twoPiF)
+              const dRms = dPeak / Math.SQRT2
+              rmsVal = dRms
               if (amplitudeScale === "peak") {
                 convertedMag = dPeak
               } else if (amplitudeScale === "rms") {
-                convertedMag = dPeak / Math.SQRT2
+                convertedMag = dRms
               } else {
-                // standard (ISO) or pk-pk -> microns pk-pk
                 convertedMag = 2.0 * dPeak
               }
             }
           }
         } else if (selectedUnit === "accel") {
-          if (amplitudeScale === "rms") {
-            convertedMag = mag / Math.SQRT2
-          } else if (amplitudeScale === "pk-pk") {
-            convertedMag = 2.0 * mag
+          const effectiveHp = hpCutoffFreq > 0 ? hpCutoffFreq : 0
+          if (f < effectiveHp) {
+            convertedMag = 0
+            rmsVal = 0
           } else {
-            convertedMag = mag
+            rmsVal = mag / Math.SQRT2
+            if (amplitudeScale === "rms") {
+              convertedMag = rmsVal
+            } else if (amplitudeScale === "pk-pk") {
+              convertedMag = 2.0 * mag
+            } else {
+              convertedMag = mag
+            }
           }
+        } else {
+          rmsVal = amplitudeScale === "peak" ? mag / Math.SQRT2 : (amplitudeScale === "pk-pk" ? mag / (2.0 * Math.SQRT2) : mag)
+          convertedMag = mag
         }
 
         if (spectrumType === "psd") {
-          // Power Spectral Density = (Amplitude_rms)^2 / deltaF
-          if (selectedUnit === "vel") {
-            const vRms = (mag * 9806.65) / (2.0 * Math.PI * Math.max(f, 1.0) * Math.SQRT2)
-            return (vRms * vRms) / deltaF
-          } else if (selectedUnit === "disp") {
-            const dRms = (mag * 9806.65 * 1000.0) / (Math.pow(2.0 * Math.PI * Math.max(f, 1.0), 2) * Math.SQRT2)
-            return (dRms * dRms) / deltaF
-          } else {
-            const aRms = mag / Math.SQRT2
-            return (aRms * aRms) / deltaF
-          }
+          return (rmsVal * rmsVal) / deltaF
         }
         return convertedMag
       })
 
       const yVals = yScaleType === "log"
-        ? rawYVals.map((v) => (v != null && isFinite(v) && v > 0 ? v : 1e-10))
+        ? rawYVals.map((v) => (v != null && isFinite(v) && v > 0 ? v : null))
         : rawYVals
-      const seriesArrays: number[][] = [xVals, yVals]
+      const seriesArrays: (number | null)[][] = [xVals, yVals]
 
       // If baseline available, interpolate or match closest frequency & compute baseline PSD if active
       if (showBaseline && baseFftData && baseFftData.frequencies.length > 0) {
-        const baseSr = baseFftData.sampling_rate_hz || 26666.666
-        const baseN = baseFftData.sample_count || (baseFftData.frequencies.length > 1 ? Math.round(baseSr / Math.max(0.01, Math.abs(baseFftData.frequencies[1] - baseFftData.frequencies[0]))) : 8192)
-        const baseDeltaF = Math.max(0.001, baseSr / Math.max(16, baseN))
-        const baseSourceUnit = (baseFftData.unit || "accel").toLowerCase()
-        const baseNeedsConversion = baseSourceUnit === "accel" && selectedUnit !== "accel"
+        const baseKey = `${baseFftData.checkpoint_id ?? 0}_${baseFftData.frequencies.length}_${xVals.length}_${xVals[0] ?? 0}_${xVals[xVals.length - 1] ?? 0}_${selectedUnit}_${spectrumType}_${amplitudeScale}_${yScaleType}_${hpCutoffFreq}`
 
-        let bIdx = 0
-        const yBaseVals = xVals.map((f) => {
-          while (
-            bIdx < baseFftData.frequencies.length - 1 &&
-            Math.abs(baseFftData.frequencies[bIdx + 1] - f) < Math.abs(baseFftData.frequencies[bIdx] - f)
-          ) {
-            bIdx++
-          }
-          const bMag = baseFftData.magnitudes[bIdx] || 0
-          let bVal = bMag
+        let yBaseVals: (number | null)[]
+        if (cachedBaseFftRef.current && cachedBaseFftRef.current.cacheKey === baseKey) {
+          yBaseVals = cachedBaseFftRef.current.yBaseVals
+        } else {
+          const bFreqs = baseFftData.frequencies
+          const bMags = baseFftData.magnitudes
+          const bLen = bFreqs.length
 
-          if (baseNeedsConversion) {
-            const effectiveHp = Math.max(hpCutoffFreq, 0.5)
-            if (f < effectiveHp) {
-              bVal = 0
+          const rawBaseMags: number[] = new Array(xVals.length)
+          let bPtr = 0
+
+          for (let i = 0; i < xVals.length; i++) {
+            const f = xVals[i]
+            const fPrev = i > 0 ? xVals[i - 1] : f - (xVals[1] ? xVals[1] - f : 1)
+            const fNext = i < xVals.length - 1 ? xVals[i + 1] : f + (f - fPrev)
+            const fLeft = 0.5 * (fPrev + f)
+            const fRight = 0.5 * (f + fNext)
+
+            while (bPtr < bLen - 1 && bFreqs[bPtr] < fLeft) {
+              bPtr++
+            }
+
+            let maxMagInWindow = -1
+            let scan = bPtr
+            while (scan < bLen && bFreqs[scan] <= fRight) {
+              const m = bMags[scan] ?? 0
+              if (m > maxMagInWindow) {
+                maxMagInWindow = m
+              }
+              scan++
+            }
+
+            if (maxMagInWindow >= 0) {
+              rawBaseMags[i] = maxMagInWindow
             } else {
-              const twoPiF = 2.0 * Math.PI * Math.max(f, 1.0)
-              if (selectedUnit === "vel") {
-                const vPeak = (bMag * 9806.65) / twoPiF
-                if (amplitudeScale === "peak") {
-                  bVal = vPeak
-                } else if (amplitudeScale === "pk-pk") {
-                  bVal = 2.0 * vPeak
-                } else {
-                  bVal = vPeak / Math.SQRT2
-                }
-              } else if (selectedUnit === "disp") {
-                const dPeak = (bMag * 9806.65 * 1000.0) / (twoPiF * twoPiF)
-                if (amplitudeScale === "peak") {
-                  bVal = dPeak
-                } else if (amplitudeScale === "rms") {
-                  bVal = dPeak / Math.SQRT2
-                } else {
-                  bVal = 2.0 * dPeak
-                }
+              const rightIdx = scan < bLen ? scan : bLen - 1
+              const leftIdx = Math.max(0, rightIdx - 1)
+              const f0 = bFreqs[leftIdx]
+              const f1 = bFreqs[rightIdx]
+              const m0 = bMags[leftIdx] ?? 0
+              const m1 = bMags[rightIdx] ?? 0
+              if (f1 > f0 && f >= f0 && f <= f1) {
+                const t = (f - f0) / (f1 - f0)
+                rawBaseMags[i] = m0 + t * (m1 - m0)
+              } else {
+                rawBaseMags[i] = Math.abs(f - f0) < Math.abs(f - f1) ? m0 : m1
               }
             }
-          } else if (selectedUnit === "accel") {
-            if (amplitudeScale === "rms") {
-              bVal = bMag / Math.SQRT2
-            } else if (amplitudeScale === "pk-pk") {
-              bVal = 2.0 * bMag
-            } else {
-              bVal = bMag
-            }
           }
 
-          if (spectrumType === "psd") {
-            if (selectedUnit === "vel") {
-              const vRms = (bMag * 9806.65) / (2.0 * Math.PI * Math.max(f, 1.0) * Math.SQRT2)
-              bVal = (vRms * vRms) / baseDeltaF
-            } else if (selectedUnit === "disp") {
-              const dRms = (bMag * 9806.65 * 1000.0) / (Math.pow(2.0 * Math.PI * Math.max(f, 1.0), 2) * Math.SQRT2)
-              bVal = (dRms * dRms) / baseDeltaF
+          const baseSr = baseFftData.sampling_rate_hz || 26666.666
+          const baseN =
+            baseFftData.sample_count ||
+            (bLen > 1
+              ? Math.round(baseSr / Math.max(0.01, Math.abs(bFreqs[1] - bFreqs[0])))
+              : 8192)
+          const baseDeltaF = Math.max(0.001, baseSr / Math.max(16, baseN))
+          const baseSourceUnit = (baseFftData.unit || "accel").toLowerCase()
+          const baseNeedsConversion = baseSourceUnit === "accel" && selectedUnit !== "accel"
+
+          yBaseVals = rawBaseMags.map((bMag, i) => {
+            const f = xVals[i]
+            let bVal = bMag
+            let baseRmsVal = bMag / Math.SQRT2
+
+            if (baseNeedsConversion) {
+              const effectiveHp = selectedUnit === "disp"
+                ? (hpCutoffFreq === 0 ? 0.5 : Math.max(hpCutoffFreq, 5.0))
+                : Math.max(hpCutoffFreq, 0.5)
+              if (f < effectiveHp) {
+                bVal = 0
+                baseRmsVal = 0
+              } else {
+                const twoPiF = 2.0 * Math.PI * Math.max(f, 1.0)
+                if (selectedUnit === "vel") {
+                  const vPeak = (bMag * 9806.65) / twoPiF
+                  const vRms = vPeak / Math.SQRT2
+                  baseRmsVal = vRms
+                  if (amplitudeScale === "peak") {
+                    bVal = vPeak
+                  } else if (amplitudeScale === "pk-pk") {
+                    bVal = 2.0 * vPeak
+                  } else {
+                    bVal = vRms
+                  }
+                } else if (selectedUnit === "disp") {
+                  const dPeak = (bMag * 9806.65 * 1000.0) / (twoPiF * twoPiF)
+                  const dRms = dPeak / Math.SQRT2
+                  baseRmsVal = dRms
+                  if (amplitudeScale === "peak") {
+                    bVal = dPeak
+                  } else if (amplitudeScale === "rms") {
+                    bVal = dRms
+                  } else {
+                    bVal = 2.0 * dPeak
+                  }
+                }
+              }
+            } else if (selectedUnit === "accel") {
+              const effectiveHp = hpCutoffFreq > 0 ? hpCutoffFreq : 0
+              if (f < effectiveHp) {
+                bVal = 0
+                baseRmsVal = 0
+              } else {
+                baseRmsVal = bMag / Math.SQRT2
+                if (amplitudeScale === "rms") {
+                  bVal = baseRmsVal
+                } else if (amplitudeScale === "pk-pk") {
+                  bVal = 2.0 * bMag
+                } else {
+                  bVal = bMag
+                }
+              }
             } else {
-              const aRms = bMag / Math.SQRT2
-              bVal = (aRms * aRms) / baseDeltaF
+              baseRmsVal = amplitudeScale === "peak" ? bMag / Math.SQRT2 : (amplitudeScale === "pk-pk" ? bMag / (2.0 * Math.SQRT2) : bMag)
+              bVal = bMag
             }
-          }
-          return yScaleType === "log" ? (bVal > 0 ? bVal : 1e-10) : bVal
-        })
+
+            if (spectrumType === "psd") {
+              bVal = (baseRmsVal * baseRmsVal) / baseDeltaF
+            }
+            return yScaleType === "log" ? (bVal != null && isFinite(bVal) && bVal > 0 ? bVal : null) : bVal
+          })
+
+          cachedBaseFftRef.current = { cacheKey: baseKey, yBaseVals }
+        }
         seriesArrays.push(yBaseVals)
       } else if (showBaseline) {
         // Safe null placeholder so uPlot series count matches data series count when baseline is loading/absent
@@ -1853,50 +1977,102 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         unitSuffix: "g",
       }
     }
-  }, [mode, fftData, baseFftData, timeData, baseTimeData, showBaseline, selectedUnit, yScaleType, xScaleType, spectrumType, amplitudeScale])
+  }, [mode, fftData, baseFftData, timeData, baseTimeData, showBaseline, selectedUnit, yScaleType, xScaleType, spectrumType, amplitudeScale, hpCutoffFreq])
 
   // Active Top Peaks for Dominant Peak Markers (Live Stream & Offline Checkpoint Mode)
   const activeTopPeaks = useMemo(() => {
     const maxCount = Math.min(10, Math.max(1, dominantPeaksCount))
-    if (isLive) {
-      if (liveStats.top_peaks && liveStats.top_peaks.length > 0) {
-        return liveStats.top_peaks.slice(0, maxCount)
-      }
-      if (liveStats.dominant_frequency_hz > 0) {
+    if (!chartSeriesData || !chartSeriesData.x || chartSeriesData.x.length === 0) {
+      if (isLive && liveStats.dominant_frequency_hz > 0) {
         return [{ freq: liveStats.dominant_frequency_hz, amp: 0 }]
       }
       return []
     }
 
-    // Offline Mode: extract local peaks from chartSeriesData
-    if (!chartSeriesData || !chartSeriesData.x || chartSeriesData.x.length === 0) return []
     const xs = chartSeriesData.x
     const ys = chartSeriesData.y
-    const minFreq = Math.max(hpCutoffFreq, 1.0)
+    const len = xs.length
+    if (len === 0) return []
+
+    // Low-frequency threshold to reject DC offsets and integration noise
+    // In displacement (disp), double integration causes high 1/f^2 noise below 5 Hz
+    const minFreq =
+      selectedUnit === "disp"
+        ? (hpCutoffFreq === 0 ? 0.5 : Math.max(hpCutoffFreq, 5.0))
+        : Math.max(hpCutoffFreq, 1.0)
+
+    // Current visible frequency range from range slider or zoom bounds
+    const fullMin = xs[0] ?? 0
+    const fullMax = xs[len - 1] ?? 10000
+    const viewMin = sliderMin > fullMin ? sliderMin : fullMin
+    const viewMax = sliderMax > viewMin && sliderMax <= fullMax ? sliderMax : fullMax
+
+    // Average frequency step between points
+    const avgDeltaF = len > 1 ? (fullMax - fullMin) / (len - 1) : 1.0
+    // Minimum frequency spacing between distinct peaks to prevent selecting adjacent shoulders of a single peak
+    const minPeakSeparation = Math.max(3.0 * avgDeltaF, 3.0)
+
+    // Calculate maximum amplitude in the visible frequency window to determine relative noise floor
+    let maxVisibleAmp = 0
+    for (let i = 0; i < len; i++) {
+      const f = xs[i]
+      if (f >= viewMin && f <= viewMax) {
+        const y = ys[i] ?? 0
+        if (y > maxVisibleAmp) maxVisibleAmp = y
+      }
+    }
+    // Ignore small baseline noise ripples below 2% of the visible peak
+    const noiseFloor = maxVisibleAmp * 0.02
 
     const candidates: Array<{ freq: number; amp: number }> = []
-    for (let i = 2; i < xs.length - 2; i++) {
+
+    for (let i = 1; i < len - 1; i++) {
       const f = xs[i]
       if (f < minFreq) continue
-      const y = ys[i]
-      if (y > ys[i - 1] && y > ys[i + 1] && y > ys[i - 2] && y > ys[i + 2]) {
-        candidates.push({ freq: f, amp: y })
+      // Only detect peaks that fall within the user's active viewport/zoom
+      if (f < viewMin || f > viewMax) continue
+
+      const y = ys[i] ?? 0
+      if (y <= noiseFloor) continue
+
+      const yPrev = ys[i - 1] ?? 0
+      const yNext = ys[i + 1] ?? 0
+
+      // Local apex condition: higher than or equal to neighbors, and strictly higher than at least one
+      if (y >= yPrev && y >= yNext && (y > yPrev || y > yNext)) {
+        // Look 2 points out if available to ensure it's a prominent crest, not a single-point noise flutter
+        const yPrev2 = i >= 2 ? (ys[i - 2] ?? 0) : yPrev
+        const yNext2 = i < len - 2 ? (ys[i + 2] ?? 0) : yNext
+        if (y >= yPrev2 && y >= yNext2) {
+          candidates.push({ freq: f, amp: y })
+        }
       }
     }
 
+    // Sort candidate peaks by amplitude in descending order
     candidates.sort((a, b) => b.amp - a.amp)
 
+    // Non-maximum suppression: select highest peaks with adaptive frequency separation
     const selected: Array<{ freq: number; amp: number }> = []
     for (const c of candidates) {
       if (selected.length >= maxCount) break
-      const tooClose = selected.some((s) => Math.abs(s.freq - c.freq) < 5.0)
+      const tooClose = selected.some((s) => Math.abs(s.freq - c.freq) < minPeakSeparation)
       if (!tooClose) {
         selected.push(c)
       }
     }
 
     return selected
-  }, [isLive, liveStats.top_peaks, liveStats.dominant_frequency_hz, chartSeriesData, hpCutoffFreq, dominantPeaksCount])
+  }, [
+    chartSeriesData,
+    sliderMin,
+    sliderMax,
+    selectedUnit,
+    hpCutoffFreq,
+    dominantPeaksCount,
+    isLive,
+    liveStats.dominant_frequency_hz,
+  ])
 
   // Dedicated Time Series Waveform Chart Data for Bottom Viewport
   const timeSeriesChartData = useMemo(() => {
@@ -2004,6 +2180,82 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       setIsSettingBase(false)
     }
   }
+
+  // Multi-Select Helpers for Delete Mode in Diagnostics Table
+  const handleToggleSelectAll = useCallback(() => {
+    if (filteredCheckpoints.length === 0) return
+    const allSelected = filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
+    if (allSelected) {
+      setSelectedDeleteIds((prev) => {
+        const next = new Set(prev)
+        filteredCheckpoints.forEach((cp) => next.delete(cp.id))
+        return next
+      })
+    } else {
+      setSelectedDeleteIds((prev) => {
+        const next = new Set(prev)
+        filteredCheckpoints.forEach((cp) => next.add(cp.id))
+        return next
+      })
+    }
+  }, [filteredCheckpoints, selectedDeleteIds])
+
+  const handleToggleRowSelect = useCallback((id: number, shiftKey: boolean = false) => {
+    setSelectedDeleteIds((prev) => {
+      const next = new Set(prev)
+      if (shiftKey && lastSelectedId !== null) {
+        const idxA = filteredCheckpoints.findIndex((cp) => cp.id === lastSelectedId)
+        const idxB = filteredCheckpoints.findIndex((cp) => cp.id === id)
+        if (idxA !== -1 && idxB !== -1) {
+          const start = Math.min(idxA, idxB)
+          const end = Math.max(idxA, idxB)
+          for (let i = start; i <= end; i++) {
+            next.add(filteredCheckpoints[i].id)
+          }
+          return next
+        }
+      }
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.add(id)
+      }
+      return next
+    })
+    setLastSelectedId(id)
+  }, [filteredCheckpoints, lastSelectedId])
+
+  const handleConfirmDelete = useCallback(async () => {
+    if (selectedDeleteIds.size === 0 || isDeletingCheckpoints) return
+    setIsDeletingCheckpoints(true)
+    setDeleteErrorMessage(null)
+
+    const idsToDelete = Array.from(selectedDeleteIds)
+    try {
+      await api.deleteCheckpointsBatch(idsToDelete)
+
+      // Optimistically update checkpoints and briefs
+      setCheckpoints((prev) => prev.filter((c) => !selectedDeleteIds.has(c.id)))
+      setBriefCheckpoints((prev) => prev.filter((b) => !selectedDeleteIds.has(b.id)))
+
+      // If active checkpoint was among deleted, reset or pick next
+      if (activeCheckpointId && selectedDeleteIds.has(activeCheckpointId)) {
+        const remaining = filteredCheckpoints.filter((c) => !selectedDeleteIds.has(c.id))
+        setActiveCheckpointId(remaining.length > 0 ? remaining[0].id : null)
+      }
+
+      setSelectedDeleteIds(new Set())
+      setLastSelectedId(null)
+      setIsDeleteDialogOpen(false)
+    } catch (err: any) {
+      console.error("Failed to delete captures:", err)
+      setDeleteErrorMessage(
+        err?.response?.data?.detail || err?.message || "Failed to delete selected captures. Please try again."
+      )
+    } finally {
+      setIsDeletingCheckpoints(false)
+    }
+  }, [selectedDeleteIds, isDeletingCheckpoints, activeCheckpointId, filteredCheckpoints])
 
   // Toggle Row Accordion in Left Panel Table
   const toggleRowExpand = (id: number, e?: React.MouseEvent) => {
@@ -2580,8 +2832,21 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     bestIdx = bestIdx + 1
                   }
 
-                  const curveX = xData[bestIdx]
-                  const curveY = yData[bestIdx]
+                  // Search tiny ±2 index neighborhood around bestIdx to land on true local maximum apex
+                  const searchStart = Math.max(0, bestIdx - 2)
+                  const searchEnd = Math.min(xData.length - 1, bestIdx + 2)
+                  let apexIdx = bestIdx
+                  let maxVal = yData[bestIdx] ?? -Infinity
+                  for (let s = searchStart; s <= searchEnd; s++) {
+                    const val = yData[s] ?? -Infinity
+                    if (val > maxVal) {
+                      maxVal = val
+                      apexIdx = s
+                    }
+                  }
+
+                  const curveX = xData[apexIdx]
+                  const curveY = yData[apexIdx]
                   if (curveY == null || isNaN(curveY)) return
 
                   const xPos = u.valToPos(curveX, "x", true)
@@ -2976,28 +3241,28 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             let curYMin = min
 
             if (!isFinite(curYMax) || !isFinite(curYMin) || curYMax <= 0 || (yScaleType === "log" && curYMin <= 0)) {
-              const ySeries = u.data[1] as number[] | undefined
+              const ySeries = u.data[1] as (number | null)[] | undefined
               if (ySeries && ySeries.length > 0) {
                 curYMax = -Infinity
                 curYMin = Infinity
                 for (let i = 0; i < ySeries.length; i++) {
                   const val = ySeries[i]
-                  if (val != null && isFinite(val)) {
+                  if (val != null && isFinite(val) && val > 0) {
                     if (val > curYMax) curYMax = val
-                    if (val > 1e-9 && val < curYMin) curYMin = val
+                    if (val < curYMin) curYMin = val
                   }
                 }
               }
             }
 
             if (showBaseline && u.data[2]) {
-              const baseSeries = u.data[2] as number[] | undefined
+              const baseSeries = u.data[2] as (number | null)[] | undefined
               if (baseSeries && baseSeries.length > 0) {
                 for (let i = 0; i < baseSeries.length; i++) {
                   const val = baseSeries[i]
-                  if (val != null && isFinite(val)) {
+                  if (val != null && isFinite(val) && val > 0) {
                     if (val > curYMax) curYMax = val
-                    if (val > 1e-9 && val < curYMin) curYMin = val
+                    if (val < curYMin) curYMin = val
                   }
                 }
               }
@@ -4815,7 +5080,30 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       )}
                     </div>
                     <div className="flex items-center gap-1.5">
-                      {activeCheckpointId && (
+                      {/* Delete Mode Option Toggle Button */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsDeleteMode((prev) => {
+                            if (prev) {
+                              setSelectedDeleteIds(new Set())
+                              setLastSelectedId(null)
+                            }
+                            return !prev
+                          })
+                        }}
+                        disabled={checkpoints.length === 0}
+                        className={`h-5 px-1.5 flex items-center gap-1 rounded text-[9.5px] font-sans font-medium transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${isDeleteMode
+                            ? "bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/40 font-bold"
+                            : "text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 border border-transparent"
+                          }`}
+                        title={isDeleteMode ? "Exit delete mode" : "Enable multi-select delete mode"}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>{isDeleteMode ? "Cancel" : "Delete"}</span>
+                      </button>
+
+                      {!isDeleteMode && activeCheckpointId && (
                         <button
                           type="button"
                           onClick={() => setActiveCheckpointId(null)}
@@ -4836,6 +5124,55 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {/* Delete Mode Active Toolbar */}
+                  {isDeleteMode && (
+                    <div className="px-2 py-1 bg-rose-500/10 dark:bg-rose-950/40 border-b border-rose-500/30 flex items-center justify-between gap-1.5 shrink-0 animate-in fade-in duration-150">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex items-center gap-1 text-[10px] font-sans">
+                          <span className="font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                            {selectedDeleteIds.size}
+                          </span>
+                          <span className="text-muted-foreground">of</span>
+                          <span className="font-medium text-foreground tabular-nums">
+                            {filteredCheckpoints.length}
+                          </span>
+                          <span className="text-muted-foreground">selected</span>
+                        </div>
+
+                        {filteredCheckpoints.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleToggleSelectAll}
+                            className="text-[9px] font-sans font-medium text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
+                          >
+                            {filteredCheckpoints.length > 0 &&
+                              filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
+                              ? "Deselect All"
+                              : "Select All"}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={selectedDeleteIds.size === 0}
+                          onClick={() => setIsDeleteDialogOpen(true)}
+                          className="h-5 px-2 text-[9.5px] font-sans font-semibold bg-rose-600 hover:bg-rose-500 text-white rounded gap-1 shadow-xs disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                          title={
+                            selectedDeleteIds.size === 0
+                              ? "Select captures to delete"
+                              : `Delete ${selectedDeleteIds.size} selected capture(s)`
+                          }
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>Delete ({selectedDeleteIds.size})</span>
+                        </Button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Trigger Filter Tabs */}
                   <div className="flex items-center gap-1 px-1.5 py-1 bg-muted/15 border-b border-border/50 text-[10px] overflow-x-auto custom-scrollbar">
@@ -4869,8 +5206,36 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
                   {/* Column Headers */}
                   {isManualFilter ? (
-                    <div className="grid grid-cols-[16px_68px_52px_1fr_38px_18px] items-center pl-1.5 pr-1.5 py-1 bg-muted/20 border-b border-border/60 text-[9px] font-semibold font-sans uppercase tracking-wider text-muted-foreground select-none shrink-0">
-                      <div className="w-4"></div>
+                    <div className="grid grid-cols-[20px_68px_52px_1fr_38px_18px] items-center pl-1.5 pr-1.5 py-1 bg-muted/20 border-b border-border/60 text-[9px] font-semibold font-sans uppercase tracking-wider text-muted-foreground select-none shrink-0">
+                      <div className="flex items-center justify-center">
+                        {isDeleteMode ? (
+                          <input
+                            type="checkbox"
+                            aria-label="Select all visible captures"
+                            checked={
+                              filteredCheckpoints.length > 0 &&
+                              filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
+                            }
+                            ref={(el) => {
+                              if (el) {
+                                const some =
+                                  filteredCheckpoints.some((cp) => selectedDeleteIds.has(cp.id)) &&
+                                  !filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
+                                el.indeterminate = some
+                              }
+                            }}
+                            onChange={handleToggleSelectAll}
+                            className="h-3 w-3 rounded border-border accent-rose-600 cursor-pointer"
+                            title={
+                              filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
+                                ? "Deselect all visible"
+                                : "Select all visible"
+                            }
+                          />
+                        ) : (
+                          <div className="w-3" />
+                        )}
+                      </div>
                       <div
                         onClick={() => {
                           if (sortField === "date") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
@@ -4944,8 +5309,36 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       <div></div>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-[16px_68px_52px_38px_48px_1fr_18px] items-center pl-1.5 pr-1.5 py-1 bg-muted/20 border-b border-border/60 text-[9px] font-semibold font-sans uppercase tracking-wider text-muted-foreground select-none shrink-0">
-                      <div className="w-4"></div>
+                    <div className="grid grid-cols-[20px_68px_52px_38px_48px_1fr_18px] items-center pl-1.5 pr-1.5 py-1 bg-muted/20 border-b border-border/60 text-[9px] font-semibold font-sans uppercase tracking-wider text-muted-foreground select-none shrink-0">
+                      <div className="flex items-center justify-center">
+                        {isDeleteMode ? (
+                          <input
+                            type="checkbox"
+                            aria-label="Select all visible captures"
+                            checked={
+                              filteredCheckpoints.length > 0 &&
+                              filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
+                            }
+                            ref={(el) => {
+                              if (el) {
+                                const some =
+                                  filteredCheckpoints.some((cp) => selectedDeleteIds.has(cp.id)) &&
+                                  !filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
+                                el.indeterminate = some
+                              }
+                            }}
+                            onChange={handleToggleSelectAll}
+                            className="h-3 w-3 rounded border-border accent-rose-600 cursor-pointer"
+                            title={
+                              filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
+                                ? "Deselect all visible"
+                                : "Select all visible"
+                            }
+                          />
+                        ) : (
+                          <div className="w-3" />
+                        )}
+                      </div>
                       <div
                         onClick={() => {
                           if (sortField === "date") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
@@ -5099,6 +5492,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                             )
                           }
 
+                          const isMarkedForDelete = isDeleteMode && selectedDeleteIds.has(cp.id)
+
                           return (
                             <div
                               key={cp.id}
@@ -5109,20 +5504,48 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                                 right: 0,
                                 height: `${height}px`,
                               }}
-                              className={`group transition-all border-b border-border/40 overflow-hidden ${isSelected
-                                ? "bg-sky-100 dark:bg-sky-950/70"
-                                : "hover:bg-muted/40"
+                              className={`group transition-all border-b border-border/40 overflow-hidden ${isMarkedForDelete
+                                  ? "bg-rose-500/15 dark:bg-rose-950/60 border-l-2 border-l-rose-500"
+                                  : isSelected
+                                    ? "bg-sky-100 dark:bg-sky-950/70"
+                                    : "hover:bg-muted/40"
                                 }`}
                             >
                               {/* Table Row Main */}
                               {isManualFilter ? (
                                 <div
-                                  onClick={() => setActiveCheckpointId(cp.id)}
-                                  className="grid grid-cols-[16px_68px_52px_1fr_38px_18px] items-center pl-1.5 pr-1.5 py-1 cursor-pointer text-[10px] font-sans h-[30px]"
+                                  onClick={(e) => {
+                                    if (isDeleteMode) {
+                                      handleToggleRowSelect(cp.id, e.shiftKey)
+                                    } else {
+                                      setActiveCheckpointId(cp.id)
+                                    }
+                                  }}
+                                  className="grid grid-cols-[20px_68px_52px_1fr_38px_18px] items-center pl-1.5 pr-1.5 py-1 cursor-pointer text-[10px] font-sans h-[30px]"
                                 >
-                                  {/* Selection Indicator */}
-                                  <div className="flex items-center justify-start">
-                                    {isSelected ? (
+                                  {/* Selection Indicator or Multi-select Checkbox */}
+                                  <div
+                                    className="flex items-center justify-start"
+                                    onClick={(e) => {
+                                      if (isDeleteMode) {
+                                        e.stopPropagation()
+                                        handleToggleRowSelect(cp.id, e.shiftKey)
+                                      }
+                                    }}
+                                  >
+                                    {isDeleteMode ? (
+                                      <input
+                                        type="checkbox"
+                                        aria-label={`Select capture ${cp.id}`}
+                                        checked={selectedDeleteIds.has(cp.id)}
+                                        onChange={(e) => {
+                                          e.stopPropagation()
+                                          handleToggleRowSelect(cp.id, (e.nativeEvent as MouseEvent).shiftKey)
+                                        }}
+                                        className="h-3.5 w-3.5 rounded border-border accent-rose-600 cursor-pointer"
+                                        title="Select for deletion (Shift+Click to select range)"
+                                      />
+                                    ) : isSelected ? (
                                       <span
                                         className="flex h-3 w-3 items-center justify-center rounded-full border-2 border-sky-600 bg-sky-500/30 text-sky-600"
                                         title="Active capture"
@@ -5185,12 +5608,38 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                                 </div>
                               ) : (
                                 <div
-                                  onClick={() => setActiveCheckpointId(cp.id)}
-                                  className="grid grid-cols-[16px_68px_52px_38px_48px_1fr_18px] items-center pl-1.5 pr-1.5 py-1 cursor-pointer text-[10px] font-sans h-[30px]"
+                                  onClick={(e) => {
+                                    if (isDeleteMode) {
+                                      handleToggleRowSelect(cp.id, e.shiftKey)
+                                    } else {
+                                      setActiveCheckpointId(cp.id)
+                                    }
+                                  }}
+                                  className="grid grid-cols-[20px_68px_52px_38px_48px_1fr_18px] items-center pl-1.5 pr-1.5 py-1 cursor-pointer text-[10px] font-sans h-[30px]"
                                 >
-                                  {/* Selection Indicator */}
-                                  <div className="flex items-center justify-start">
-                                    {isSelected ? (
+                                  {/* Selection Indicator or Multi-select Checkbox */}
+                                  <div
+                                    className="flex items-center justify-start"
+                                    onClick={(e) => {
+                                      if (isDeleteMode) {
+                                        e.stopPropagation()
+                                        handleToggleRowSelect(cp.id, e.shiftKey)
+                                      }
+                                    }}
+                                  >
+                                    {isDeleteMode ? (
+                                      <input
+                                        type="checkbox"
+                                        aria-label={`Select capture ${cp.id}`}
+                                        checked={selectedDeleteIds.has(cp.id)}
+                                        onChange={(e) => {
+                                          e.stopPropagation()
+                                          handleToggleRowSelect(cp.id, (e.nativeEvent as MouseEvent).shiftKey)
+                                        }}
+                                        className="h-3.5 w-3.5 rounded border-border accent-rose-600 cursor-pointer"
+                                        title="Select for deletion (Shift+Click to select range)"
+                                      />
+                                    ) : isSelected ? (
                                       <span
                                         className="flex h-3 w-3 items-center justify-center rounded-full border-2 border-sky-600 bg-sky-500/30 text-sky-600"
                                         title="Active capture"
@@ -6309,7 +6758,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
         {/* Right Column: Professional High-Clarity Analyzer Settings Drawer */}
         {isSettingsOpen && (
-          <div className="w-[325px] shrink-0 bg-card border border-border/80 rounded-lg flex flex-col overflow-hidden shadow-2xl z-20 transition-all">
+          <div className="w-[325px] shrink-0 bg-card border border-border/80 rounded-lg flex flex-col overflow-hidden z-20 transition-all">
             {/* Panel Header */}
             <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-border/70 bg-muted/20 shrink-0">
               <div className="flex items-center gap-2">
@@ -6766,6 +7215,87 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             </div>
           </div>
         )}
+
+        {/* Delete Confirmation Modal */}
+        <Dialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
+          <DialogContent className="max-w-md font-sans border-border/80 bg-popover shadow-2xl">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base font-semibold text-rose-600 dark:text-rose-400">
+                <AlertTriangle className="h-5 w-5 shrink-0" />
+                <span>
+                  Delete {selectedDeleteIds.size} Vibration Capture{selectedDeleteIds.size > 1 ? "s" : ""}?
+                </span>
+              </DialogTitle>
+            </DialogHeader>
+
+            <div className="space-y-3 py-1 text-xs text-muted-foreground leading-relaxed">
+              <p>
+                Are you sure you want to permanently delete{" "}
+                <strong className="text-foreground font-semibold">{selectedDeleteIds.size}</strong> selected capture{selectedDeleteIds.size > 1 ? "s" : ""}{" "}
+                {currentSensor?.measurement_point ? (
+                  <>
+                    from{" "}
+                    <strong className="text-foreground font-semibold">
+                      {currentSensor.measurement_point}
+                    </strong>
+                  </>
+                ) : null}
+                ?
+              </p>
+              <div className="text-rose-600/90 dark:text-rose-400/90 bg-rose-500/10 border border-rose-500/30 p-2.5 rounded text-[11.5px] space-y-1">
+                <p className="font-semibold flex items-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>Permanent Operation</span>
+                </p>
+                <p className="text-[11px] leading-normal">
+                  All associated raw high-frequency waveforms (Tier 2 binary), FFT spectra, and 1 Hz trend telemetry (Tier 1) will be permanently purged from the database. This action cannot be undone.
+                </p>
+              </div>
+
+              {deleteErrorMessage && (
+                <div className="p-2 text-xs bg-rose-500/15 border border-rose-500/40 text-rose-600 dark:text-rose-400 rounded">
+                  {deleteErrorMessage}
+                </div>
+              )}
+            </div>
+
+            <DialogFooter className="flex items-center justify-end gap-2 pt-2 border-t border-border/50">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isDeletingCheckpoints}
+                onClick={() => {
+                  setIsDeleteDialogOpen(false)
+                  setDeleteErrorMessage(null)
+                }}
+                className="h-7 text-xs font-sans"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={isDeletingCheckpoints}
+                onClick={handleConfirmDelete}
+                className="h-7 text-xs font-sans bg-rose-600 hover:bg-rose-700 text-white flex items-center gap-1.5"
+              >
+                {isDeletingCheckpoints ? (
+                  <>
+                    <RefreshCw className="h-3 w-3 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="h-3 w-3" />
+                    <span>Delete Permanently ({selectedDeleteIds.size})</span>
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* Fallback Engineering Help Modal (if rendered stand-alone without onOpenHelp) */}
         {!onOpenHelp && (

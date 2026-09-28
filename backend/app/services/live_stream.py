@@ -119,10 +119,10 @@ def downsample_for_plot(tlist: np.ndarray, ylist: np.ndarray, budget: int = 1000
 
 
 def downsample_fft_peaks(freqs: np.ndarray, mags: np.ndarray, target_points: int) -> Tuple[List[float], List[float]]:
-    """Peak-preserving FFT decimation using max-hold in frequency bands."""
+    """Peak-preserving FFT decimation using max-hold in frequency bands with deterministic frequency grid."""
     n = len(freqs)
     if n <= target_points:
-        return [round(float(f), 1) for f in freqs], [round(float(m), 5) for m in mags]
+        return [round(float(f), 2) for f in freqs], [round(float(m), 5) for m in mags]
     
     bucket_size = n / target_points
     out_f = []
@@ -134,7 +134,9 @@ def downsample_fft_peaks(freqs: np.ndarray, mags: np.ndarray, target_points: int
             end = start + 1
         chunk = mags[start:end]
         max_idx = start + int(np.argmax(chunk))
-        out_f.append(round(float(freqs[max_idx]), 1))
+        # Fixed bucket frequency ensures constant X grid across all live frames without noise jitter
+        bucket_f = round(float(0.5 * (freqs[start] + freqs[end - 1])), 2)
+        out_f.append(bucket_f)
         out_m.append(round(float(mags[max_idx]), 5))
     return out_f, out_m
 
@@ -326,13 +328,28 @@ class LiveStreamSession:
             logger.warning(f"[LiveStream #{self.master_id}] MQTT START dispatch failed: {e}")
 
     def _dispatch_hardware_stop(self):
-        """Dispatches STOP command via MQTT."""
+        """Dispatches STOP command via MQTT and resets hardware node to configured measurement axis."""
         try:
             from app.routers.devices import get_scanner
             scanner = get_scanner()
             if scanner:
                 scanner.send_raw_command(self.device_id, "STOP")
                 logger.info(f"[LiveStream #{self.master_id}] Dispatched STOP to '{self.device_id}'")
+                try:
+                    db = SessionLocal()
+                    try:
+                        master = db.query(MasterTableModel).filter(
+                            (MasterTableModel.id == self.master_id) | (MasterTableModel.device_id == self.device_id)
+                        ).first()
+                        configured_axis = (master.measurement_axis if master and master.measurement_axis else "Z").upper().strip()
+                        if self.axis.upper() != configured_axis:
+                            time.sleep(0.05)
+                            scanner.send_raw_command(self.device_id, f"SET_AXIS {configured_axis}")
+                            logger.info(f"[LiveStream #{self.master_id}] Reverted node hardware axis from {self.axis} to configured axis {configured_axis}.")
+                    finally:
+                        db.close()
+                except Exception as inner_e:
+                    logger.warning(f"[LiveStream #{self.master_id}] Note reverting axis on stop: {inner_e}")
         except Exception as e:
             logger.warning(f"[LiveStream #{self.master_id}] MQTT STOP dispatch failed: {e}")
 

@@ -192,6 +192,23 @@ def update_checkpoint(checkpoint_id: int, checkpoint: CheckpointUpdate, db: Sess
     return db_checkpoint
 
 
+class CheckpointBatchDeletePayload(BaseModel):
+    ids: List[int]
+
+
+@router.post("/batch-delete")
+def delete_checkpoints_batch(payload: CheckpointBatchDeletePayload, db: Session = Depends(get_db)):
+    if not payload.ids:
+        return {"message": "No checkpoints specified", "deleted_count": 0}
+    
+    checkpoints = db.query(CheckpointModel).filter(CheckpointModel.id.in_(payload.ids)).all()
+    count = len(checkpoints)
+    for cp in checkpoints:
+        db.delete(cp)
+    db.commit()
+    return {"message": f"{count} checkpoint(s) deleted successfully", "deleted_count": count}
+
+
 @router.delete("/{checkpoint_id}")
 def delete_checkpoint(checkpoint_id: int, db: Session = Depends(get_db)):
     db_checkpoint = db.query(CheckpointModel).filter(CheckpointModel.id == checkpoint_id).first()
@@ -201,3 +218,4 @@ def delete_checkpoint(checkpoint_id: int, db: Session = Depends(get_db)):
     db.delete(db_checkpoint)
     db.commit()
     return {"message": "Checkpoint deleted successfully"}
+

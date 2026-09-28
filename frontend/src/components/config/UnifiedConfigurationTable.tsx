@@ -1,8 +1,9 @@
-import React, { useMemo } from "react"
+import React, { useMemo, useState, useEffect, useCallback } from "react"
 import {
   Plus,
   Edit2,
   Trash2,
+  RefreshCw,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -13,7 +14,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { Machine, MasterTable } from "@/services/api"
+import { Machine, MasterTable, api, SensorDeviceStatus } from "@/services/api"
 
 interface UnifiedConfigurationTableProps {
   machines: Machine[]
@@ -39,6 +40,43 @@ export const UnifiedConfigurationTable: React.FC<UnifiedConfigurationTableProps>
   onDeleteSensor,
   onOpenAddMachine,
 }) => {
+  const [statuses, setStatuses] = useState<Record<string, SensorDeviceStatus>>({})
+  const [mqttConnected, setMqttConnected] = useState<boolean>(true)
+  const [fetchingStatus, setFetchingStatus] = useState<boolean>(false)
+
+  const fetchStatuses = useCallback(async () => {
+    try {
+      setFetchingStatus(true)
+      const res = await api.getSensorStatuses(3600)
+      if (res && res.statuses) {
+        setStatuses(res.statuses)
+        if (res.mqtt_connected !== undefined) {
+          setMqttConnected(res.mqtt_connected)
+        }
+      }
+    } catch (err) {
+      console.error("Failed to fetch sensor statuses", err)
+    } finally {
+      setFetchingStatus(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    fetchStatuses()
+    // Poll every 30 seconds for effective, lightweight background updates
+    const timer = setInterval(fetchStatuses, 30000)
+    return () => clearInterval(timer)
+  }, [fetchStatuses])
+
+  const formatTimeAgo = (seconds: number | null): string => {
+    if (seconds == null || isNaN(seconds)) return "Never seen"
+    if (seconds < 10) return "just now"
+    if (seconds < 60) return `${seconds}s ago`
+    if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`
+    if (seconds < 86400) return `${(seconds / 3600).toFixed(1)}h ago`
+    return `${Math.floor(seconds / 86400)}d ago`
+  }
+
   // Map machine ID to list of its sensors
   const machineSensorsMap = useMemo(() => {
     const map = new Map<number, MasterTable[]>()
@@ -87,6 +125,20 @@ export const UnifiedConfigurationTable: React.FC<UnifiedConfigurationTableProps>
     })
     return count
   }, [filteredMachines, machineSensorsMap])
+
+  // Count online sensors among filtered machines
+  const onlineSensorsCount = useMemo(() => {
+    let count = 0
+    filteredMachines.forEach((m) => {
+      const sensors = machineSensorsMap.get(m.id) || []
+      sensors.forEach((s) => {
+        if (s.device_id && statuses[s.device_id]?.online) {
+          count++
+        }
+      })
+    })
+    return count
+  }, [filteredMachines, machineSensorsMap, statuses])
 
   return (
     <div className="rounded-lg border border-slate-200 dark:border-zinc-700 shadow-xs bg-card overflow-hidden w-full flex flex-col h-[calc(100vh-140px)] min-h-[460px]">
@@ -314,21 +366,53 @@ export const UnifiedConfigurationTable: React.FC<UnifiedConfigurationTableProps>
                           )}
 
                           {/* Starts directly from sensor details */}
-                          {/* 3. Sensor Node - Noto Sans */}
+                          {/* 3. Sensor Node - Live MQTT status dot */}
                           <TableCell className="py-1.5 px-3 whitespace-nowrap text-xs border-r border-b border-slate-200 dark:border-zinc-700/70">
-                            <span
-                              className="inline-flex items-center gap-1.5 font-semibold text-foreground cursor-pointer group/sensor whitespace-nowrap"
-                              onClick={() => onEditSensor(sensor)}
-                              title="Click to edit sensor"
-                            >
-                              <span className="relative flex h-2 w-2 shrink-0">
-                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-75"></span>
-                                <span className="relative inline-flex rounded-full h-2 w-2 bg-sky-500"></span>
-                              </span>
-                              <span className="group-hover/sensor:underline font-sans font-semibold text-xs text-foreground tracking-tight whitespace-nowrap">
-                                {sensor.device_id || `Node #${sensor.id}`}
-                              </span>
-                            </span>
+                            {(() => {
+                              const devId = sensor.device_id
+                              const status = devId ? statuses[devId] : null
+                              const isOnline = status ? Boolean(status.online) : false
+                              const hasDevice = Boolean(devId)
+
+                              return (
+                                <span
+                                  className="inline-flex items-center gap-1.5 font-semibold text-foreground cursor-pointer group/sensor whitespace-nowrap select-none"
+                                  onClick={() => onEditSensor(sensor)}
+                                  title="Click to edit sensor mapping"
+                                >
+                                  {/* Live MQTT Status Dot */}
+                                  {!hasDevice ? (
+                                    <span
+                                      className="h-2 w-2 rounded-full border border-dashed border-slate-300 dark:border-zinc-600 shrink-0"
+                                      title="No hardware sensor node mapped"
+                                    />
+                                  ) : isOnline ? (
+                                    <span
+                                      className="relative flex h-2 w-2 shrink-0 cursor-help"
+                                      title={`Online · Reachable via MQTT${status?.last_seen_sec_ago != null ? ` · Last seen ${formatTimeAgo(status.last_seen_sec_ago)}` : ""}${status?.ip ? ` (${status.ip})` : ""}`}
+                                    >
+                                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="relative flex h-2 w-2 shrink-0 cursor-help"
+                                      title={
+                                        status?.last_seen_sec_ago != null
+                                          ? `Offline · Last seen ${formatTimeAgo(status.last_seen_sec_ago)} (Update window: ${Math.round((status.effective_interval_sec || 3600) / 60)}m)`
+                                          : "Offline · Unreachable via MQTT"
+                                      }
+                                    >
+                                      <span className="h-2 w-2 rounded-full bg-slate-300 dark:bg-zinc-600 border border-slate-400 dark:border-zinc-500"></span>
+                                    </span>
+                                  )}
+
+                                  <span className="group-hover/sensor:underline font-mono font-semibold text-xs text-foreground tracking-tight whitespace-nowrap">
+                                    {sensor.device_id || `Node #${sensor.id}`}
+                                  </span>
+                                </span>
+                              )
+                            })()}
                           </TableCell>
 
                           {/* 4. Measure Point */}
@@ -441,8 +525,38 @@ export const UnifiedConfigurationTable: React.FC<UnifiedConfigurationTableProps>
             <strong className="text-foreground font-semibold tabular-nums font-sans">{totalSensorsCount}</strong> {totalSensorsCount === 1 ? "sensor checkpoint" : "sensor checkpoints"} mapped
           </span>
         </div>
-        <div className="text-[11px] text-muted-foreground/75 font-sans">
-          Bearing kinematics compliant with ISO 15243 &amp; Harris formulation
+
+        <div className="flex items-center gap-3 text-[11px] font-sans">
+          <div
+            className="flex items-center gap-1.5 cursor-help"
+            title={mqttConnected ? "MQTT broker is online and reachable" : "MQTT broker is offline"}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${mqttConnected ? "bg-emerald-500" : "bg-rose-500"}`} />
+            <span className="text-muted-foreground">MQTT {mqttConnected ? "Connected" : "Disconnected"}</span>
+          </div>
+
+          <span className="text-slate-300 dark:text-zinc-600">·</span>
+
+          <div className="flex items-center gap-2.5 font-medium">
+            <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400" title="Reachable via MQTT in active reporting window">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <span className="tabular-nums font-mono">{onlineSensorsCount}</span> Online
+            </span>
+            <span className="flex items-center gap-1 text-muted-foreground" title="Not seen in active reporting window">
+              <span className="h-1.5 w-1.5 rounded-full bg-slate-400 dark:bg-zinc-500" />
+              <span className="tabular-nums font-mono">{Math.max(0, totalSensorsCount - onlineSensorsCount)}</span> Offline
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={fetchStatuses}
+            disabled={fetchingStatus}
+            title="Refresh sensor MQTT statuses"
+            className="ml-1 p-1 hover:bg-slate-200 dark:hover:bg-zinc-700 rounded transition-colors text-muted-foreground hover:text-foreground cursor-pointer"
+          >
+            <RefreshCw className={`h-3 w-3 ${fetchingStatus ? "animate-spin text-sky-500" : ""}`} />
+          </button>
         </div>
       </div>
     </div>

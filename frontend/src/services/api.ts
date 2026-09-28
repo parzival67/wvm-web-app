@@ -230,6 +230,66 @@ export interface DeviceNode {
   last_seen?: string
 }
 
+export interface SensorDeviceStatus {
+  device_id: string
+  sensor_id: number
+  online: boolean
+  reachable: boolean
+  last_seen_sec_ago: number | null
+  last_seen: string | null
+  ip?: string
+  rssi?: number
+  effective_interval_sec: number
+  state: "ONLINE" | "OFFLINE"
+}
+
+export interface TrendPoint {
+  checkpoint_id: number
+  master_id: number
+  sensor_name?: string
+  timestamp: string
+  axis: string
+  accel_rms: number | null
+  accel_peak: number | null
+  accel_p2p: number | null
+  crest_factor: number | null
+  kurtosis: number | null
+  velocity_rms: number | null
+  iso_zone: string
+  is_base: boolean
+  trigger_type?: string | null
+  name?: string | null
+}
+
+export interface TrendAnalyticsSummary {
+  total_points: number
+  trigger_counts?: Record<string, number>
+  latest_timestamp?: string | null
+  current_velocity_rms: number | null
+  current_accel_rms: number | null
+  current_iso_zone: string
+  baseline_velocity_rms: number | null
+  baseline_accel_rms: number | null
+  velocity_slope_per_day: number | null
+  projected_days_to_alert: number | null
+  degradation_mode?: "stable" | "linear" | "accelerated"
+  r_squared?: number
+  stat_limit_2sigma?: number | null
+  stat_limit_baseline_50pct?: number | null
+  mean_velocity_rms?: number
+  std_velocity_rms?: number
+  regression_t0?: number | null
+  regression_intercept?: number | null
+  mean_kurtosis: number | null
+  peak_crest_factor: number | null
+}
+
+export interface SensorStatusesResponse {
+  mqtt_connected: boolean
+  timestamp: string
+  statuses: Record<string, SensorDeviceStatus>
+}
+
 export interface ConnectionTestResult {
   status: string
   device_id: string
@@ -553,6 +613,17 @@ export const api = {
     }
   },
 
+  getSensorStatuses: async (maxStaleSec: number = 3600): Promise<SensorStatusesResponse> => {
+    try {
+      const res = await apiClient.get<SensorStatusesResponse>("/devices/statuses", {
+        params: { max_stale_sec: maxStaleSec },
+      })
+      return res.data
+    } catch {
+      return { mqtt_connected: false, timestamp: new Date().toISOString(), statuses: {} }
+    }
+  },
+
   getAvailableDevices: async (excludeSensorId?: number): Promise<DeviceNode[]> => {
     try {
       const params: Record<string, number> = {}
@@ -867,6 +938,38 @@ export const api = {
     return res.data
   },
 
+  deleteCheckpoint: async (checkpointId: number): Promise<{ message: string }> => {
+    const res = await apiClient.delete(`/checkpoint/${checkpointId}`)
+    return res.data
+  },
+
+  deleteCheckpointsBatch: async (
+    checkpointIds: number[]
+  ): Promise<{ message: string; deleted_count: number }> => {
+    if (!checkpointIds || checkpointIds.length === 0) {
+      return { message: "No checkpoints to delete", deleted_count: 0 }
+    }
+    try {
+      const res = await apiClient.post<{ message: string; deleted_count: number }>(
+        "/checkpoint/batch-delete",
+        { ids: checkpointIds }
+      )
+      return res.data
+    } catch {
+      // Fallback: delete in parallel / sequence via individual DELETE endpoint
+      let count = 0
+      for (const id of checkpointIds) {
+        try {
+          await apiClient.delete(`/checkpoint/${id}`)
+          count++
+        } catch (e) {
+          console.error(`Failed to delete checkpoint ${id}:`, e)
+        }
+      }
+      return { message: `${count} checkpoint(s) deleted`, deleted_count: count }
+    }
+  },
+
   // ESP32-S3 State Node (AC Current Monitoring) APIs
   getStateNodes: async (): Promise<StateNode[]> => {
     try {
@@ -940,6 +1043,62 @@ export const api = {
     } catch {
       return { is_active: false }
     }
+  },
+
+  getMachineTrends: async (
+    machineId: number,
+    options?: {
+      masterId?: number
+      axis?: string
+      triggerType?: string
+      days?: number
+      limit?: number
+    }
+  ): Promise<TrendPoint[]> => {
+    const params = new URLSearchParams()
+    if (options?.masterId) params.set("master_id", String(options.masterId))
+    if (options?.axis) params.set("axis", options.axis)
+    if (options?.triggerType) params.set("trigger_type", options.triggerType)
+    if (options?.days) params.set("days", String(options.days))
+    if (options?.limit) params.set("limit", String(options.limit))
+    const res = await apiClient.get(`/trends/machine/${machineId}?${params.toString()}`)
+    return res.data
+  },
+
+  getMasterTrends: async (
+    masterId: number,
+    options?: {
+      axis?: string
+      triggerType?: string
+      days?: number
+      limit?: number
+    }
+  ): Promise<TrendPoint[]> => {
+    const params = new URLSearchParams()
+    if (options?.axis) params.set("axis", options.axis)
+    if (options?.triggerType) params.set("trigger_type", options.triggerType)
+    if (options?.days) params.set("days", String(options.days))
+    if (options?.limit) params.set("limit", String(options.limit))
+    const res = await apiClient.get(`/trends/master/${masterId}?${params.toString()}`)
+    return res.data
+  },
+
+  getMachineTrendsSummary: async (
+    machineId: number,
+    options?: {
+      masterId?: number
+      axis?: string
+      triggerType?: string
+      days?: number
+    }
+  ): Promise<TrendAnalyticsSummary> => {
+    const params = new URLSearchParams()
+    if (options?.masterId) params.set("master_id", String(options.masterId))
+    if (options?.axis) params.set("axis", options.axis)
+    if (options?.triggerType) params.set("trigger_type", options.triggerType)
+    if (options?.days) params.set("days", String(options.days))
+    const res = await apiClient.get(`/trends/machine/${machineId}/summary?${params.toString()}`)
+    return res.data
   },
 }
 

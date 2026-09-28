@@ -61,7 +61,7 @@ def fetch_axis_samples(db: Session, checkpoint_id: int, axis: str) -> Tuple[np.n
 
 
 def downsample_spectrum(freqs: np.ndarray, magnitudes: np.ndarray, max_points: int) -> Tuple[np.ndarray, np.ndarray]:
-    """Reduce spectrum size while strictly preserving peaks via per-bucket max-hold."""
+    """Reduce spectrum size while strictly preserving peaks via per-bucket max-hold on a deterministic frequency grid."""
     n = len(freqs)
     if n <= max_points:
         return freqs, magnitudes
@@ -76,9 +76,11 @@ def downsample_spectrum(freqs: np.ndarray, magnitudes: np.ndarray, max_points: i
             end = start + 1
         chunk = magnitudes[start:end]
         peak_idx = start + int(np.argmax(chunk))
-        out_freqs.append(freqs[peak_idx])
+        bucket_f = 0.5 * (freqs[start] + freqs[end - 1])
+        out_freqs.append(bucket_f)
         out_mags.append(magnitudes[peak_idx])
     return np.array(out_freqs, dtype=float), np.array(out_mags, dtype=float)
+
 
 
 import scipy.signal.windows as sp_windows
