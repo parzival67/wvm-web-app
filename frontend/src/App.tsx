@@ -285,7 +285,6 @@ export const AppContent: React.FC = () => {
               onNavigateToDiagnostics={(machineId, checkpointId) => {
                 navigate("vibration", { machineId, checkpointId })
               }}
-              onOpenHelp={() => setHelpModalOpen(true)}
             />
           )}
 
@@ -296,7 +295,6 @@ export const AppContent: React.FC = () => {
               initialMachineId={diagMachineId}
               initialCheckpointId={diagCheckpointId}
               onNavigateToFleet={() => navigate("fleet")}
-              onOpenHelp={() => setHelpModalOpen(true)}
             />
           )}
 
@@ -308,7 +306,6 @@ export const AppContent: React.FC = () => {
               onNavigateToDiagnostics={(machineId, checkpointId) => {
                 navigate("vibration", { machineId, checkpointId })
               }}
-              onOpenHelp={() => setHelpModalOpen(true)}
             />
           )}
         </main>

@@ -36,7 +36,6 @@ interface AnalyticsPageProps {
   masterTables: MasterTable[]
   initialMachineId?: number
   onNavigateToDiagnostics: (machineId?: number, checkpointId?: number) => void
-  onOpenHelp?: () => void
 }
 
 type TimeHorizon = "24h" | "7d" | "30d" | "90d" | "all"
@@ -268,8 +267,27 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
       <div className="flex flex-col gap-1.5 p-2 rounded-md border border-border/50 bg-card shrink-0">
         {/* Tier 1: Context, Asset, Point, Source Trigger, Horizon, Sidebar, Refresh */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          {/* Left: Branding + Asset Selector + Point Selector + Trigger Pills */}
+          {/* Left: Sidebar Toggle + Branding + Asset Selector + Point Selector + Trigger Pills */}
           <div className="flex flex-wrap items-center gap-2">
+            {/* Sidebar Toggle Button */}
+            <button
+              type="button"
+              onClick={() => setShowSidebar((prev) => !prev)}
+              className={`px-2 py-1 rounded text-[11px] border transition-all cursor-pointer flex items-center gap-1.5 ${
+                showSidebar
+                  ? "bg-muted/40 text-foreground border-border/60 font-medium"
+                  : "border-border/40 text-muted-foreground hover:text-foreground"
+              }`}
+              title={showSidebar ? "Collapse Sidebar" : "Expand Sidebar"}
+            >
+              {showSidebar ? (
+                <PanelLeftClose className="h-3.5 w-3.5 text-sky-400" />
+              ) : (
+                <PanelLeftOpen className="h-3.5 w-3.5" />
+              )}
+              <span>Sidebar</span>
+            </button>
+
             <div className="flex items-center gap-1.5 font-semibold text-foreground mr-1">
               <TrendingUp className="h-4 w-4 text-sky-400" />
               <span className="tracking-tight text-[13px]">Analytics &amp; Trends</span>
@@ -397,26 +415,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
               </div>
             </div>
 
-            <div className="h-3.5 w-px bg-border/60" />
 
-            {/* Sidebar Toggle Button */}
-            <button
-              type="button"
-              onClick={() => setShowSidebar((prev) => !prev)}
-              className={`px-2 py-1 rounded text-[11px] border transition-all cursor-pointer flex items-center gap-1.5 ${
-                showSidebar
-                  ? "bg-muted/40 text-foreground border-border/60 font-medium"
-                  : "border-border/40 text-muted-foreground hover:text-foreground"
-              }`}
-              title="Toggle Analytical Sidebar"
-            >
-              {showSidebar ? (
-                <PanelLeftClose className="h-3.5 w-3.5 text-sky-400" />
-              ) : (
-                <PanelLeftOpen className="h-3.5 w-3.5" />
-              )}
-              <span>Sidebar</span>
-            </button>
 
             {/* Refresh Button */}
             <Button
@@ -591,7 +590,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
       {/* 2. Main Analytics Workspace (Analytical Sidebar on Left + Chart on Right) */}
       <div className="flex flex-1 min-h-0 gap-2 overflow-hidden">
         {/* Left: Analytical Sidebar (ISO Table + Machine Health + Checkpoint Inspector) */}
-        {showSidebar && (
+        {showSidebar ? (
           <aside className="w-[320px] 2xl:w-[340px] shrink-0 flex flex-col gap-2 overflow-y-auto pr-0.5 custom-scrollbar">
             {/* Card 1: ISO 10816-3 Vibration Severity Reference Table */}
             <div className="rounded-md border border-border/60 bg-card p-2.5 flex flex-col gap-2 shrink-0">
@@ -600,6 +599,14 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                   <ShieldCheck className="h-3.5 w-3.5 text-sky-400" />
                   <span>ISO 10816-3 Severity</span>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSidebar(false)}
+                  className="h-5 w-5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 flex items-center justify-center cursor-pointer transition-colors"
+                  title="Collapse Sidebar"
+                >
+                  <PanelLeftClose className="h-3.5 w-3.5" />
+                </button>
               </div>
 
               {/* Interactive ISO Standard Table */}
@@ -746,101 +753,160 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
               )}
             </div>
 
-            {/* Card 3: Checkpoint Inspector (Compact & Minimal) */}
-            <div className="rounded-md border border-border/60 bg-card p-2 flex flex-col gap-1.5 shrink-0 text-xs">
+            {/* Card 3: Checkpoint Inspector */}
+            <div className="rounded-md border border-border/60 bg-card p-2.5 flex flex-col gap-2 shrink-0">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                <div className="flex items-center gap-1.5 font-semibold text-xs text-foreground">
                   <Gauge className="h-3.5 w-3.5 text-sky-400" />
-                  <span>Checkpoint</span>
+                  <span>Checkpoint Inspector</span>
                 </div>
-                {inspectedPoint && (
-                  <div className="flex items-center gap-1">
-                    <span className="font-mono text-[10px] text-muted-foreground">#{inspectedPoint.checkpoint_id}</span>
-                    <span className="font-mono text-[9px] px-1 py-0.2 rounded bg-muted/40 text-foreground border border-border/40 uppercase font-semibold">
+                {inspectedPoint ? (
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[10px] text-muted-foreground">
+                      #{inspectedPoint.checkpoint_id}
+                    </span>
+                    <span className="font-mono text-[9px] px-1.5 py-0.2 rounded bg-muted/40 text-foreground border border-border/40 uppercase font-semibold">
                       {inspectedPoint.axis}-Axis
                     </span>
                     <span
-                      className={`inline-flex px-1.5 py-0.2 rounded text-[9.5px] font-bold border ${
+                      className={`inline-flex items-center px-1.5 py-0.2 rounded text-[9.5px] font-bold uppercase tracking-wide border ${
                         getIsoZoneBadge(inspectedPoint.iso_zone).color
                       }`}
                     >
                       Zone {inspectedPoint.iso_zone}
                     </span>
                   </div>
+                ) : (
+                  <span className="text-[10px] text-muted-foreground font-mono">No point</span>
                 )}
               </div>
 
               {inspectedPoint ? (
-                <div className="flex flex-col gap-1.5">
-                  {/* Timestamp & Trigger */}
-                  <div className="flex items-center justify-between text-[10px] text-muted-foreground border-b border-border/30 pb-1">
-                    <span className="font-mono">
+                <>
+                  {/* Context Bar: Timestamp & Trigger / Baseline status */}
+                  <div className="flex items-center justify-between text-[11px] p-1.5 rounded bg-muted/20 border border-border/40 font-mono">
+                    <span className="text-muted-foreground font-sans text-[10px] truncate max-w-[190px]">
                       {new Date(inspectedPoint.timestamp).toLocaleString(undefined, {
                         month: "short",
                         day: "numeric",
+                        year: "numeric",
                         hour: "2-digit",
                         minute: "2-digit",
                         second: "2-digit",
                       })}
                     </span>
-                    <span className="capitalize font-medium text-foreground/80">
-                      {inspectedPoint.trigger_type || "interval"} capture
-                    </span>
-                  </div>
-
-                  {/* Dense 4-metric strip */}
-                  <div className="grid grid-cols-4 gap-1 text-center font-mono">
-                    <div className="p-1 rounded bg-muted/20 border border-border/30">
-                      <div className="text-[9px] font-sans text-muted-foreground uppercase font-medium">RMS</div>
-                      <div className="font-semibold text-foreground text-[10.5px]">
-                        {inspectedPoint.velocity_rms != null ? inspectedPoint.velocity_rms.toFixed(2) : "—"}
-                      </div>
-                      <div className="text-[8px] font-sans text-muted-foreground">mm/s</div>
-                    </div>
-                    <div className="p-1 rounded bg-muted/20 border border-border/30">
-                      <div className="text-[9px] font-sans text-muted-foreground uppercase font-medium">Peak</div>
-                      <div className="font-semibold text-foreground text-[10.5px]">
-                        {inspectedPoint.accel_peak != null ? inspectedPoint.accel_peak.toFixed(2) : "—"}
-                      </div>
-                      <div className="text-[8px] font-sans text-muted-foreground">g</div>
-                    </div>
-                    <div className="p-1 rounded bg-muted/20 border border-border/30">
-                      <div className="text-[9px] font-sans text-muted-foreground uppercase font-medium">CF</div>
-                      <div className="font-semibold text-teal-400 text-[10.5px]">
-                        {inspectedPoint.crest_factor != null ? inspectedPoint.crest_factor.toFixed(2) : "—"}
-                      </div>
-                      <div className="text-[8px] font-sans text-muted-foreground">ratio</div>
-                    </div>
-                    <div className="p-1 rounded bg-muted/20 border border-border/30">
-                      <div className="text-[9px] font-sans text-muted-foreground uppercase font-medium">Kurt</div>
-                      <div className="font-semibold text-rose-400 text-[10.5px]">
-                        {inspectedPoint.kurtosis != null ? inspectedPoint.kurtosis.toFixed(2) : "—"}
-                      </div>
-                      <div className="text-[8px] font-sans text-muted-foreground">ku</div>
+                    <div className="flex items-center gap-1 font-sans shrink-0">
+                      {inspectedPoint.is_base && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-rose-500/15 text-rose-400 border border-rose-500/30 uppercase tracking-wide">
+                          Base
+                        </span>
+                      )}
+                      <span className="text-[9.5px] font-medium px-1.5 py-0.2 rounded bg-muted/40 text-foreground/80 border border-border/40 capitalize">
+                        {inspectedPoint.trigger_type || "interval"}
+                      </span>
                     </div>
                   </div>
 
-                  {/* Slim Action Button */}
+                  {/* Grid of Key Analytical Metrics (2-column layout matching Card 2) */}
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                    <div className="p-1.5 rounded bg-muted/20 border border-border/30">
+                      <div className="text-[10px] text-muted-foreground uppercase font-medium">Velocity RMS</div>
+                      <div className="font-mono font-semibold text-foreground mt-0.5">
+                        {inspectedPoint.velocity_rms != null
+                          ? `${inspectedPoint.velocity_rms.toFixed(2)} mm/s`
+                          : "—"}
+                      </div>
+                    </div>
+
+                    <div className="p-1.5 rounded bg-muted/20 border border-border/30">
+                      <div className="text-[10px] text-muted-foreground uppercase font-medium">Accel Peak</div>
+                      <div className="font-mono font-semibold text-foreground mt-0.5">
+                        {inspectedPoint.accel_peak != null
+                          ? `${inspectedPoint.accel_peak.toFixed(2)} g`
+                          : "—"}
+                      </div>
+                    </div>
+
+                    <div className="p-1.5 rounded bg-muted/20 border border-border/30">
+                      <div className="text-[10px] text-muted-foreground uppercase font-medium">Peak Crest Factor</div>
+                      <div className="font-mono font-semibold text-teal-400 mt-0.5">
+                        {inspectedPoint.crest_factor != null
+                          ? inspectedPoint.crest_factor.toFixed(2)
+                          : "—"}
+                      </div>
+                    </div>
+
+                    <div className="p-1.5 rounded bg-muted/20 border border-border/30">
+                      <div className="text-[10px] text-muted-foreground uppercase font-medium">Kurtosis</div>
+                      <div className="font-mono font-semibold text-rose-400 mt-0.5">
+                        {inspectedPoint.kurtosis != null
+                          ? inspectedPoint.kurtosis.toFixed(2)
+                          : "—"}
+                      </div>
+                    </div>
+
+                    <div className="p-1.5 rounded bg-muted/20 border border-border/30">
+                      <div className="text-[10px] text-muted-foreground uppercase font-medium">Accel RMS</div>
+                      <div className="font-mono font-semibold text-foreground mt-0.5">
+                        {inspectedPoint.accel_rms != null
+                          ? `${inspectedPoint.accel_rms.toFixed(2)} g`
+                          : "—"}
+                      </div>
+                    </div>
+
+                    <div className="p-1.5 rounded bg-muted/20 border border-border/30">
+                      <div className="text-[10px] text-muted-foreground uppercase font-medium">Accel P2P</div>
+                      <div className="font-mono font-semibold text-foreground mt-0.5">
+                        {inspectedPoint.accel_p2p != null
+                          ? `${inspectedPoint.accel_p2p.toFixed(2)} g`
+                          : "—"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Action Link to Diagnostics */}
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() =>
                       onNavigateToDiagnostics(selectedMachineId || undefined, inspectedPoint.checkpoint_id)
                     }
-                    className="w-full h-6 text-[10.5px] font-medium rounded gap-1 cursor-pointer bg-muted/30 hover:bg-muted/60 border-border/50 text-foreground"
+                    className="w-full h-7 text-[11px] font-medium rounded gap-1.5 cursor-pointer bg-muted/20 hover:bg-muted/50 border-border/60 text-foreground transition-all hover:border-sky-500/40 hover:text-sky-400"
                   >
                     <span>Inspect Diagnostics</span>
-                    <ExternalLink className="h-2.5 w-2.5 text-muted-foreground" />
+                    <ExternalLink className="h-3 w-3" />
                   </Button>
-                </div>
+                </>
               ) : (
-                <div className="py-2.5 text-center text-[10.5px] text-muted-foreground flex items-center justify-center gap-1.5 border border-dashed border-border/40 rounded">
-                  <Info className="h-3.5 w-3.5 text-muted-foreground/60" />
-                  <span>Click chart point to inspect</span>
+                <div className="py-6 text-center text-xs text-muted-foreground flex flex-col items-center justify-center gap-1.5 border border-dashed border-border/40 rounded bg-muted/10">
+                  <Info className="h-4 w-4 text-muted-foreground/60" />
+                  <span>Click chart point to inspect checkpoint</span>
                 </div>
               )}
             </div>
           </aside>
+        ) : (
+          <div
+            onClick={() => setShowSidebar(true)}
+            className="w-8 shrink-0 flex flex-col items-center py-2 bg-card border border-border/70 rounded-md cursor-pointer hover:border-sky-500/50 hover:bg-muted/20 transition-all h-full group select-none"
+            title="Click to Expand Analytics Sidebar"
+          >
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={(e) => {
+                e.stopPropagation()
+                setShowSidebar(true)
+              }}
+              className="h-6 w-6 rounded text-muted-foreground group-hover:text-sky-500 hover:bg-muted/50 mb-3 cursor-pointer"
+              title="Expand Analytics Sidebar"
+            >
+              <PanelLeftOpen className="h-4 w-4" />
+            </Button>
+            <div className="[writing-mode:vertical-lr] rotate-180 flex items-center gap-2 text-[10px] font-sans font-semibold tracking-wider text-muted-foreground group-hover:text-foreground uppercase">
+              <span>Analytics Sidebar</span>
+            </div>
+          </div>
         )}
 
         {/* Right: Spacious Trend Chart Card */}

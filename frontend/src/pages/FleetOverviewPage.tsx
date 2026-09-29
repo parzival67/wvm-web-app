@@ -4,7 +4,6 @@ import {
   ChevronRight,
   Clock,
   Cpu,
-  HelpCircle,
   LayoutGrid,
   RefreshCw,
   Table as TableIcon,
@@ -32,7 +31,6 @@ interface FleetOverviewPageProps {
   masterTables: MasterTable[]
   onNavigateToConfig?: (machineId?: number) => void
   onNavigateToDiagnostics?: (machineId: number, checkpointId?: number) => void
-  onOpenHelp?: () => void
 }
 
 type ViewMode = "grid" | "table"
@@ -42,7 +40,6 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
   masterTables: propMasterTables,
   onNavigateToConfig,
   onNavigateToDiagnostics,
-  onOpenHelp,
 }) => {
   const [overview, setOverview] = useState<FactoryOverviewResponse | null>(null)
   const [loading, setLoading] = useState<boolean>(true)
@@ -223,21 +220,6 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
               <TableIcon className="h-3.5 w-3.5" />
             </Button>
           </div>
-
-          {/* Docs & Formulas Help Button */}
-          {onOpenHelp && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onOpenHelp}
-              className="h-8 px-2.5 text-xs font-medium gap-1.5 rounded-[3px] border-border text-muted-foreground hover:text-sky-400 hover:bg-muted/40 cursor-pointer"
-              title="Vibration Formulas & ISO 10816 Documentation"
-            >
-              <HelpCircle className="h-3.5 w-3.5 text-sky-400" />
-              <span className="hidden sm:inline">Docs &amp; Standards</span>
-            </Button>
-          )}
 
           {/* Manual Refresh */}
           <Button

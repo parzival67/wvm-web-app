@@ -32,7 +32,6 @@ import {
   Camera,
   X,
   Crosshair,
-  HelpCircle,
   Trash2,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -61,7 +60,6 @@ import {
   BearingDefectResults,
 } from "@/services/api"
 import { useTheme } from "@/context/ThemeContext"
-import { EngineeringHelpModal } from "./EngineeringHelpModal"
 
 interface VibrationWorkstationProps {
   machines: Machine[]
@@ -69,7 +67,6 @@ interface VibrationWorkstationProps {
   initialMachineId?: number
   initialCheckpointId?: number
   onNavigateToFleet?: () => void
-  onOpenHelp?: () => void
 }
 
 type AnalysisMode = "fft" | "timedomain" | "defects"
@@ -251,19 +248,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   initialMachineId,
   initialCheckpointId,
   onNavigateToFleet,
-  onOpenHelp,
 }) => {
   const { theme } = useTheme()
   const isDark = theme === "dark" || (theme === "system" && typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches)
-
-  const [localHelpOpen, setLocalHelpOpen] = useState(false)
-  const handleOpenHelp = useCallback(() => {
-    if (onOpenHelp) {
-      onOpenHelp()
-    } else {
-      setLocalHelpOpen(true)
-    }
-  }, [onOpenHelp])
 
   // Cascading Selection State
   const [selectedMachineId, setSelectedMachineId] = useState<number | null>(
@@ -4738,18 +4725,6 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             <span>Settings</span>
           </Button>
 
-          {/* Docs & Formulas Modal Button */}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleOpenHelp}
-            className="h-7 px-2.5 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer bg-muted/20 text-muted-foreground hover:text-sky-400 border-border/70 hover:bg-muted/40"
-            title="Vibration Engineering Documentation & Formulas"
-          >
-            <HelpCircle className="h-3.5 w-3.5 text-sky-400" />
-            <span className="hidden sm:inline">Docs</span>
-          </Button>
-
           {onNavigateToFleet ? (
             <Button
               variant="outline"
@@ -4788,18 +4763,6 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             <div className="[writing-mode:vertical-lr] rotate-180 flex items-center gap-2 text-[10px] font-sans font-semibold tracking-wider text-muted-foreground group-hover:text-foreground uppercase">
               <span>{isLive ? "Live Telemetry" : "Target & Captures"}</span>
             </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={(e) => {
-                e.stopPropagation()
-                handleOpenHelp()
-              }}
-              className="h-6 w-6 rounded text-muted-foreground hover:text-sky-400 hover:bg-muted/50 mt-3 cursor-pointer"
-              title="Vibration Engineering Docs & Formulas"
-            >
-              <HelpCircle className="h-3.5 w-3.5" />
-            </Button>
           </div>
         ) : (
           <div className="w-[340px] xl:w-[370px] shrink-0 flex flex-col gap-2 bg-card border border-border/70 rounded-md p-2.5 overflow-hidden h-full">
@@ -4809,15 +4772,6 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 {isLive ? "Live Telemetry & Controls" : "Target & Captures"}
               </span>
               <div className="flex items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={handleOpenHelp}
-                  className="h-5 w-5 rounded text-muted-foreground hover:text-sky-400 hover:bg-muted/50 cursor-pointer"
-                  title="Vibration Engineering Docs & Formulas"
-                >
-                  <HelpCircle className="h-3.5 w-3.5 text-sky-400" />
-                </Button>
                 <Button
                   variant="ghost"
                   size="icon"
@@ -6308,14 +6262,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             {/* Main Analysis Chart Card (Flex-1 Responsive) */}
             <div className="bg-card border border-border/70 rounded-md p-2 shadow-none flex flex-col flex-1 min-h-[160px] overflow-hidden">
               {/* Workstation Toolbar */}
-              <div className="flex items-center justify-between gap-3 pb-1 border-b border-border/50 shrink-0">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pb-1 border-b border-border/50 shrink-0 min-w-0">
                 {/* Left: Signal Definition (Title + Axis + Engineering Units) */}
-                <div className="flex items-center gap-2.5 shrink-0 overflow-hidden">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   {/* Header Title & Spectrum Mode Toggle */}
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="h-1.5 w-1.5 rounded-full bg-sky-500 shrink-0" />
                     <span className="font-bold text-[10px] uppercase tracking-wider text-foreground font-sans shrink-0">
-                      {spectrumType === "psd" ? "PSD Spectrum" : "FFT Spectrum"}
+                      Spectrum
                     </span>
                   </div>
 
@@ -6325,7 +6279,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       <button
                         type="button"
                         onClick={() => handleToggleSpectrumType("fft")}
-                        className={`px-2 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${spectrumType === "fft"
+                        className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${spectrumType === "fft"
                           ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
                           : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
                           }`}
@@ -6336,7 +6290,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       <button
                         type="button"
                         onClick={() => handleToggleSpectrumType("psd")}
-                        className={`px-2 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${spectrumType === "psd"
+                        className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${spectrumType === "psd"
                           ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
                           : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
                           }`}
@@ -6382,7 +6336,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       <button
                         type="button"
                         onClick={() => handleSelectUnit("accel")}
-                        className={`px-2 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${selectedUnit === "accel"
+                        className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${selectedUnit === "accel"
                           ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
                           : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
                           }`}
@@ -6393,18 +6347,18 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       <button
                         type="button"
                         onClick={() => handleSelectUnit("vel")}
-                        className={`px-2 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${selectedUnit === "vel"
+                        className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${selectedUnit === "vel"
                           ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
                           : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
                           }`}
                         title={spectrumType === "psd" ? "Velocity Power Spectral Density ((mm/s)²/Hz)" : "Velocity mm/s RMS (ISO 10816 Severity)"}
                       >
-                        {spectrumType === "psd" ? "Velocity ((mm/s)²/Hz)" : "Velocity (mm/s)"}
+                        {spectrumType === "psd" ? "Vel ((mm/s)²/Hz)" : "Vel (mm/s)"}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleSelectUnit("disp")}
-                        className={`px-2 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${selectedUnit === "disp"
+                        className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${selectedUnit === "disp"
                           ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
                           : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
                           }`}
@@ -6455,7 +6409,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 </div>
 
                 {/* Right: Overlays & Display Tools */}
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0 ml-auto">
                   {/* Markers & Overlays Segmented Group */}
                   <div className="flex items-center gap-1 shrink-0">
                     <span className="text-[10px] font-sans font-medium uppercase text-muted-foreground mr-0.5">
@@ -6503,7 +6457,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                         <button
                           type="button"
                           onClick={() => setShowDominant((prev) => !prev)}
-                          className={`px-2 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border flex items-center gap-1 ${showDominant
+                          className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border flex items-center gap-1 ${showDominant
                             ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
                             : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
                             }`}
@@ -6519,7 +6473,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                         <button
                           type="button"
                           onClick={() => setShowDefects((prev) => !prev)}
-                          className={`px-2 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border flex items-center gap-1 ${showDefects
+                          className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border flex items-center gap-1 ${showDefects
                             ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
                             : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
                             }`}
@@ -6534,7 +6488,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       <button
                         type="button"
                         onClick={() => setShowBaseline((prev) => !prev)}
-                        className={`px-2 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border flex items-center gap-1 ${showBaseline
+                        className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border flex items-center gap-1 ${showBaseline
                           ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
                           : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
                           }`}
@@ -6574,7 +6528,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                           setIsSettingsOpen(true)
                         }
                       }}
-                      className={`h-6 px-2 rounded text-[11px] font-sans font-medium border flex items-center gap-1 transition-all cursor-pointer ${fftAutoscaleY
+                      className={`h-6 px-1.5 rounded text-[11px] font-sans font-medium border flex items-center gap-1 transition-all cursor-pointer ${fftAutoscaleY
                         ? "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40"
                         : "bg-amber-500/15 border-amber-500/35 text-amber-600 dark:text-amber-400 font-semibold hover:bg-amber-500/25 shadow-xs"
                         }`}
@@ -6594,7 +6548,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   <button
                     type="button"
                     onClick={handleResetFftZoom}
-                    className="h-6 px-2 rounded text-[11px] font-sans font-medium border border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40 flex items-center gap-1 transition-all cursor-pointer"
+                    className="h-6 px-1.5 rounded text-[11px] font-sans font-medium border border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40 flex items-center gap-1 transition-all cursor-pointer"
                     title="Reset Zoom & Scales to default"
                   >
                     <RotateCcw className="h-2.5 w-2.5" />
@@ -6683,7 +6637,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 style={{ height: `${timeSeriesHeight}px` }}
                 className="bg-card border border-border/70 rounded-md p-2 shadow-none flex flex-col shrink-0 overflow-hidden"
               >
-                <div className="flex items-center justify-between pb-1 border-b border-border/50 shrink-0">
+                <div className="flex flex-wrap items-center justify-between gap-1 pb-1 border-b border-border/50 shrink-0 min-w-0">
                   <div className="flex items-center gap-2 overflow-hidden">
                     <span className="h-1.5 w-1.5 rounded-full bg-sky-500 shrink-0" />
                     <span className="font-bold text-[10px] uppercase tracking-wider text-foreground font-sans shrink-0">
@@ -7296,14 +7250,6 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             </DialogFooter>
           </DialogContent>
         </Dialog>
-
-        {/* Fallback Engineering Help Modal (if rendered stand-alone without onOpenHelp) */}
-        {!onOpenHelp && (
-          <EngineeringHelpModal
-            open={localHelpOpen}
-            onOpenChange={setLocalHelpOpen}
-          />
-        )}
       </div>
     </div>
   )
