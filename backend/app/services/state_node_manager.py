@@ -35,6 +35,7 @@ class StateNodeManager:
         # Dwell & cooldown tracking: {master_table_id: {"in_window_since": float, "last_triggered": float}}
         self._dwell_tracker: Dict[int, Dict[str, Optional[float]]] = {}
         self._tracker_lock = threading.Lock()
+        self._reading_listeners: List[Any] = []
 
         try:
             self._client = mqtt.Client(
@@ -153,6 +154,16 @@ class StateNodeManager:
 
         # Note: Threshold and idle burst orchestration is handled exclusively by edge Data Aggregator daemon.
         # self._evaluate_triggers(device_id, channels)
+
+        # Notify live telemetry streaming listeners
+        listeners = []
+        with self._lock:
+            listeners = list(self._reading_listeners)
+        for cb in listeners:
+            try:
+                cb(device_id, channels, payload)
+            except Exception:
+                pass
 
         # On first reading from a node, automatically request its configuration once
         if device_id not in self._config_requested_nodes:
@@ -316,6 +327,18 @@ class StateNodeManager:
             node_copy["is_online"] = age < max_stale_sec
             node_copy["last_seen_sec_ago"] = int(age)
             return node_copy
+
+    def register_readings_listener(self, cb: Any):
+        """Register a callback (device_id, channels, payload) for live readings."""
+        with self._lock:
+            if cb not in self._reading_listeners:
+                self._reading_listeners.append(cb)
+
+    def unregister_readings_listener(self, cb: Any):
+        """Unregister a previously added live reading callback."""
+        with self._lock:
+            if cb in self._reading_listeners:
+                self._reading_listeners.remove(cb)
 
     def set_node_config(self, device_id: str, config: Dict[str, Any]) -> bool:
         """Publish updated configuration to state-node/<device_id>/config/set."""

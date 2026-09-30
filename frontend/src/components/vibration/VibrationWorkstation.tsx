@@ -33,6 +33,8 @@ import {
   X,
   Crosshair,
   Trash2,
+  Zap,
+  Cpu,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -242,6 +244,99 @@ export const formatLiveElapsed = (sec: number): string => {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
 }
 
+/**
+ * Real-time SVG sparkline component for live current node value stream.
+ * Displays True-RMS current over time, target idle thresholds, and pulse cursor.
+ */
+const CurrentSparklineView: React.FC<{
+  history: Array<{ time: number; value: number }>
+  idleMin?: number | null
+  idleMax?: number | null
+  target?: number | null
+  channel?: string
+}> = ({ history, idleMin, idleMax, target }) => {
+  const width = 280
+  const height = 54
+  const padTop = 4
+  const padBottom = 4
+  const usableH = height - padTop - padBottom
+
+  const values = history.length > 0 ? history.map((h) => h.value) : [0]
+  const minVal = Math.max(0, Math.min(...values, idleMin ?? 0) * 0.9)
+  const maxVal = Math.max(...values, idleMax ?? 4.0, (target ?? 3.0) * 1.2, 0.5) * 1.15
+  const range = maxVal - minVal || 1.0
+
+  const points = history.length > 0 ? history : [{ time: 0, value: 0 }, { time: 1, value: 0 }]
+  const coords = points.map((p, idx) => {
+    const x = (idx / (points.length - 1 || 1)) * width
+    const y = height - padBottom - ((p.value - minVal) / range) * usableH
+    return { x, y }
+  })
+
+  const pathD = coords.reduce((acc, c, i) => `${acc} ${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`, "")
+  const areaD = `${pathD} L ${width} ${height} L 0 ${height} Z`
+  const lastPoint = coords[coords.length - 1] || { x: width, y: height / 2 }
+
+  const yIdleMin = idleMin != null ? height - padBottom - ((idleMin - minVal) / range) * usableH : null
+  const yIdleMax = idleMax != null ? height - padBottom - ((idleMax - minVal) / range) * usableH : null
+  const yTarget = target != null ? height - padBottom - ((target - minVal) / range) * usableH : null
+
+  return (
+    <div className="relative w-full rounded-md bg-slate-100/80 dark:bg-zinc-950/70 border border-slate-200/80 dark:border-zinc-800/80 overflow-hidden">
+      <div className="relative h-[54px] w-full">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="w-full h-full overflow-hidden"
+          preserveAspectRatio="none"
+        >
+          <defs>
+            <linearGradient id="currentSparkGradient" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#f59e0b" stopOpacity="0.25" />
+              <stop offset="100%" stopColor="#f59e0b" stopOpacity="0.0" />
+            </linearGradient>
+          </defs>
+
+          {yIdleMin != null && yIdleMax != null && yIdleMin - yIdleMax >= 3 && (
+            <rect
+              x="0"
+              y={Math.max(0, yIdleMax)}
+              width={width}
+              height={Math.min(height, yIdleMin - yIdleMax)}
+              fill="rgba(16, 185, 129, 0.08)"
+            />
+          )}
+
+          {yTarget != null && yTarget >= 0 && yTarget <= height && (
+            <line
+              x1="0"
+              y1={yTarget}
+              x2={width}
+              y2={yTarget}
+              stroke="rgba(16, 185, 129, 0.55)"
+              strokeDasharray="3 3"
+              strokeWidth="0.9"
+            />
+          )}
+
+          <path d={areaD} fill="url(#currentSparkGradient)" />
+
+          <path
+            d={pathD}
+            fill="none"
+            stroke="#d97706"
+            className="stroke-amber-600 dark:stroke-amber-400"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+
+          <circle cx={lastPoint.x} cy={lastPoint.y} r="2.5" className="fill-amber-600 dark:fill-amber-400" fill="#d97706" />
+        </svg>
+      </div>
+    </div>
+  )
+}
+
 export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   machines,
   masterTables,
@@ -310,6 +405,17 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const liveFftFreqsRef = useRef<number[] | null>(null)
   const liveFftAxisRef = useRef<string | null>(null)
   const cachedBaseFftRef = useRef<{ cacheKey: string; yBaseVals: (number | null)[] } | null>(null)
+
+  // Live Current Sensor Telemetry (ESP32-S3 State Node stream)
+  const [liveCurrentTelemetry, setLiveCurrentTelemetry] = useState<{
+    deviceId: string
+    name?: string
+    isOnline: boolean
+    lastSeen?: string
+    channels: Record<string, number>
+    history: Array<{ time: number; value: number }>
+  } | null>(null)
+  const currentWsRef = useRef<WebSocket | null>(null)
 
   // Left Side Panel UI States
   const [leftPanelCollapsed, setLeftPanelCollapsed] = useState<boolean>(false)
@@ -949,6 +1055,39 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     return masterTables.find((s) => s.id === selectedMasterId) || null
   }, [masterTables, selectedMasterId])
 
+  // Mapped Current Sensor Node (ESP32-S3 State Node) for current sensor / machine
+  const mappedStateNodeConfig = useMemo(() => {
+    if (currentSensor?.state_node_id && currentSensor.state_node_id.trim()) {
+      return {
+        deviceId: currentSensor.state_node_id.trim(),
+        channel: (currentSensor.state_node_channel || "ch0").toLowerCase().trim(),
+        idleCurrent: currentSensor.idle_current,
+        idleMin: currentSensor.idle_current_min,
+        idleMax: currentSensor.idle_current_max,
+        targetPoint: currentSensor.measurement_point || `Point #${currentSensor.id}`,
+      }
+    }
+    if (selectedMachineId) {
+      const machineSensorWithNode = availableSensors.find((s) => s.state_node_id && s.state_node_id.trim())
+      if (machineSensorWithNode) {
+        return {
+          deviceId: machineSensorWithNode.state_node_id!.trim(),
+          channel: (machineSensorWithNode.state_node_channel || "ch0").toLowerCase().trim(),
+          idleCurrent: machineSensorWithNode.idle_current,
+          idleMin: machineSensorWithNode.idle_current_min,
+          idleMax: machineSensorWithNode.idle_current_max,
+          targetPoint: machineSensorWithNode.measurement_point || `Point #${machineSensorWithNode.id}`,
+        }
+      }
+    }
+    return null
+  }, [currentSensor, availableSensors, selectedMachineId])
+
+  const isCurrentNodeConnected = Boolean(
+    mappedStateNodeConfig &&
+    (liveCurrentTelemetry?.isOnline || (liveCurrentTelemetry?.history && liveCurrentTelemetry.history.length > 0))
+  )
+
   // Defect frequencies for the current sensor (normalized to handle both API naming styles)
   const currentDefectFreqs = useMemo(() => {
     const raw =
@@ -1431,6 +1570,109 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       }
     }
   }, [isLive, selectedMasterId])
+
+  // Real-time Current Sensor Node Live Streaming (WebSocket + Polling redundancy)
+  useEffect(() => {
+    if (!isLive || !mappedStateNodeConfig?.deviceId) {
+      if (currentWsRef.current) {
+        try {
+          currentWsRef.current.close()
+        } catch { }
+        currentWsRef.current = null
+      }
+      setLiveCurrentTelemetry(null)
+      return
+    }
+
+    let isDisposed = false
+    const deviceId = mappedStateNodeConfig.deviceId
+    const channelKey = mappedStateNodeConfig.channel
+
+    const updateReading = (
+      channels: Record<string, number>,
+      isOnline: boolean = true,
+      lastSeen?: string,
+      nodeName?: string
+    ) => {
+      const now = Date.now()
+      const rawVal = channels[channelKey] ?? channels[channelKey.toUpperCase()] ?? 0
+      const currentAmp = typeof rawVal === "number" ? rawVal : Number(rawVal) || 0
+
+      setLiveCurrentTelemetry((prev) => {
+        const prevHist = prev?.deviceId === deviceId ? prev.history : []
+        const nextHist = [...prevHist, { time: now, value: currentAmp }].slice(-35)
+        return {
+          deviceId,
+          name: nodeName || prev?.name,
+          isOnline,
+          lastSeen: lastSeen || new Date().toISOString(),
+          channels: { ...(prev?.channels || {}), ...channels },
+          history: nextHist,
+        }
+      })
+    }
+
+    // Polling fallback every 1000ms
+    const pollCurrentNode = async () => {
+      try {
+        const node = await api.getStateNode(deviceId)
+        if (!isDisposed && node) {
+          updateReading(
+            node.last_readings || {},
+            Boolean(node.is_online),
+            node.last_seen || undefined,
+            node.name
+          )
+        }
+      } catch (err) {
+        console.debug("[CurrentLive] Polling note:", err)
+      }
+    }
+
+    pollCurrentNode()
+    const pollTimer = setInterval(pollCurrentNode, 1000)
+
+    // WebSocket stream for sub-second real-time telemetry
+    let ws: WebSocket | null = null
+    try {
+      const wsUrl = api.getStateNodeWebSocketUrl(deviceId)
+      ws = new WebSocket(wsUrl)
+      currentWsRef.current = ws
+
+      ws.onmessage = (event) => {
+        if (isDisposed) return
+        try {
+          const msg = JSON.parse(event.data)
+          if (msg.type === "state_node_reading" && msg.channels) {
+            updateReading(
+              msg.channels,
+              msg.is_online !== false,
+              msg.timestamp
+            )
+          }
+        } catch { }
+      }
+
+      ws.onerror = (e) => {
+        console.debug("[CurrentLive WS] Note:", e)
+      }
+    } catch (e) {
+      console.debug("[CurrentLive WS] Init note:", e)
+    }
+
+    return () => {
+      isDisposed = true
+      clearInterval(pollTimer)
+      if (ws) {
+        try {
+          ws.close()
+        } catch { }
+        if (currentWsRef.current === ws) {
+          currentWsRef.current = null
+        }
+      }
+    }
+  }, [isLive, mappedStateNodeConfig?.deviceId, mappedStateNodeConfig?.channel])
 
   const handleToggleLive = useCallback(() => {
     liveFftFreqsRef.current = null
@@ -5048,8 +5290,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                         }}
                         disabled={checkpoints.length === 0}
                         className={`h-5 px-1.5 flex items-center gap-1 rounded text-[9.5px] font-sans font-medium transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${isDeleteMode
-                            ? "bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/40 font-bold"
-                            : "text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 border border-transparent"
+                          ? "bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/40 font-bold"
+                          : "text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 border border-transparent"
                           }`}
                         title={isDeleteMode ? "Exit delete mode" : "Enable multi-select delete mode"}
                       >
@@ -5459,10 +5701,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                                 height: `${height}px`,
                               }}
                               className={`group transition-all border-b border-border/40 overflow-hidden ${isMarkedForDelete
-                                  ? "bg-rose-500/15 dark:bg-rose-950/60 border-l-2 border-l-rose-500"
-                                  : isSelected
-                                    ? "bg-sky-100 dark:bg-sky-950/70"
-                                    : "hover:bg-muted/40"
+                                ? "bg-rose-500/15 dark:bg-rose-950/60 border-l-2 border-l-rose-500"
+                                : isSelected
+                                  ? "bg-sky-100 dark:bg-sky-950/70"
+                                  : "hover:bg-muted/40"
                                 }`}
                             >
                               {/* Table Row Main */}
@@ -5821,10 +6063,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     </div>
                   </div>
 
-                  <div className="bg-muted/20 border border-border/50 rounded px-2 py-1 flex items-center justify-between">
-                    <span className="text-[9.5px] text-muted-foreground font-medium uppercase font-sans">Data Source</span>
+                  <div className="bg-muted/20 border border-border/40 rounded px-2 py-0.5 flex items-center justify-between">
+                    <span className="text-[9px] text-muted-foreground font-medium uppercase font-sans flex items-center gap-1.5">
+                      Node ID
+                    </span>
                     <span
-                      className="text-foreground font-semibold font-sans text-xs truncate max-w-[170px]"
+                      className="text-foreground font-semibold font-mono text-[11px] truncate max-w-[170px]"
                       title={liveStats.deviceId || currentSensor?.device_id || "Hardware Node"}
                     >
                       {liveStats.deviceId || currentSensor?.device_id || "Hardware Node"}
@@ -5838,6 +6082,78 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     </div>
                   ) : null}
                 </div>
+
+                {/* Current Sensing Card (Separate Independent Card) */}
+                {isCurrentNodeConnected && mappedStateNodeConfig && liveCurrentTelemetry && (
+                  <div className="p-2.5 rounded-md border border-border/70 bg-card/60 flex flex-col gap-2 shrink-0">
+                    {/* Header: Device & Channel Tag on Left, Live Value on Right */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0 font-mono text-[11.5px]">
+                        <span
+                          className="font-medium text-foreground tracking-tight truncate max-w-[130px]"
+                          title={liveCurrentTelemetry.name || liveCurrentTelemetry.deviceId}
+                        >
+                          {liveCurrentTelemetry.deviceId}
+                        </span>
+                        <span className="text-muted-foreground/40 text-[9px] select-none">•</span>
+                        <span className="font-bold text-amber-600 dark:text-amber-400 tracking-wider uppercase">
+                          {mappedStateNodeConfig.channel.toUpperCase()}
+                        </span>
+                      </div>
+
+                      <div className="flex items-baseline gap-1 shrink-0 pr-0.5">
+                        <span className="text-base font-bold font-mono tracking-tight text-amber-600 dark:text-amber-400 tabular-nums leading-none">
+                          {(() => {
+                            const raw = liveCurrentTelemetry.channels[mappedStateNodeConfig.channel] ?? liveCurrentTelemetry.channels[mappedStateNodeConfig.channel.toUpperCase()] ?? 0
+                            return typeof raw === "number" ? raw.toFixed(2) : Number(raw).toFixed(2)
+                          })()}
+                        </span>
+                        <span className="text-[9.5px] font-semibold text-muted-foreground font-sans uppercase">
+                          A RMS
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Live Waveform Stream Sparkline */}
+                    <CurrentSparklineView
+                      history={liveCurrentTelemetry.history}
+                      idleMin={mappedStateNodeConfig.idleMin}
+                      idleMax={mappedStateNodeConfig.idleMax}
+                      target={mappedStateNodeConfig.idleCurrent}
+                      channel={mappedStateNodeConfig.channel.toUpperCase()}
+                    />
+
+                    {/* Other Active Channels (if any) */}
+                    {Object.keys(liveCurrentTelemetry.channels).filter(
+                      (ch) => ch.toLowerCase() !== mappedStateNodeConfig.channel
+                    ).length > 0 && (
+                        <div className="pt-1 border-t border-border/30 flex items-center justify-between text-[8px] font-mono text-muted-foreground">
+                          <span className="uppercase text-muted-foreground/70">Other:</span>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {Object.entries(liveCurrentTelemetry.channels)
+                              .filter(([ch]) => ch.toLowerCase() !== mappedStateNodeConfig.channel)
+                              .map(([ch, val]) => (
+                                <span key={ch} className="px-1 py-0.5 rounded bg-muted/40 text-foreground text-[8px]">
+                                  {ch.toUpperCase()}: <span className="tabular-nums font-semibold">{typeof val === "number" ? val.toFixed(2) : val}A</span>
+                                </span>
+                              ))}
+                          </div>
+                        </div>
+                      )}
+                  </div>
+                )}
+
+                {/* Fallback indicator: If mapped to machine but currently offline */}
+                {!isCurrentNodeConnected && mappedStateNodeConfig && (
+                  <div className="p-2 rounded-md border border-border/70 bg-card/60 text-muted-foreground text-[10px] font-sans flex items-center justify-between shrink-0">
+                    <span className="flex items-center gap-1.5">
+                      <Zap className="h-3 w-3 text-muted-foreground/60" />
+                      <span className="font-mono text-xs">{mappedStateNodeConfig.deviceId}</span>
+                      <span className="text-[9px] uppercase">({mappedStateNodeConfig.channel.toUpperCase()})</span>
+                    </span>
+                    <span className="text-[9px] text-amber-500/80 font-medium">Offline / Waiting</span>
+                  </div>
+                )}
 
                 {/* Manual Recording Card (Data Aggregator DB Storage, max 10 mins) */}
                 <div className="p-2.5 rounded-md border border-border/70 bg-card/60 flex flex-col gap-2 shrink-0">
@@ -6034,6 +6350,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                               {currentCp.name}
                             </span>
                           ) : null}
+                        </div>
+                      )}
+                      {isLive && isCurrentNodeConnected && liveCurrentTelemetry && (
+                        <div className="flex items-center gap-1.5 ml-2 pl-2 border-l border-border/50 text-[10px] font-sans">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[8.5px] font-mono font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30" title={`Current Node ${mappedStateNodeConfig?.deviceId}`}>
+                            <Zap className="h-2.5 w-2.5 fill-current" />
+                            {mappedStateNodeConfig?.channel.toUpperCase()}: {(liveCurrentTelemetry.channels[mappedStateNodeConfig?.channel || "ch0"] ?? 0).toFixed(2)}A
+                          </span>
                         </div>
                       )}
                     </div>

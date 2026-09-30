@@ -1036,6 +1036,11 @@ export const api = {
     return `${protocol}//${window.location.host}/api/ws/live/${masterId}?${params.toString()}`
   },
 
+  getStateNodeWebSocketUrl: (deviceId: string): string => {
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:"
+    return `${protocol}//${window.location.host}/api/ws/state-node/${encodeURIComponent(deviceId)}`
+  },
+
   getLiveStreamStatus: async (masterId: number): Promise<any> => {
     try {
       const res = await apiClient.get(`/ws/live-status/${masterId}`)

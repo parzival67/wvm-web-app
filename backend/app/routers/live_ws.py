@@ -7,13 +7,15 @@ Guarantees 100% signal integrity, zero synthetic data fallback, and zero databas
 import json
 import asyncio
 import websockets
-from typing import Optional
+from typing import Optional, Dict, Any
+from datetime import datetime, timezone
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 from loguru import logger
 
 from app.config import AGGREGATOR_WS_URL, AGGREGATOR_HTTP_URL
 from app.db import SessionLocal
 from app.models.models import MasterTable as MasterTableModel
+from app.services.state_node_manager import get_state_node_manager
 
 router = APIRouter(prefix="/ws", tags=["live-stream"])
 
@@ -176,3 +178,67 @@ async def get_live_stream_status(master_id: int):
         "device_id": device_id,
         "aggregator_url": AGGREGATOR_HTTP_URL
     }
+
+
+@router.websocket("/state-node/{device_id}")
+async def websocket_state_node_stream(websocket: WebSocket, device_id: str):
+    """
+    Real-time WebSocket stream for True-RMS AC Current readings from ESP32-S3 State Nodes.
+    Broadcasts 1 Hz True-RMS Amperes per channel with sub-millisecond dispatch over MQTT.
+    """
+    await websocket.accept()
+    manager = get_state_node_manager()
+    loop = asyncio.get_running_loop()
+    queue = asyncio.Queue()
+
+    def on_reading(dev_id: str, channels: Dict[str, float], payload: Dict[str, Any]):
+        if dev_id == device_id or device_id == "all":
+            loop.call_soon_threadsafe(
+                queue.put_nowait,
+                {
+                    "type": "state_node_reading",
+                    "device_id": dev_id,
+                    "channels": channels,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "is_online": True,
+                }
+            )
+
+    manager.register_readings_listener(on_reading)
+
+    try:
+        # Immediately push cached node reading if available
+        curr_node = manager.get_node(device_id)
+        if curr_node:
+            await websocket.send_json({
+                "type": "state_node_reading",
+                "device_id": device_id,
+                "channels": curr_node.get("last_readings") or {},
+                "timestamp": curr_node.get("last_seen"),
+                "is_online": curr_node.get("is_online", False),
+            })
+
+        while True:
+            get_msg_task = asyncio.create_task(queue.get())
+            recv_task = asyncio.create_task(websocket.receive_text())
+            done, pending = await asyncio.wait([get_msg_task, recv_task], return_when=asyncio.FIRST_COMPLETED)
+            for p in pending:
+                p.cancel()
+
+            if recv_task in done:
+                try:
+                    text = recv_task.result()
+                    if text == "ping":
+                        await websocket.send_text("pong")
+                except WebSocketDisconnect:
+                    break
+            if get_msg_task in done:
+                msg = get_msg_task.result()
+                await websocket.send_json(msg)
+
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        logger.debug(f"[WS StateNode #{device_id}] Error: {e}")
+    finally:
+        manager.unregister_readings_listener(on_reading)
