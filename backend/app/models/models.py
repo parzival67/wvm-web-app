@@ -175,3 +175,47 @@ class Record(Base):
     z = Column(Float(precision=24), nullable=True)
 
     checkpoint = relationship("Checkpoint", back_populates="records")
+
+
+class FirmwareBinary(Base):
+    """
+    Stored firmware binary files for WVM sensor nodes with SHA-256 validation.
+    """
+    __tablename__ = 'firmware_binary'
+
+    id = Column(Integer, primary_key=True, index=True)
+    version = Column(String(50), nullable=False)
+    filename = Column(String(255), nullable=False)
+    file_path = Column(String(500), nullable=False)
+    file_size_bytes = Column(Integer, nullable=False)
+    sha256_checksum = Column(String(64), nullable=False)
+    description = Column(String(500), nullable=True)
+    is_active = Column(Boolean, default=True)
+    uploaded_at = Column(DateTime, nullable=False)
+
+    # Relationships
+    ota_histories = relationship("DeviceOtaHistory", back_populates="firmware", cascade="all, delete-orphan")
+
+
+class DeviceOtaHistory(Base):
+    """
+    Historical record of firmware OTA deployment attempts per device.
+    Tracks status, live progress, source IP, previous and target firmware versions.
+    """
+    __tablename__ = 'device_ota_history'
+
+    id = Column(Integer, primary_key=True, index=True)
+    device_id = Column(String(64), nullable=False, index=True)
+    firmware_id = Column(Integer, ForeignKey('firmware_binary.id', ondelete='SET NULL'), nullable=True)
+    status = Column(String(30), default='PENDING', nullable=False)  # PENDING, IN_PROGRESS, COMPLETED, FAILED, CANCELLED
+    progress_pct = Column(Integer, default=0)
+    source_ip = Column(String(45), nullable=True)
+    previous_firmware = Column(String(50), nullable=True)
+    target_firmware = Column(String(50), nullable=True)
+    error_message = Column(String(500), nullable=True)
+    started_at = Column(DateTime, nullable=False)
+    completed_at = Column(DateTime, nullable=True)
+
+    # Relationships
+    firmware = relationship("FirmwareBinary", back_populates="ota_histories")
+

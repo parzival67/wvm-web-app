@@ -5,7 +5,7 @@ from loguru import logger
 
 from sqlalchemy import text
 from app.db import engine, Base
-from app.models.models import Machine, MasterTable, Checkpoint, TrendMetric, WaveformChunk, StateNode
+from app.models.models import Machine, MasterTable, Checkpoint, TrendMetric, WaveformChunk, StateNode, FirmwareBinary, DeviceOtaHistory
 from app.routers import (
     machine,
     master_table,
@@ -19,7 +19,8 @@ from app.routers import (
     vibration,
     timedomain,
     state_nodes,
-    live_ws
+    live_ws,
+    ota
 )
 from app.services.state_node_manager import get_state_node_manager
 
@@ -96,6 +97,7 @@ app.include_router(vibration.router)
 app.include_router(timedomain.router)
 app.include_router(state_nodes.router)
 app.include_router(live_ws.router)
+app.include_router(ota.router)
 
 
 @app.get("/")

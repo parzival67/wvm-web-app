@@ -1,0 +1,103 @@
+/* ========================================================================== */
+/* SELF-HOSTED FONTS via @fontsource packages                                 */
+/* Provides full unicode subsets, discrete weights, and zero external calls.   */
+/* ========================================================================== */
+
+/* --- Noto Sans (Weights 300, 400, 500, 600, 700, 800 + Italics) --- */
+@import '@fontsource/noto-sans/300.css';
+@import '@fontsource/noto-sans/400.css';
+@import '@fontsource/noto-sans/500.css';
+@import '@fontsource/noto-sans/600.css';
+@import '@fontsource/noto-sans/700.css';
+@import '@fontsource/noto-sans/800.css';
+@import '@fontsource/noto-sans/400-italic.css';
+@import '@fontsource/noto-sans/700-italic.css';
+
+/* --- Noto Sans Mono (Weights 400, 500, 600, 700) --- */
+@import '@fontsource/noto-sans-mono/400.css';
+@import '@fontsource/noto-sans-mono/500.css';
+@import '@fontsource/noto-sans-mono/600.css';
+@import '@fontsource/noto-sans-mono/700.css';
+
+/* --- Barlow Condensed (Weights 400, 500, 600, 700, 800) --- */
+@import '@fontsource/barlow-condensed/400.css';
+@import '@fontsource/barlow-condensed/500.css';
+@import '@fontsource/barlow-condensed/600.css';
+@import '@fontsource/barlow-condensed/700.css';
+@import '@fontsource/barlow-condensed/800.css';
+
+/* --- JetBrains Mono Variable (Weights 100..800) --- */
+@import '@fontsource-variable/jetbrains-mono';
+
+/* --- Manrope Variable (Weights 200..800) --- */
+@import '@fontsource-variable/manrope';
+
+/* -------------------------------------------------------------------------- */
+/* Aliases & Specific Fallbacks                                              */
+/* -------------------------------------------------------------------------- */
+
+/* Noto Mono -> Map to Noto Sans Mono across discrete weights */
+@font-face {
+  font-family: 'Noto Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: local('Noto Sans Mono Regular'), local('Noto Sans Mono');
+}
+
+@font-face {
+  font-family: 'Noto Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: local('Noto Sans Mono Medium'), local('Noto Sans Mono');
+}
+
+@font-face {
+  font-family: 'Noto Mono';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: local('Noto Sans Mono SemiBold'), local('Noto Sans Mono');
+}
+
+@font-face {
+  font-family: 'Noto Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: local('Noto Sans Mono Bold'), local('Noto Sans Mono');
+}
+
+/* Noto Sans Condensed -> Map to Noto Sans */
+@font-face {
+  font-family: 'Noto Sans Condensed';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: local('Noto Sans Condensed'), local('Noto Sans Regular'), local('Noto Sans');
+}
+
+@font-face {
+  font-family: 'Noto Sans Condensed';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: local('Noto Sans Condensed Medium'), local('Noto Sans Medium'), local('Noto Sans');
+}
+
+@font-face {
+  font-family: 'Noto Sans Condensed';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: local('Noto Sans Condensed SemiBold'), local('Noto Sans SemiBold'), local('Noto Sans');
+}
+
+@font-face {
+  font-family: 'Noto Sans Condensed';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: local('Noto Sans Condensed Bold'), local('Noto Sans Bold'), local('Noto Sans');
+}

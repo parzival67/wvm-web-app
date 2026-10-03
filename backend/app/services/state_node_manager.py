@@ -386,6 +386,34 @@ class StateNodeManager:
         """Broadcast configuration to all nodes via state-node/all/config/set."""
         return self.set_node_config("all", config)
 
+    def stop(self):
+        """Disconnect and stop background loop."""
+        try:
+            self._client.loop_stop()
+            self._client.disconnect()
+        except Exception:
+            pass
+
+    def reconnect_to(self, broker: str, port: int, user: str, passkey: str):
+        """Disconnect and reconnect to a new broker address."""
+        self.stop()
+        self._connected = False
+        self.broker = broker
+        self.port = port
+        self.user = user
+        self.passkey = passkey
+        try:
+            self._client = mqtt.Client(
+                callback_api_version=mqtt.CallbackAPIVersion.VERSION2
+            )
+        except Exception:
+            self._client = mqtt.Client()
+        self._client.on_connect = self._on_connect
+        self._client.on_message = self._on_message
+        self._client.on_disconnect = self._on_disconnect
+        self._start_background()
+
+
 
 # Global singleton instance
 _manager: Optional[StateNodeManager] = None

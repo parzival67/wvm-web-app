@@ -100,6 +100,16 @@ class MQTTDeviceScanner:
             rssi = payload.get("rssi", 0)
             battery_v = payload.get("battery_v", 0.0)
             firmware = payload.get("firmware", "")
+            progress = payload.get("progress", 0)
+            try:
+                progress = int(progress)
+            except (TypeError, ValueError):
+                progress = 0
+
+            # If node completed OTA, display REBOOTING state temporarily
+            node_state = state
+            if state == "OTA_DONE" or progress >= 100:
+                node_state = "REBOOTING"
 
             with self._lock:
                 prev = self._nodes.get(device_name, {})
@@ -113,11 +123,12 @@ class MQTTDeviceScanner:
                 self._nodes[device_name] = {
                     "device_id": device_name,
                     "ip": ip,
-                    "state": state,
+                    "state": node_state,
                     "port": port,
                     "rssi": rssi,
                     "battery_v": battery_v,
-                    "firmware": firmware,
+                    "firmware": firmware or prev.get("firmware", ""),
+                    "ota_progress": progress,
                     "accel_range_g": fs_val,
                     "measurement_axis": str(axis_val).upper(),
                     "sampling_rate_hz": prev.get("sampling_rate_hz", 26666.67),
@@ -125,6 +136,20 @@ class MQTTDeviceScanner:
                     "last_seen": datetime.now(timezone.utc).isoformat(),
                     "last_seen_epoch": time.time(),
                 }
+
+            # Asynchronously update database record if OTA job is active
+            if state in ("OTA_UPDATING", "OTA_DONE", "OTA_FAILED") or progress > 0:
+                try:
+                    from app.routers.ota import sync_device_ota_telemetry
+                    sync_device_ota_telemetry(
+                        device_id=device_name,
+                        state=state,
+                        progress=progress,
+                        ip=ip,
+                        firmware_reported=firmware
+                    )
+                except Exception as sync_err:
+                    logger.debug(f"[DeviceScanner] OTA sync note: {sync_err}")
 
         except Exception as e:
             logger.error(f"[DeviceScanner] Failed to parse MQTT status: {e}")
@@ -237,6 +262,34 @@ class MQTTDeviceScanner:
         except Exception:
             pass
 
+    def reconnect_to(self, broker: str, port: int, user: str, passkey: str) -> bool:
+        """Disconnect and reconnect to a specified broker."""
+        self.stop()
+        self._connected = False
+        self.broker = broker
+        self.port = port
+        self.user = user
+        self.passkey = passkey
+        with self._lock:
+            self._nodes.clear()
+        try:
+            self._client = mqtt.Client(
+                callback_api_version=mqtt.CallbackAPIVersion.VERSION2
+            )
+        except Exception:
+            self._client = mqtt.Client()
+        self._client.on_connect = self._on_connect
+        self._client.on_message = self._on_message
+        self._client.on_disconnect = self._on_disconnect
+        self._start_background()
+
+        # Brief wait to see if connection handshake succeeds
+        for _ in range(25):
+            time.sleep(0.1)
+            if self._connected:
+                return True
+        return self._connected
+
 
 # Global scanner instance (initialized on first use)
 _scanner: Optional[MQTTDeviceScanner] = None
@@ -270,9 +323,68 @@ class DeviceConfigRequest(BaseModel):
     sample_duration_s: Optional[float] = None
 
 
+class BrokerSettingsRequest(BaseModel):
+    broker: str
+    port: int = 1883
+    user: Optional[str] = "wvm_monitor"
+    passkey: Optional[str] = "SMPM"
+
+
 # ---------------------------------------------------------------------------
 # API Endpoints
 # ---------------------------------------------------------------------------
+
+@router.get("/broker")
+def get_broker_settings() -> Dict[str, Any]:
+    """Return current MQTT broker configuration and live connection state."""
+    scanner = get_scanner()
+    return {
+        "broker": scanner.broker,
+        "port": scanner.port,
+        "user": scanner.user,
+        "passkey": scanner.passkey,
+        "connected": scanner.is_connected,
+    }
+
+
+@router.post("/broker")
+def update_broker_settings(req: BrokerSettingsRequest) -> Dict[str, Any]:
+    """
+    Update MQTT broker connection parameters in real time and reconnect all subscribers.
+    """
+    broker_clean = req.broker.strip()
+    if not broker_clean:
+        raise HTTPException(status_code=400, detail="Broker address cannot be empty.")
+
+    scanner = get_scanner()
+    user_clean = req.user.strip() if req.user else ""
+    passkey_clean = req.passkey.strip() if req.passkey else ""
+
+    # Reconnect device scanner
+    connected = scanner.reconnect_to(
+        broker=broker_clean,
+        port=req.port,
+        user=user_clean,
+        passkey=passkey_clean
+    )
+
+    # Also reconnect state_node_manager
+    try:
+        from app.services.state_node_manager import get_state_node_manager
+        mgr = get_state_node_manager()
+        if hasattr(mgr, "reconnect_to"):
+            mgr.reconnect_to(broker_clean, req.port, user_clean, passkey_clean)
+    except Exception as err:
+        logger.debug(f"StateNodeManager reconnect note: {err}")
+
+    return {
+        "status": "success",
+        "connected": connected,
+        "broker": broker_clean,
+        "port": req.port,
+        "message": f"Broker configured to {broker_clean}:{req.port} (Status: {'Connected' if connected else 'Connecting/Offline'}).",
+    }
+
 
 @router.get("/")
 def list_fleet_devices(

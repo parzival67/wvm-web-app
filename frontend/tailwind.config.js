@@ -51,7 +51,7 @@ export default {
       },
       fontFamily: {
         sans: ["'Noto Sans'", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "sans-serif"],
-        mono: ["'Noto Mono'", "'Noto Sans Mono'", "ui-monospace", "SFMono-Regular", "Consolas", "'Cascadia Code'", "monospace"],
+        mono: ["'Noto Sans Mono'", "'Noto Mono'", "ui-monospace", "SFMono-Regular", "Consolas", "'Cascadia Code'", "monospace"],
         condensed: ["'Noto Sans Condensed'", "'Noto Sans'", "sans-serif"],
       },
       borderRadius: {

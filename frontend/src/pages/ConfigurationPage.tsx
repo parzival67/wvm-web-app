@@ -1,11 +1,12 @@
 import React, { useState } from "react"
-import { Layers, Cpu, Calculator, Plus, Search, X } from "lucide-react"
+import { Layers, Cpu, Calculator, Plus, Search, X, RadioTower } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { UnifiedConfigurationTable } from "@/components/config/UnifiedConfigurationTable"
 import { DefectCalculatorView } from "@/components/config/DefectCalculatorView"
 import { StateNodesTab } from "@/components/config/StateNodesTab"
+import { FleetOtaTab } from "@/components/config/FleetOtaTab"
 import { Machine, MasterTable } from "@/services/api"
 
 interface ConfigurationPageProps {
@@ -59,7 +60,7 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
             </span>
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Machinery fleet asset registry, telemetry sensor checkpoints, and bearing kinematics
+            Machinery fleet asset registry, sensor checkpoint mapping, firmware OTA lifecycle, and bearing kinematics
           </p>
         </div>
       </div>
@@ -84,6 +85,13 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
               <span>Current State Nodes</span>
             </TabsTrigger>
             <TabsTrigger
+              value="fleet_ota"
+              className="group relative h-7.5 px-3.5 text-xs font-medium rounded-md gap-2 transition-all duration-150 ease-out text-muted-foreground hover:text-foreground hover:bg-background/40 data-[state=active]:bg-background data-[state=active]:text-primary dark:data-[state=active]:text-sky-400 data-[state=active]:font-semibold data-[state=active]:shadow-xs"
+            >
+              <RadioTower className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-foreground group-data-[state=active]:text-primary dark:group-data-[state=active]:text-sky-400 transition-colors" />
+              <span>Fleet OTA</span>
+            </TabsTrigger>
+            <TabsTrigger
               value="defects"
               className="group relative h-7.5 px-3.5 text-xs font-medium rounded-md gap-2 transition-all duration-150 ease-out text-muted-foreground hover:text-foreground hover:bg-background/40 data-[state=active]:bg-background data-[state=active]:text-primary dark:data-[state=active]:text-sky-400 data-[state=active]:font-semibold data-[state=active]:shadow-xs"
             >
@@ -98,7 +106,7 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
               <Input
                 type="text"
-                placeholder="Search machines, sensors..."
+                placeholder="Search..."
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
                 className="pl-8 pr-7 h-8 text-xs rounded-md border-border/80 bg-background/80 focus:bg-background focus:ring-1 focus:ring-primary/40 shadow-2xs transition-all placeholder:text-muted-foreground/70"
@@ -115,25 +123,29 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
               )}
             </div>
 
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onAddSensor}
-              className="h-8 px-3 gap-1.5 text-xs font-medium rounded-md border-border/80 bg-background/80 hover:bg-muted hover:border-border text-foreground transition-all shadow-2xs whitespace-nowrap cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>Add Sensor</span>
-            </Button>
+            {activeTab === "mapping" && (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={onAddSensor}
+                  className="h-8 px-3 gap-1.5 text-xs font-medium rounded-md border-border/80 bg-background/80 hover:bg-muted hover:border-border text-foreground transition-all shadow-2xs whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span>Add Sensor</span>
+                </Button>
 
-            <Button
-              variant="default"
-              size="sm"
-              onClick={onOpenAddMachine}
-              className="h-8 px-3.5 gap-1.5 text-xs font-semibold rounded-md shadow-xs bg-primary hover:bg-primary/90 text-primary-foreground transition-all active:scale-[0.98] whitespace-nowrap cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Add Machine</span>
-            </Button>
+                <Button
+                  variant="default"
+                  size="sm"
+                  onClick={onOpenAddMachine}
+                  className="h-8 px-3.5 gap-1.5 text-xs font-semibold rounded-md shadow-xs bg-primary hover:bg-primary/90 text-primary-foreground transition-all active:scale-[0.98] whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add Machine</span>
+                </Button>
+              </>
+            )}
           </div>
         </div>
 
@@ -158,7 +170,12 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
           <StateNodesTab searchQuery={searchQuery} onRefreshData={onRefreshData} />
         </TabsContent>
 
-        {/* Tab 3: Bearing Defect Diagnostic Calculator */}
+        {/* Tab 3: Fleet Nodes & Firmware Over-The-Air Management */}
+        <TabsContent value="fleet_ota" className="space-y-3 pt-1">
+          <FleetOtaTab searchQuery={searchQuery} onRefreshData={onRefreshData} />
+        </TabsContent>
+
+        {/* Tab 4: Bearing Defect Diagnostic Calculator */}
         <TabsContent value="defects" className="space-y-3 pt-1">
           <DefectCalculatorView
             machines={machines}
@@ -170,3 +187,4 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
     </div>
   )
 }
+

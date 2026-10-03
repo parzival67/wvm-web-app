@@ -3,8 +3,8 @@
 // ==========================================================
 export const CONFIG = {
   // ── Typography ──────────────────────────────────────────
-  // Google Fonts URL to load (set to '' to skip loading)
-  fontUrl: 'https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800&family=Manrope:wght@300;400;500;600;700;800&display=swap',
+  // Google Fonts URL to load (set to '' to skip loading, fonts are hosted locally)
+  fontUrl: '',
   // Font family stack for this screen
   fontFamily: "'Manrope', sans-serif",
   // Premium condensed font family stack for tooltips

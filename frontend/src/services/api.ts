@@ -290,6 +290,102 @@ export interface SensorStatusesResponse {
   statuses: Record<string, SensorDeviceStatus>
 }
 
+export interface FirmwareBinary {
+  id: number
+  version: string
+  filename: string
+  file_size_bytes: number
+  file_size_kb: number
+  file_size_mb: number
+  sha256_checksum: string
+  description?: string | null
+  is_active: boolean
+  uploaded_at: string
+  download_url: string
+}
+
+export interface DeviceOtaHistoryItem {
+  id: number
+  device_id: string
+  firmware_id?: number | null
+  status: "PENDING" | "IN_PROGRESS" | "COMPLETED" | "FAILED" | "CANCELLED" | string
+  progress_pct: number
+  source_ip?: string | null
+  previous_firmware?: string | null
+  target_firmware?: string | null
+  error_message?: string | null
+  started_at: string
+  completed_at?: string | null
+  duration_sec?: number | null
+}
+
+export interface FleetOtaDevice {
+  device_id: string
+  ip: string
+  online: boolean
+  state: string
+  rssi: number
+  battery_v: number
+  current_firmware: string
+  ota_progress: number
+  last_seen?: string | null
+  last_seen_sec_ago?: number | null
+  last_update?: {
+    history_id: number
+    status: string
+    progress_pct: number
+    previous_firmware?: string | null
+    target_firmware?: string | null
+    error_message?: string | null
+    started_at?: string | null
+    completed_at?: string | null
+  } | null
+}
+
+export interface FleetOtaStatusResponse {
+  mqtt_connected: boolean
+  broker?: string
+  broker_port?: number
+  broker_user?: string
+  server_lan_ip: string
+  server_port: number
+  active_firmware?: {
+    id: number
+    version: string
+    filename: string
+    file_size_bytes: number
+    sha256: string
+    download_url: string
+  } | null
+  total_nodes: number
+  online_nodes: number
+  fleet: FleetOtaDevice[]
+  timestamp: string
+}
+
+export interface PushOtaRequest {
+  device_ids: string[]
+  firmware_id?: number
+  custom_url?: string
+}
+
+export interface BrokerSettings {
+  broker: string
+  port: number
+  user?: string
+  passkey?: string
+  connected: boolean
+}
+
+export interface UpdateBrokerRequest {
+  broker: string
+  port: number
+  user?: string
+  passkey?: string
+}
+
+
+
 export interface ConnectionTestResult {
   status: string
   device_id: string
@@ -1105,5 +1201,60 @@ export const api = {
     const res = await apiClient.get(`/trends/machine/${machineId}/summary?${params.toString()}`)
     return res.data
   },
+
+  // Fleet OTA Firmware Management
+  getFleetOtaStatus: async (): Promise<FleetOtaStatusResponse> => {
+    const res = await apiClient.get<FleetOtaStatusResponse>("/devices/ota/status")
+    return res.data
+  },
+
+  getFirmwareBinaries: async (): Promise<FirmwareBinary[]> => {
+    const res = await apiClient.get<FirmwareBinary[]>("/devices/ota/firmware")
+    return res.data
+  },
+
+  uploadFirmwareBinary: async (formData: FormData): Promise<any> => {
+    const res = await apiClient.post("/devices/ota/firmware/upload", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    })
+    return res.data
+  },
+
+  setActiveFirmware: async (firmwareId: number): Promise<any> => {
+    const res = await apiClient.post(`/devices/ota/firmware/${firmwareId}/set-active`)
+    return res.data
+  },
+
+  deleteFirmwareBinary: async (firmwareId: number): Promise<any> => {
+    const res = await apiClient.delete(`/devices/ota/firmware/${firmwareId}`)
+    return res.data
+  },
+
+  pushOtaToFleet: async (req: PushOtaRequest): Promise<any> => {
+    const res = await apiClient.post("/devices/ota/push", req)
+    return res.data
+  },
+
+  rebootFleetDevices: async (deviceIds: string[]): Promise<any> => {
+    const res = await apiClient.post("/devices/ota/reboot", { device_ids: deviceIds })
+    return res.data
+  },
+
+  getOtaHistory: async (deviceId?: string): Promise<DeviceOtaHistoryItem[]> => {
+    const params = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : ""
+    const res = await apiClient.get<DeviceOtaHistoryItem[]>(`/devices/ota/history${params}`)
+    return res.data
+  },
+
+  getBrokerSettings: async (): Promise<BrokerSettings> => {
+    const res = await apiClient.get<BrokerSettings>("/devices/broker")
+    return res.data
+  },
+
+  updateBrokerSettings: async (req: UpdateBrokerRequest): Promise<any> => {
+    const res = await apiClient.post("/devices/broker", req)
+    return res.data
+  },
 }
+
 

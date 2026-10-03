@@ -1621,7 +1621,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             node.last_readings || {},
             Boolean(node.is_online),
             node.last_seen || undefined,
-            node.name
+            node.name || undefined
           )
         }
       } catch (err) {
