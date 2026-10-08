@@ -137,8 +137,8 @@ class WVMDevice:
             )
 
     def _udp_receiver_worker(self):
-        packet_format = "<I1024hHQB"
-        expected_size = 2063
+        packet_format_2063 = "<I1024hHQB"
+        packet_format_1215 = "<I600hHQB"
 
         while self._streaming_active:
             sock = self._udp_sock
@@ -151,15 +151,22 @@ class WVMDevice:
             except OSError:
                 break  # Socket was closed externally
 
-            if len(data) != expected_size:
+            n_bytes = len(data)
+            if n_bytes == 1215:
+                unpacked = struct.unpack(packet_format_1215, data)
+                seq = unpacked[0]
+                count = 200  # 200 triplets
+                timestamp_us = unpacked[602]
+            elif n_bytes == 2063:
+                unpacked = struct.unpack(packet_format_2063, data)
+                seq = unpacked[0]
+                count = unpacked[1025]
+                timestamp_us = unpacked[1026]
+            else:
                 continue
 
             try:
                 local_arrival_us = time.perf_counter() * 1_000_000.0
-                unpacked = struct.unpack(packet_format, data)
-                seq = unpacked[0]
-                count = unpacked[1025]
-                timestamp_us = unpacked[1026]
 
                 if addr and len(addr) > 0:
                     self.ip_address = addr[0]

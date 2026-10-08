@@ -29,7 +29,7 @@ def fetch_axis_samples(db: Session, checkpoint_id: int, axis: str) -> Tuple[np.n
     # 1. Try WaveformChunk
     chunks = db.query(WaveformChunkModel).filter(
         WaveformChunkModel.checkpoint_id == checkpoint_id,
-        WaveformChunkModel.axis == norm_axis
+        WaveformChunkModel.axis.in_([norm_axis, norm_axis.lower()])
     ).order_by(WaveformChunkModel.start_time.asc()).all()
 
     if chunks:

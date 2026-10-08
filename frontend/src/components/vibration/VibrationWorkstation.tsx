@@ -142,6 +142,38 @@ const THEME = {
   dominant: "#f59e0b", // Amber-500 for Dominant Frequency / Harmonic Cursors (1X..10X)
 }
 
+// Premium, harmonious color palette for Tri-Axial (X, Y, Z) simultaneous spectrum overlay
+const AXIS_THEME = {
+  x: {
+    dark: "#fb7185",    // Rose-400 (Vivid, luminous coral-rose)
+    light: "#e11d48",   // Rose-600
+    label: "X-Axis",
+    bgDark: "rgba(251, 113, 133, 0.12)",
+    bgLight: "rgba(225, 29, 72, 0.08)",
+    borderDark: "rgba(251, 113, 133, 0.35)",
+    borderLight: "rgba(225, 29, 72, 0.30)",
+  },
+  y: {
+    dark: "#34d399",    // Emerald-400 (Mint-emerald)
+    light: "#059669",   // Emerald-600
+    label: "Y-Axis",
+    bgDark: "rgba(52, 211, 153, 0.12)",
+    bgLight: "rgba(5, 150, 105, 0.08)",
+    borderDark: "rgba(52, 211, 153, 0.35)",
+    borderLight: "rgba(5, 150, 105, 0.30)",
+  },
+  z: {
+    dark: "#38bdf8",    // Sky-400 (Crisp, vibrant azure)
+    light: "#0284c7",   // Sky-600
+    label: "Z-Axis",
+    bgDark: "rgba(56, 189, 248, 0.12)",
+    bgLight: "rgba(2, 132, 199, 0.08)",
+    borderDark: "rgba(56, 189, 248, 0.35)",
+    borderLight: "rgba(2, 132, 199, 0.30)",
+  },
+} as const
+
+
 /**
  * Calculates default Y-axis bounds for time-domain waveform:
  * Ensures a minimum scale of [-1.0, +1.0] g if signal values are within this range.
@@ -451,6 +483,21 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const [selectedAxis, setSelectedAxis] = useState<AxisType>("z")
   const selectedAxisRef = useRef<AxisType>(selectedAxis)
   selectedAxisRef.current = selectedAxis
+
+  // Independent Time Domain Waveform Axis (Single-axis selection: strictly one active at a time)
+  const [selectedTimeAxis, setSelectedTimeAxis] = useState<AxisType>("z")
+  const selectedTimeAxisRef = useRef<AxisType>(selectedTimeAxis)
+  selectedTimeAxisRef.current = selectedTimeAxis
+
+  // Multi-axis checkbox selection for FFT spectrum (default: all three axes displayed simultaneously)
+  const [selectedAxes, setSelectedAxes] = useState<{ x: boolean; y: boolean; z: boolean }>({
+    x: true,
+    y: true,
+    z: true,
+  })
+  const selectedAxesRef = useRef(selectedAxes)
+  selectedAxesRef.current = selectedAxes
+
   const [selectedUnit, setSelectedUnit] = useState<VibrationUnit>("accel")
   const [showBaseline, setShowBaseline] = useState<boolean>(false)
   const [showDefects, setShowDefects] = useState<boolean>(false)
@@ -462,6 +509,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
   // Plot Data
   const [fftData, setFftData] = useState<FftPlotResponse | null>(null)
+  const [fftDataX, setFftDataX] = useState<FftPlotResponse | null>(null)
+  const [fftDataY, setFftDataY] = useState<FftPlotResponse | null>(null)
+  const [fftDataZ, setFftDataZ] = useState<FftPlotResponse | null>(null)
   const [baseFftData, setBaseFftData] = useState<FftPlotResponse | null>(null)
   const [timeData, setTimeData] = useState<TimeDomainPlotResponse | null>(null)
   const [baseTimeData, setBaseTimeData] = useState<TimeDomainPlotResponse | null>(null)
@@ -674,7 +724,11 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       api.getCheckpoint(initialCheckpointId).then((cp) => {
         if (cp) {
           if (cp.master_id) setSelectedMasterId(cp.master_id)
-          if (cp.axis) setSelectedAxis(cp.axis.toLowerCase() as AxisType)
+          if (cp.axis) {
+            const cpAx = cp.axis.toLowerCase() as AxisType
+            setSelectedAxis(cpAx)
+            setSelectedTimeAxis(cpAx)
+          }
           const mTable = masterTables.find((m) => m.id === cp.master_id)
           if (mTable && mTable.machine_id) {
             setSelectedMachineId(mTable.machine_id)
@@ -1149,12 +1203,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     setError(null)
 
     try {
-      // Fetch both FFT spectrum and Time-Domain waveform concurrently (capped at 10kHz max)
+      // Fetch all three FFT spectra (X, Y, Z) and Time-Domain waveform concurrently
       const targetAxis = selectedAxisRef.current || selectedAxis
-      const fftReq = api
-        .getFftPlot(
+      const targetTimeAxis = selectedTimeAxisRef.current || selectedTimeAxis
+      const triFftReq = api
+        .getTriaxialFftPlot(
           activeCheckpointId,
-          targetAxis,
           fftLines,
           0,
           10000,
@@ -1164,29 +1218,35 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           "linear",
           "fft"
         )
-        .catch((err) => {
-          console.warn("FFT fetch warning:", err)
-          return null
-        })
+        .catch(() => ({ x: null, y: null, z: null }))
 
       // Retain active time-domain zoom window across data / checkpoint changes
       const activeTimeZoom = timeZoomRangeRef.current
       const hasActiveTimeZoom = activeTimeZoom != null && activeTimeZoom.max > activeTimeZoom.min
 
       const timeReq = (hasActiveTimeZoom
-        ? api.getTimeDomainPlot(activeCheckpointId, targetAxis, 3000, activeTimeZoom.min, activeTimeZoom.max)
-        : api.getTimeDomainPlot(activeCheckpointId, targetAxis, 3000)
+        ? api.getTimeDomainPlot(activeCheckpointId, targetTimeAxis, 3000, activeTimeZoom.min, activeTimeZoom.max)
+        : api.getTimeDomainPlot(activeCheckpointId, targetTimeAxis, 3000)
       ).catch((err) => {
         console.warn("Time-domain fetch warning:", err)
         return null
       })
 
-      const [fftRes, timeRes] = await Promise.all([
-        fftReq,
+      const [triFftRes, timeRes] = await Promise.all([
+        triFftReq,
         timeReq,
       ])
 
-      setFftData(fftRes)
+      const fftXRes = triFftRes.x
+      const fftYRes = triFftRes.y
+      const fftZRes = triFftRes.z
+
+      setFftDataX(fftXRes)
+      setFftDataY(fftYRes)
+      setFftDataZ(fftZRes)
+
+      const activeFft = (targetAxis === "x" ? fftXRes : targetAxis === "y" ? fftYRes : fftZRes) || fftZRes || fftXRes || fftYRes
+      setFftData(activeFft)
       setTimeData(timeRes)
 
       // Time zoom retention verification against new timeRes
@@ -1209,7 +1269,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         }
       }
 
-      if (!fftRes && !timeRes) {
+      if (!activeFft && !timeRes) {
         const currentCp = checkpoints.find((c) => c.id === activeCheckpointId)
         if (currentCp && currentCp.accel_rms != null) {
           setError(
@@ -1227,10 +1287,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       prevAxisRef.current = selectedAxis
 
       if (mode === "fft" || mode === "defects") {
-        if (fftRes && fftRes.frequencies.length > 0) {
-          const f0 = fftRes.frequencies[0]
-          const fn = Math.min(fftRes.frequencies[fftRes.frequencies.length - 1], 10000)
-          const minPos = fftRes.frequencies.find((f) => f > 0) || 1.0
+        if (activeFft && activeFft.frequencies.length > 0) {
+          const f0 = activeFft.frequencies[0]
+          const fn = Math.min(activeFft.frequencies[activeFft.frequencies.length - 1], 10000)
+          const minPos = activeFft.frequencies.find((f: number) => f > 0) || 1.0
           const effMin = xScaleTypeRef.current === "log" ? minPos : f0
 
           const curMin = sliderMinRef.current
@@ -1330,8 +1390,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           return null
         }),
       (hasActiveTimeZoom
-        ? api.getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 3000, activeTimeZoom.min, activeTimeZoom.max)
-        : api.getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 3000)
+        ? api.getRecentBaseTimeDomainPlot(selectedMasterId, selectedTimeAxis, 3000, activeTimeZoom.min, activeTimeZoom.max)
+        : api.getRecentBaseTimeDomainPlot(selectedMasterId, selectedTimeAxis, 3000)
       ).catch((err) => {
         console.warn("Baseline Time fetch error/warning:", err)
         return null
@@ -1353,6 +1413,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     showBaseline,
     selectedMasterId,
     selectedAxis,
+    selectedTimeAxis,
     selectedUnit,
     fftLines,
     windowFunction,
@@ -1486,6 +1547,17 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 }
               }
               setFftData(frame.fft)
+
+              // Multi-axis live FFT support for simultaneous tri-axial overlay
+              if (frame.fft.magnitudes_x && frame.fft.magnitudes_y && frame.fft.magnitudes_z) {
+                setFftDataX({ ...frame.fft, axis: "x", magnitudes: frame.fft.magnitudes_x })
+                setFftDataY({ ...frame.fft, axis: "y", magnitudes: frame.fft.magnitudes_y })
+                setFftDataZ({ ...frame.fft, axis: "z", magnitudes: frame.fft.magnitudes_z })
+              } else {
+                if (frame.axis === "x") setFftDataX(frame.fft)
+                else if (frame.axis === "y") setFftDataY(frame.fft)
+                else setFftDataZ(frame.fft)
+              }
             }
             if (frame.time) {
               setTimeData(frame.time)
@@ -1709,25 +1781,125 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     })
   }, [])
 
-  const handleChangeLiveAxis = useCallback((newAxis: AxisType) => {
-    liveFftFreqsRef.current = null
-    liveFftAxisRef.current = null
-    cachedBaseFftRef.current = null
-    setSelectedAxis(newAxis)
-    selectedAxisRef.current = newAxis
+  // FFT Spectrum: toggle multi-axis checkbox selection (completely independent of Time Series)
+  const handleToggleFftAxis = useCallback((ax: AxisType) => {
+    setSelectedAxes((prev) => {
+      const next = { ...prev, [ax]: !prev[ax] }
+      // Ensure at least one axis remains checked
+      if (!next.x && !next.y && !next.z) {
+        return prev
+      }
+      return next
+    })
+
+    // Update primary selectedAxis for focused harmonic cursors and statistics
+    setSelectedAxis((prev) => {
+      if (!selectedAxes[ax]) {
+        selectedAxisRef.current = ax
+        return ax
+      } else {
+        const remaining = (["z", "x", "y"] as AxisType[]).find((a) => a !== ax && selectedAxes[a]) || "z"
+        selectedAxisRef.current = remaining
+        return remaining
+      }
+    })
+
     if (isLive) {
-      setFftData(null)
-      setTimeData(null)
-      setLiveStatusMsg(`Switching sensor to ${newAxis.toUpperCase()} axis...`)
       if (liveWsRef.current && liveWsRef.current.readyState === WebSocket.OPEN) {
         try {
-          liveWsRef.current.send(JSON.stringify({ action: "set_axis", axis: newAxis.toLowerCase() }))
+          liveWsRef.current.send(JSON.stringify({ action: "set_axis", axis: ax.toLowerCase() }))
         } catch (err) {
           console.warn("[LiveWS] Failed to send set_axis:", err)
         }
       }
     }
-  }, [isLive])
+  }, [isLive, selectedAxes])
+
+  // Time Domain: switch focused single waveform axis (completely independent of FFT multi-axis selection)
+  const handleToggleTimeAxis = useCallback((ax: AxisType) => {
+    setSelectedTimeAxis(ax)
+    selectedTimeAxisRef.current = ax
+
+    if (isLive) {
+      if (liveWsRef.current && liveWsRef.current.readyState === WebSocket.OPEN) {
+        try {
+          liveWsRef.current.send(JSON.stringify({ action: "set_axis", axis: ax.toLowerCase() }))
+        } catch (err) {
+          console.warn("[LiveWS] Failed to send set_axis:", err)
+        }
+      }
+    } else if (activeCheckpointId) {
+      const activeTimeZoom = timeZoomRangeRef.current
+      const hasActiveTimeZoom = activeTimeZoom != null && activeTimeZoom.max > activeTimeZoom.min
+      const timeReq = hasActiveTimeZoom
+        ? api.getTimeDomainPlot(activeCheckpointId, ax, 3000, activeTimeZoom.min, activeTimeZoom.max)
+        : api.getTimeDomainPlot(activeCheckpointId, ax, 3000)
+      timeReq
+        .then((res) => {
+          if (res) setTimeData(res)
+        })
+        .catch(() => null)
+
+      if (showBaseline && selectedMasterId) {
+        const baseReq = hasActiveTimeZoom
+          ? api.getRecentBaseTimeDomainPlot(selectedMasterId, ax, 3000, activeTimeZoom.min, activeTimeZoom.max)
+          : api.getRecentBaseTimeDomainPlot(selectedMasterId, ax, 3000)
+        baseReq.then((res) => {
+          if (res) setBaseTimeData(res)
+        }).catch(() => null)
+      }
+    }
+  }, [isLive, activeCheckpointId, showBaseline, selectedMasterId])
+
+  const handleToggleAxis = useCallback((ax: AxisType) => {
+    if (mode === "timedomain") {
+      handleToggleTimeAxis(ax)
+    } else {
+      handleToggleFftAxis(ax)
+    }
+  }, [mode, handleToggleTimeAxis, handleToggleFftAxis])
+
+  const handleChangeLiveAxis = useCallback((newAxis: AxisType) => {
+    handleToggleAxis(newAxis)
+  }, [handleToggleAxis])
+
+  // Synchronize uPlot series visibility & stroke colors dynamically when axis/checkboxes change (< 1ms zero canvas recreation)
+  useEffect(() => {
+    const u = uplotInstanceRef.current
+    if (u) {
+      if (mode === "fft" || mode === "defects") {
+        try {
+          u.setSeries(1, { show: selectedAxes.x })
+          u.setSeries(2, { show: selectedAxes.y })
+          u.setSeries(3, { show: selectedAxes.z })
+          u.redraw()
+        } catch { }
+      } else if (mode === "timedomain") {
+        try {
+          const color = isDark ? (AXIS_THEME[selectedTimeAxis]?.dark || THEME.accent) : (AXIS_THEME[selectedTimeAxis]?.light || THEME.accentLight)
+          if (u.series[1]) {
+            ;(u.series[1] as any).stroke = color
+            ;(u.series[1] as any).label = `${selectedTimeAxis.toUpperCase()} Waveform`
+            u.redraw()
+          }
+        } catch { }
+      }
+    }
+  }, [selectedAxes, selectedTimeAxis, mode, isDark])
+
+  useEffect(() => {
+    const timeU = timeUplotInstanceRef.current
+    if (!timeU) return
+    try {
+      const color = isDark ? (AXIS_THEME[selectedTimeAxis]?.dark || THEME.accent) : (AXIS_THEME[selectedTimeAxis]?.light || THEME.accentLight)
+      if (timeU.series[1]) {
+        ;(timeU.series[1] as any).stroke = color
+        ;(timeU.series[1] as any).label = `${selectedTimeAxis.toUpperCase()} Waveform`
+        timeU.redraw()
+      }
+    } catch { }
+  }, [selectedTimeAxis, isDark])
+
 
   // Dynamically synchronize DSP analysis parameters (lines, window, hp cutoff) in Live Stream
   useEffect(() => {
@@ -1775,11 +1947,11 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       if (!activeCheckpointId) return
       setTimeZoomLoading(true)
       try {
-        const zoomTimeReq = api.getTimeDomainPlot(activeCheckpointId, selectedAxis, 3000, minSec, maxSec)
+        const zoomTimeReq = api.getTimeDomainPlot(activeCheckpointId, selectedTimeAxis, 3000, minSec, maxSec)
         let zoomBaseReq = Promise.resolve<TimeDomainPlotResponse | null>(null)
         if (showBaseline && selectedMasterId) {
           zoomBaseReq = api
-            .getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 3000, minSec, maxSec)
+            .getRecentBaseTimeDomainPlot(selectedMasterId, selectedTimeAxis, 3000, minSec, maxSec)
             .catch(() => null)
         }
         const [zoomTimeRes, zoomBaseRes] = await Promise.all([zoomTimeReq, zoomBaseReq])
@@ -1794,7 +1966,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         setTimeZoomLoading(false)
       }
     },
-    [activeCheckpointId, selectedAxis, showBaseline, selectedMasterId]
+    [activeCheckpointId, selectedTimeAxis, showBaseline, selectedMasterId]
   )
 
   const handleResetTimeZoom = useCallback(async () => {
@@ -1805,11 +1977,11 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     if (!activeCheckpointId) return
     setTimeZoomLoading(true)
     try {
-      const fullTimeReq = api.getTimeDomainPlot(activeCheckpointId, selectedAxis, 3000)
+      const fullTimeReq = api.getTimeDomainPlot(activeCheckpointId, selectedTimeAxis, 3000)
       let fullBaseReq = Promise.resolve<TimeDomainPlotResponse | null>(null)
       if (showBaseline && selectedMasterId) {
         fullBaseReq = api
-          .getRecentBaseTimeDomainPlot(selectedMasterId, selectedAxis, 3000)
+          .getRecentBaseTimeDomainPlot(selectedMasterId, selectedTimeAxis, 3000)
           .catch(() => null)
       }
       const [fullTimeRes, fullBaseRes] = await Promise.all([fullTimeReq, fullBaseReq])
@@ -1823,7 +1995,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     } finally {
       setTimeZoomLoading(false)
     }
-  }, [activeCheckpointId, selectedAxis, showBaseline, selectedMasterId])
+  }, [activeCheckpointId, selectedTimeAxis, showBaseline, selectedMasterId])
 
   // Draggable Splitter Handler
   const handleDividerDragStart = (e: React.MouseEvent) => {
@@ -1929,101 +2101,134 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   // Full, un-sliced telemetry series data for uPlot (Zoom & Pan handled solely via uPlot scales for 60+ FPS performance)
   const chartSeriesData = useMemo(() => {
     if (mode === "fft" || mode === "defects") {
-      if (!fftData || fftData.frequencies.length === 0) return null
+      const primaryFft = fftData || fftDataZ || fftDataX || fftDataY
+      if (!primaryFft || primaryFft.frequencies.length === 0) return null
 
       const indices: number[] = []
-      for (let i = 0; i < fftData.frequencies.length; i++) {
-        const f = fftData.frequencies[i]
+      for (let i = 0; i < primaryFft.frequencies.length; i++) {
+        const f = primaryFft.frequencies[i]
         if (xScaleType === "log" && f <= 0) continue
         if (f > 10000) continue
         indices.push(i)
       }
 
       if (indices.length === 0) {
-        for (let i = 0; i < fftData.frequencies.length; i++) indices.push(i)
+        for (let i = 0; i < primaryFft.frequencies.length; i++) indices.push(i)
       }
 
-      const xVals = indices.map((i) => fftData.frequencies[i])
+      const xVals = indices.map((i) => primaryFft.frequencies[i])
 
       // Frequency bin resolution: delta_f = sample_rate / sample_count
-      const sr = fftData.sampling_rate_hz || 26666.666
-      const N = fftData.sample_count || (fftData.frequencies.length > 1 ? Math.round(sr / Math.max(0.01, Math.abs(fftData.frequencies[1] - fftData.frequencies[0]))) : 8192)
+      const sr = primaryFft.sampling_rate_hz || 26666.666
+      const N = primaryFft.sample_count || (primaryFft.frequencies.length > 1 ? Math.round(sr / Math.max(0.01, Math.abs(primaryFft.frequencies[1] - primaryFft.frequencies[0]))) : 8192)
       const deltaF = Math.max(0.001, sr / Math.max(16, N))
 
-      // Check whether source data is in acceleration (g) and needs real-time conversion to selectedUnit
-      const sourceUnit = (fftData.unit || "accel").toLowerCase()
-      const needsConversion = sourceUnit === "accel" && selectedUnit !== "accel"
+      // Multi-axis converter helper: transforms any source axis FFT into current unit/scale/PSD
+      const computeAxisMags = (sourceFft: FftPlotResponse | null): (number | null)[] => {
+        if (!sourceFft || !sourceFft.magnitudes || sourceFft.magnitudes.length === 0) {
+          return new Array(indices.length).fill(null)
+        }
+        const sourceUnit = (sourceFft.unit || "accel").toLowerCase()
+        const needsConversion = sourceUnit === "accel" && selectedUnit !== "accel"
 
-      const rawYVals = indices.map((i) => {
-        const f = fftData.frequencies[i] || 0
-        const mag = fftData.magnitudes[i] ?? 0
-        let convertedMag = mag
-        let rmsVal = mag / Math.SQRT2
+        const rawMags = indices.map((i) => {
+          const f = primaryFft.frequencies[i] || 0
+          const mag = sourceFft.magnitudes[i] ?? 0
+          let convertedMag = mag
+          let rmsVal = mag / Math.SQRT2
 
-        if (needsConversion) {
-          // 1 g = 9806.65 mm/s^2
-          const effectiveHp = selectedUnit === "disp"
-            ? (hpCutoffFreq === 0 ? 0.5 : Math.max(hpCutoffFreq, 5.0))
-            : Math.max(hpCutoffFreq, 0.5)
-          if (f < effectiveHp) {
-            convertedMag = 0
-            rmsVal = 0
-          } else {
-            const twoPiF = 2.0 * Math.PI * Math.max(f, 1.0)
-            if (selectedUnit === "vel") {
-              const vPeak = (mag * 9806.65) / twoPiF
-              const vRms = vPeak / Math.SQRT2
-              rmsVal = vRms
-              if (amplitudeScale === "peak") {
-                convertedMag = vPeak
-              } else if (amplitudeScale === "pk-pk") {
-                convertedMag = 2.0 * vPeak
-              } else {
-                convertedMag = vRms
-              }
-            } else if (selectedUnit === "disp") {
-              const dPeak = (mag * 9806.65 * 1000.0) / (twoPiF * twoPiF)
-              const dRms = dPeak / Math.SQRT2
-              rmsVal = dRms
-              if (amplitudeScale === "peak") {
-                convertedMag = dPeak
-              } else if (amplitudeScale === "rms") {
-                convertedMag = dRms
-              } else {
-                convertedMag = 2.0 * dPeak
-              }
-            }
-          }
-        } else if (selectedUnit === "accel") {
-          const effectiveHp = hpCutoffFreq > 0 ? hpCutoffFreq : 0
-          if (f < effectiveHp) {
-            convertedMag = 0
-            rmsVal = 0
-          } else {
-            rmsVal = mag / Math.SQRT2
-            if (amplitudeScale === "rms") {
-              convertedMag = rmsVal
-            } else if (amplitudeScale === "pk-pk") {
-              convertedMag = 2.0 * mag
+          if (needsConversion) {
+            // 1 g = 9806.65 mm/s^2
+            const effectiveHp = selectedUnit === "disp"
+              ? (hpCutoffFreq === 0 ? 5.0 : Math.max(hpCutoffFreq, 5.0))
+              : (hpCutoffFreq === 0 ? 2.0 : Math.max(hpCutoffFreq, 1.5))
+            if (f < effectiveHp) {
+              convertedMag = 0
+              rmsVal = 0
             } else {
-              convertedMag = mag
+              const twoPiF = 2.0 * Math.PI * Math.max(f, 1.0)
+              if (selectedUnit === "vel") {
+                const vPeak = (mag * 9806.65) / twoPiF
+                const vRms = vPeak / Math.SQRT2
+                rmsVal = vRms
+                if (amplitudeScale === "peak") {
+                  convertedMag = vPeak
+                } else if (amplitudeScale === "pk-pk") {
+                  convertedMag = 2.0 * vPeak
+                } else {
+                  convertedMag = vRms
+                }
+              } else if (selectedUnit === "disp") {
+                const dPeak = (mag * 9806.65 * 1000.0) / (twoPiF * twoPiF)
+                const dRms = dPeak / Math.SQRT2
+                rmsVal = dRms
+                if (amplitudeScale === "peak") {
+                  convertedMag = dPeak
+                } else if (amplitudeScale === "rms") {
+                  convertedMag = dRms
+                } else {
+                  convertedMag = 2.0 * dPeak
+                }
+              }
             }
+          } else if (selectedUnit === "accel") {
+            const effectiveHp = hpCutoffFreq > 0 ? hpCutoffFreq : 0
+            if (f < effectiveHp) {
+              convertedMag = 0
+              rmsVal = 0
+            } else {
+              rmsVal = mag / Math.SQRT2
+              if (amplitudeScale === "rms") {
+                convertedMag = rmsVal
+              } else if (amplitudeScale === "pk-pk") {
+                convertedMag = 2.0 * mag
+              } else {
+                convertedMag = mag
+              }
+            }
+          } else {
+            rmsVal = amplitudeScale === "peak" ? mag / Math.SQRT2 : (amplitudeScale === "pk-pk" ? mag / (2.0 * Math.SQRT2) : mag)
+            convertedMag = mag
           }
-        } else {
-          rmsVal = amplitudeScale === "peak" ? mag / Math.SQRT2 : (amplitudeScale === "pk-pk" ? mag / (2.0 * Math.SQRT2) : mag)
-          convertedMag = mag
-        }
 
-        if (spectrumType === "psd") {
-          return (rmsVal * rmsVal) / deltaF
-        }
-        return convertedMag
-      })
+          if (spectrumType === "psd") {
+            return (rmsVal * rmsVal) / deltaF
+          }
+          return convertedMag
+        })
 
-      const yVals = yScaleType === "log"
-        ? rawYVals.map((v) => (v != null && isFinite(v) && v > 0 ? v : null))
-        : rawYVals
-      const seriesArrays: (number | null)[][] = [xVals, yVals]
+        return yScaleType === "log"
+          ? rawMags.map((v) => (v != null && isFinite(v) && v > 0 ? v : null))
+          : rawMags
+      }
+
+      // Extract triaxial source FFT datasets with direct inspection of multi-axis payloads
+      const targetFftX: FftPlotResponse | null =
+        (fftDataX && fftDataX.magnitudes && fftDataX.magnitudes.length > 0)
+          ? fftDataX
+          : (fftData?.magnitudes_x && fftData.magnitudes_x.length > 0)
+            ? { ...fftData, axis: "x", magnitudes: fftData.magnitudes_x }
+            : (fftData?.axis?.toLowerCase() === "x" ? fftData : null)
+
+      const targetFftY: FftPlotResponse | null =
+        (fftDataY && fftDataY.magnitudes && fftDataY.magnitudes.length > 0)
+          ? fftDataY
+          : (fftData?.magnitudes_y && fftData.magnitudes_y.length > 0)
+            ? { ...fftData, axis: "y", magnitudes: fftData.magnitudes_y }
+            : (fftData?.axis?.toLowerCase() === "y" ? fftData : null)
+
+      const targetFftZ: FftPlotResponse | null =
+        (fftDataZ && fftDataZ.magnitudes && fftDataZ.magnitudes.length > 0)
+          ? fftDataZ
+          : (fftData?.magnitudes_z && fftData.magnitudes_z.length > 0)
+            ? { ...fftData, axis: "z", magnitudes: fftData.magnitudes_z }
+            : (fftData?.axis?.toLowerCase() === "z" ? fftData : (!fftDataX && !fftDataY ? fftData : null))
+
+      const yValsX = computeAxisMags(targetFftX)
+      const yValsY = computeAxisMags(targetFftY)
+      const yValsZ = computeAxisMags(targetFftZ)
+
+      const seriesArrays: (number | null)[][] = [xVals, yValsX, yValsY, yValsZ]
 
       // If baseline available, interpolate or match closest frequency & compute baseline PSD if active
       if (showBaseline && baseFftData && baseFftData.frequencies.length > 0) {
@@ -2096,8 +2301,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
             if (baseNeedsConversion) {
               const effectiveHp = selectedUnit === "disp"
-                ? (hpCutoffFreq === 0 ? 0.5 : Math.max(hpCutoffFreq, 5.0))
-                : Math.max(hpCutoffFreq, 0.5)
+                ? (hpCutoffFreq === 0 ? 5.0 : Math.max(hpCutoffFreq, 5.0))
+                : (hpCutoffFreq === 0 ? 2.0 : Math.max(hpCutoffFreq, 1.5))
               if (f < effectiveHp) {
                 bVal = 0
                 baseRmsVal = 0
@@ -2172,9 +2377,11 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         unitSuffix = amplitudeScale === "rms" ? "g RMS" : amplitudeScale === "pk-pk" ? "g pk-pk" : "g pk"
       }
 
+      const activeY = (selectedAxis === "x" ? yValsX : selectedAxis === "y" ? yValsY : yValsZ) || yValsZ || yValsX || yValsY
+
       return {
         x: xVals,
-        y: yVals,
+        y: activeY,
         series: seriesArrays,
         unitSuffix,
       }
@@ -2206,7 +2413,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         unitSuffix: "g",
       }
     }
-  }, [mode, fftData, baseFftData, timeData, baseTimeData, showBaseline, selectedUnit, yScaleType, xScaleType, spectrumType, amplitudeScale, hpCutoffFreq])
+  }, [mode, fftData, fftDataX, fftDataY, fftDataZ, baseFftData, timeData, baseTimeData, showBaseline, selectedUnit, yScaleType, xScaleType, spectrumType, amplitudeScale, hpCutoffFreq, selectedAxis])
 
   // Active Top Peaks for Dominant Peak Markers (Live Stream & Offline Checkpoint Mode)
   const activeTopPeaks = useMemo(() => {
@@ -2891,18 +3098,43 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             }
 
             const xVal = u.data[0][idx]
-            const yVal = u.data[1][idx]
-            const yBase = showBaseline && u.data[2] ? u.data[2][idx] : null
-
-            if (xVal == null || yVal == null) {
+            if (xVal == null) {
               tt.style.display = "none"
               if (dot) dot.style.display = "none"
               return
             }
 
+            const isFft = mode === "fft" || mode === "defects"
+            let ptY: number | null = null
+            let activeAxisColor = isDark ? THEME.accent : THEME.accentLight
+
+            if (isFft) {
+              const prefAxis = selectedAxisRef.current || "z"
+              const prefIdx = prefAxis === "x" ? 1 : prefAxis === "y" ? 2 : 3
+              const activeIdx = (prefIdx === 1 && selectedAxesRef.current.x)
+                ? 1
+                : (prefIdx === 2 && selectedAxesRef.current.y)
+                  ? 2
+                  : (prefIdx === 3 && selectedAxesRef.current.z)
+                    ? 3
+                    : selectedAxesRef.current.z ? 3 : selectedAxesRef.current.x ? 1 : selectedAxesRef.current.y ? 2 : 1
+
+              const activeAxisKey: AxisType = activeIdx === 1 ? "x" : activeIdx === 2 ? "y" : "z"
+              activeAxisColor = isDark ? AXIS_THEME[activeAxisKey].dark : AXIS_THEME[activeAxisKey].light
+
+              const activeVal = u.data[activeIdx] ? u.data[activeIdx][idx] : null
+              if (activeVal != null && isFinite(activeVal)) {
+                ptY = u.valToPos(activeVal, "y")
+              }
+            } else {
+              const yVal = u.data[1] ? u.data[1][idx] : null
+              if (yVal != null && isFinite(yVal)) {
+                ptY = u.valToPos(yVal, "y")
+              }
+            }
+
             // Exact curve point coordinates on u.over
             const ptX = u.valToPos(xVal, "x")
-            const ptY = u.valToPos(yVal, "y")
 
             if (ptX == null || !isFinite(ptX) || ptY == null || !isFinite(ptY)) {
               tt.style.display = "none"
@@ -2926,58 +3158,65 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             dot.style.display = "block"
             dot.style.left = `${Math.round(ptX)}px`
             dot.style.top = `${Math.round(ptY)}px`
+            dot.style.backgroundColor = activeAxisColor
 
-            const xLabel = mode === "fft" || mode === "defects" ? `${xVal.toFixed(1)} Hz` : `${xVal.toFixed(4)} s`
+            const formatVal = (v: number | null | undefined) => {
+              if (v == null || !isFinite(v)) return "—"
+              if (v >= 100) return v.toFixed(1)
+              if (v >= 1) return v.toFixed(3)
+              if (v >= 0.0001) return v.toFixed(4)
+              if (v > 0) return v.toExponential(2)
+              return "0"
+            }
+
+            const xLabel = isFft ? `${xVal.toFixed(1)} Hz` : `${xVal.toFixed(4)} s`
             const unit = spectrumTypeRef.current === "psd"
               ? (selectedUnit === "vel" ? "(mm/s)²/Hz" : selectedUnit === "disp" ? "µm²/Hz" : "g²/Hz")
               : (selectedUnit === "vel" ? "mm/s" : selectedUnit === "disp" ? "µm" : "g")
 
-            const yValFormatted =
-              yVal >= 100
-                ? yVal.toFixed(1)
-                : yVal >= 1
-                  ? yVal.toFixed(3)
-                  : yVal >= 0.0001
-                    ? yVal.toFixed(4)
-                    : yVal > 0
-                      ? yVal.toExponential(2)
-                      : "0"
+            let html = ""
+            if (isFft) {
+              const yX = u.data[1] ? u.data[1][idx] : null
+              const yY = u.data[2] ? u.data[2][idx] : null
+              const yZ = u.data[3] ? u.data[3][idx] : null
+              const yBase = showBaseline && u.data[4] ? u.data[4][idx] : null
 
-            let html = isDark ? `
-              <div class="flex items-center gap-1.5 leading-none">
-                <span class="text-neutral-300 font-medium">${xLabel}</span>
-                <span class="text-neutral-600">/</span>
-                <span class="text-sky-400 font-bold">${yValFormatted} <span class="text-[9px] font-normal text-neutral-400">${unit}</span></span>
-              </div>
-            ` : `
-              <div class="flex items-center gap-1.5 leading-none">
-                <span class="text-slate-600 font-medium">${xLabel}</span>
-                <span class="text-slate-400">/</span>
-                <span class="text-sky-600 font-bold">${yValFormatted} <span class="text-[9px] font-normal text-slate-500">${unit}</span></span>
-              </div>
-            `
+              const xColor = isDark ? AXIS_THEME.x.dark : AXIS_THEME.x.light
+              const yColor = isDark ? AXIS_THEME.y.dark : AXIS_THEME.y.light
+              const zColor = isDark ? AXIS_THEME.z.dark : AXIS_THEME.z.light
 
-            if (yBase != null) {
-              const diffPct = yBase !== 0 ? (((yVal - yBase) / yBase) * 100).toFixed(1) : "—"
-              const diffNum = Number(diffPct)
-              const diffColor = diffNum > 20 ? "text-rose-500" : diffNum < -20 ? "text-emerald-500" : (isDark ? "text-neutral-400" : "text-slate-500")
-              const borderClass = isDark ? "border-neutral-800" : "border-slate-200"
-              const baseColor = isDark ? "text-rose-400/90" : "text-rose-600"
-              const yBaseFormatted =
-                yBase >= 100
-                  ? yBase.toFixed(1)
-                  : yBase >= 1
-                    ? yBase.toFixed(3)
-                    : yBase >= 0.0001
-                      ? yBase.toFixed(4)
-                      : yBase > 0
-                        ? yBase.toExponential(2)
-                        : "0"
-              html += `
-                <div class="flex items-center justify-between gap-2 pt-0.5 mt-0.5 border-t ${borderClass} text-[9.5px] font-mono leading-none">
-                  <span class="${baseColor}">Base: ${yBaseFormatted}</span>
-                  <span class="${diffColor} font-semibold">${diffNum > 0 ? `+${diffPct}` : diffPct}%</span>
+              html = `
+                <div class="flex flex-col gap-1 leading-tight">
+                  <div class="flex items-center justify-between gap-2 border-b ${isDark ? "border-neutral-800" : "border-slate-200"} pb-0.5">
+                    <span class="${isDark ? "text-neutral-300" : "text-slate-600"} font-medium">${xLabel}</span>
+                    <span class="text-[9px] ${isDark ? "text-neutral-500" : "text-slate-400"}">${unit}</span>
+                  </div>
+                  <div class="flex items-center gap-2 pt-0.5 font-mono text-[10px]">
+                    ${selectedAxesRef.current.x ? `<span style="color: ${xColor}; font-weight: 600;">X: ${formatVal(yX)}</span>` : ""}
+                    ${selectedAxesRef.current.y ? `<span style="color: ${yColor}; font-weight: 600;">Y: ${formatVal(yY)}</span>` : ""}
+                    ${selectedAxesRef.current.z ? `<span style="color: ${zColor}; font-weight: 600;">Z: ${formatVal(yZ)}</span>` : ""}
+                  </div>
+                  ${yBase != null ? `
+                    <div class="pt-0.5 border-t ${isDark ? "border-neutral-800" : "border-slate-200"} text-[9.5px] ${isDark ? "text-rose-400/90" : "text-rose-600"}">
+                      Base: ${formatVal(yBase)}
+                    </div>
+                  ` : ""}
                 </div>
+              `
+            } else {
+              const yVal = u.data[1] ? u.data[1][idx] : null
+              const yBase = showBaseline && u.data[2] ? u.data[2][idx] : null
+              html = `
+                <div class="flex items-center gap-1.5 leading-none">
+                  <span class="${isDark ? "text-neutral-300" : "text-slate-600"} font-medium">${xLabel}</span>
+                  <span class="${isDark ? "text-neutral-600" : "text-slate-400"}">/</span>
+                  <span class="text-sky-500 font-bold">${formatVal(yVal)} <span class="text-[9px] font-normal text-muted-foreground">${unit}</span></span>
+                </div>
+                ${yBase != null ? `
+                  <div class="flex items-center justify-between gap-2 pt-0.5 mt-0.5 border-t ${isDark ? "border-neutral-800" : "border-slate-200"} text-[9.5px]">
+                    <span class="${isDark ? "text-rose-400/90" : "text-rose-600"}">Base: ${formatVal(yBase)}</span>
+                  </div>
+                ` : ""}
               `
             }
 
@@ -3469,29 +3708,30 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             let curYMax = max
             let curYMin = min
 
-            if (!isFinite(curYMax) || !isFinite(curYMin) || curYMax <= 0 || (yScaleType === "log" && curYMin <= 0)) {
-              const ySeries = u.data[1] as (number | null)[] | undefined
-              if (ySeries && ySeries.length > 0) {
-                curYMax = -Infinity
-                curYMin = Infinity
-                for (let i = 0; i < ySeries.length; i++) {
-                  const val = ySeries[i]
-                  if (val != null && isFinite(val) && val > 0) {
-                    if (val > curYMax) curYMax = val
-                    if (val < curYMin) curYMin = val
-                  }
-                }
-              }
+            const isFftMode = mode === "fft" || mode === "defects"
+            const visibleSeriesIndices: number[] = []
+            if (isFftMode) {
+              if (selectedAxesRef.current.x) visibleSeriesIndices.push(1)
+              if (selectedAxesRef.current.y) visibleSeriesIndices.push(2)
+              if (selectedAxesRef.current.z) visibleSeriesIndices.push(3)
+              if (showBaseline) visibleSeriesIndices.push(4)
+            } else {
+              visibleSeriesIndices.push(1)
+              if (showBaseline) visibleSeriesIndices.push(2)
             }
 
-            if (showBaseline && u.data[2]) {
-              const baseSeries = u.data[2] as (number | null)[] | undefined
-              if (baseSeries && baseSeries.length > 0) {
-                for (let i = 0; i < baseSeries.length; i++) {
-                  const val = baseSeries[i]
-                  if (val != null && isFinite(val) && val > 0) {
-                    if (val > curYMax) curYMax = val
-                    if (val < curYMin) curYMin = val
+            if (!isFinite(curYMax) || !isFinite(curYMin) || curYMax <= 0 || (yScaleType === "log" && curYMin <= 0)) {
+              curYMax = -Infinity
+              curYMin = Infinity
+              for (const sIdx of visibleSeriesIndices) {
+                const sSeries = u.data[sIdx] as (number | null)[] | undefined
+                if (sSeries && sSeries.length > 0) {
+                  for (let i = 0; i < sSeries.length; i++) {
+                    const val = sSeries[i]
+                    if (val != null && isFinite(val) && val > 0) {
+                      if (val > curYMax) curYMax = val
+                      if (val < curYMin) curYMin = val
+                    }
                   }
                 }
               }
@@ -3523,17 +3763,46 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         },
       },
       plugins: [tooltipPlugin(), annotationsPlugin()],
-      series: [
-        {}, // X axis series
+      series: (mode === "fft" || mode === "defects") ? [
+        {}, // X axis (frequencies)
         {
-          label: mode === "fft" || mode === "defects" ? (spectrumType === "psd" ? "Current PSD" : "Current Spectrum") : "Waveform",
-          stroke: isDark ? THEME.accent : THEME.accentLight,
+          label: "X-Axis",
+          stroke: isDark ? AXIS_THEME.x.dark : AXIS_THEME.x.light,
           width: 0.85,
+          show: selectedAxes.x,
+        },
+        {
+          label: "Y-Axis",
+          stroke: isDark ? AXIS_THEME.y.dark : AXIS_THEME.y.light,
+          width: 0.85,
+          show: selectedAxes.y,
+        },
+        {
+          label: "Z-Axis",
+          stroke: isDark ? AXIS_THEME.z.dark : AXIS_THEME.z.light,
+          width: 0.85,
+          show: selectedAxes.z,
         },
         ...(showBaseline
           ? [
             {
               label: spectrumType === "psd" ? "Baseline PSD" : "Baseline Reference",
+              stroke: THEME.baseline,
+              width: 0.6,
+            },
+          ]
+          : []),
+      ] : [
+        {}, // X axis (time)
+        {
+          label: `${selectedAxis.toUpperCase()} Waveform`,
+          stroke: isDark ? (AXIS_THEME[selectedAxis]?.dark || THEME.accent) : (AXIS_THEME[selectedAxis]?.light || THEME.accentLight),
+          width: 0.85,
+        },
+        ...(showBaseline
+          ? [
+            {
+              label: "Baseline Waveform",
               stroke: THEME.baseline,
               width: 0.6,
             },
@@ -3600,28 +3869,41 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.22)", width: 1, size: 4 },
           gap: 8,
           size: 68,
-          values: (_u: uPlot, ticks: number[]) => ticks.map((t) => {
-            if (t == null || !isFinite(t)) return ""
-            if (mode === "fft" || mode === "defects") {
-              if (t < 0) return ""
-              if (t === 0) return "0"
-              if (spectrumTypeRef.current === "psd" || yScaleType === "log") {
-                if (t >= 100) return `${Math.round(t)}`
-                if (t >= 1) return `${t.toFixed(t % 1 === 0 ? 0 : 2)}`
-                if (t >= 0.01) return `${t.toFixed(t < 0.1 ? 3 : 2)}`
-                if (t >= 0.001) return `${t.toFixed(3)}`
-                if (t >= 0.0001) return `${t.toFixed(4)}`
-                return t.toExponential(1)
-              }
-              if (t >= 100) return `${Math.round(t)}`
-              if (t >= 1) return `${t.toFixed(t % 1 === 0 ? 0 : 2)}`
-              if (t >= 0.01) return `${t.toFixed(2)}`
-              if (t >= 0.001) return `${t.toFixed(3)}`
-              if (t >= 0.0001) return `${t.toFixed(4)}`
-              return `${t.toFixed(5)}`
+          values: (_u: uPlot, ticks: number[]) => {
+            if (!ticks || ticks.length === 0) return []
+            let minDiff = Infinity
+            for (let i = 1; i < ticks.length; i++) {
+              const diff = Math.abs(ticks[i] - ticks[i - 1])
+              if (diff > 1e-9 && diff < minDiff) minDiff = diff
             }
-            return t < 0.01 && t > -0.01 && t !== 0 ? t.toExponential(1) : t.toFixed(3)
-          }),
+            let precision = 2
+            if (minDiff < 0.0001) precision = 5
+            else if (minDiff < 0.001) precision = 4
+            else if (minDiff < 0.01) precision = 3
+            else if (minDiff < 0.1) precision = 2
+            else if (minDiff < 1) precision = 1
+            else precision = 0
+
+            return ticks.map((t) => {
+              if (t == null || !isFinite(t)) return ""
+              if (mode === "fft" || mode === "defects") {
+                if (t < 0) return ""
+                if (t === 0) return "0"
+                if (spectrumTypeRef.current === "psd" || yScaleType === "log") {
+                  if (t >= 100) return `${Math.round(t)}`
+                  if (t >= 1) return `${t.toFixed(t % 1 === 0 ? 0 : 2)}`
+                  if (t < 0.0001) return t.toExponential(1)
+                  return t.toFixed(precision)
+                }
+                if (t >= 1000) return `${(t / 1000).toFixed(1)}k`
+                if (t >= 100) return `${Math.round(t)}`
+                if (t >= 1 && precision === 0) return `${Math.round(t)}`
+                if (Math.abs(t) < 0.0001 && t !== 0) return t.toExponential(1)
+                return t.toFixed(precision)
+              }
+              return t < 0.01 && t > -0.01 && t !== 0 ? t.toExponential(1) : t.toFixed(precision)
+            })
+          },
         },
       ],
       legend: { show: false },
@@ -3632,10 +3914,18 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
     let initData = (chartSeriesData?.series && chartSeriesData.series.length > 0)
       ? chartSeriesData.series
-      : showBaseline ? [[], [], []] : [[], []]
+      : (mode === "fft" || mode === "defects")
+        ? (showBaseline ? [[], [], [], [], []] : [[], [], [], []])
+        : (showBaseline ? [[], [], []] : [[], []])
 
-    if (showBaseline && initData.length === 2) {
-      initData = [initData[0], initData[1], new Array(initData[0]?.length || 0).fill(null)]
+    if (mode === "fft" || mode === "defects") {
+      if (showBaseline && initData.length === 4) {
+        initData = [...initData, new Array(initData[0]?.length || 0).fill(null)]
+      }
+    } else {
+      if (showBaseline && initData.length === 2) {
+        initData = [...initData, new Array(initData[0]?.length || 0).fill(null)]
+      }
     }
 
     if (chartContainerRef.current) {
@@ -3712,8 +4002,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     }
 
     let sData = chartSeriesData.series
-    if (showBaseline && sData.length === 2) {
-      sData = [sData[0], sData[1], new Array(sData[0]?.length || 0).fill(null)]
+    if (mode === "fft" || mode === "defects") {
+      if (showBaseline && sData.length === 4) {
+        sData = [...sData, new Array(sData[0]?.length || 0).fill(null)]
+      }
+    } else {
+      if (showBaseline && sData.length === 2) {
+        sData = [...sData, new Array(sData[0]?.length || 0).fill(null)]
+      }
     }
 
     u.setData(sData as any, false)
@@ -4313,8 +4609,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       series: [
         {}, // X axis
         {
-          label: "Waveform Accel",
-          stroke: isDark ? THEME.accent : THEME.accentLight,
+          label: `${selectedAxis.toUpperCase()} Waveform`,
+          stroke: isDark ? (AXIS_THEME[selectedAxis]?.dark || THEME.accent) : (AXIS_THEME[selectedAxis]?.light || THEME.accentLight),
           width: 0.85,
         },
         ...(showBaseline
@@ -6627,25 +6923,45 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
                   <div className="h-3.5 w-px bg-border/60 shrink-0" />
 
-                  {/* Tri-Axial Selector */}
+                  {/* Tri-Axial Channel Selector (Minimal & Compact) */}
                   <div className="flex items-center gap-1 shrink-0">
-                    <span className="text-[10px] font-sans font-medium uppercase text-muted-foreground mr-0.5">
-                      Axis:
+                    <span className="text-[9px] font-sans font-medium uppercase text-muted-foreground/80 mr-0.5">
+                      {mode === "timedomain" ? "Axis:" : "Axes:"}
                     </span>
-                    <div className="flex items-center bg-muted/20 p-0.5 rounded border border-border/60 text-[11px]">
-                      {(["x", "y", "z"] as AxisType[]).map((ax) => (
-                        <button
-                          key={ax}
-                          type="button"
-                          onClick={() => handleChangeLiveAxis(ax)}
-                          className={`w-5 h-5 rounded font-sans font-bold uppercase transition-all cursor-pointer flex items-center justify-center border ${selectedAxis === ax
-                            ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
-                            : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40 font-medium"
+                    <div className="flex items-center bg-muted/20 p-0.5 rounded border border-border/50 text-[10px] gap-0.5">
+                      {(["x", "y", "z"] as AxisType[]).map((ax) => {
+                        const isChecked = mode === "timedomain" ? selectedTimeAxis === ax : selectedAxes[ax]
+                        const theme = AXIS_THEME[ax]
+                        const color = isDark ? theme.dark : theme.light
+                        const bgActive = isDark ? theme.bgDark : theme.bgLight
+                        const borderActive = isDark ? theme.borderDark : theme.borderLight
+                        return (
+                          <button
+                            key={ax}
+                            type="button"
+                            onClick={() => (mode === "timedomain" ? handleToggleTimeAxis(ax) : handleToggleFftAxis(ax))}
+                            className={`h-[18px] px-1.5 rounded text-[10px] font-mono font-bold transition-all cursor-pointer flex items-center gap-1 border select-none ${
+                              isChecked
+                                ? "shadow-xs"
+                                : "border-transparent text-muted-foreground/50 hover:text-muted-foreground hover:bg-card/30"
                             }`}
-                        >
-                          {ax}
-                        </button>
-                      ))}
+                            style={isChecked ? { backgroundColor: bgActive, borderColor: borderActive, color } : undefined}
+                            title={
+                              mode === "timedomain"
+                                ? `Switch to ${ax.toUpperCase()} axis waveform`
+                                : `Toggle ${ax.toUpperCase()} axis spectrum (${isChecked ? "Active" : "Disabled"})`
+                            }
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full transition-all shrink-0 ${
+                                isChecked ? "" : "border border-muted-foreground/40 bg-transparent"
+                              }`}
+                              style={isChecked ? { backgroundColor: color, boxShadow: `0 0 3px ${color}99` } : undefined}
+                            />
+                            <span className="leading-none uppercase">{ax}</span>
+                          </button>
+                        )
+                      })}
                     </div>
                   </div>
 
@@ -6886,6 +7202,41 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 {/* Always-Mounted Canvas Container */}
                 <div ref={chartContainerRef} className="absolute inset-0 w-full h-full" />
 
+                {/* Channel Badges HUD Overlay (Spectrum & Time Domain) */}
+                <div className="absolute top-2.5 right-3 z-10 flex items-center gap-2 px-2.5 py-1 rounded-md bg-card/85 backdrop-blur-md border border-border/70 shadow-xs text-[10.5px] font-mono select-none">
+                  {(["x", "y", "z"] as AxisType[]).map((ax) => {
+                    const isChecked = mode === "timedomain" ? selectedTimeAxis === ax : selectedAxes[ax]
+                    const theme = AXIS_THEME[ax]
+                    const color = isDark ? theme.dark : theme.light
+                    return (
+                      <button
+                        key={ax}
+                        type="button"
+                        onClick={() => (mode === "timedomain" ? handleToggleTimeAxis(ax) : handleToggleFftAxis(ax))}
+                        className={`flex items-center gap-1.5 transition-opacity cursor-pointer ${
+                          isChecked ? "opacity-100" : "opacity-35 hover:opacity-75"
+                        }`}
+                        title={
+                          mode === "timedomain"
+                            ? `Switch to ${ax.toUpperCase()} axis waveform`
+                            : `Toggle ${ax.toUpperCase()} axis spectrum`
+                        }
+                      >
+                        <span className="w-2.5 h-0.75 rounded-full" style={{ backgroundColor: isChecked ? color : "#71717a" }} />
+                        <span className="font-bold uppercase leading-none" style={{ color: isChecked ? color : undefined }}>
+                          {ax}
+                        </span>
+                      </button>
+                    )
+                  })}
+                  {showBaseline && (
+                    <span className="flex items-center gap-1.5 border-l border-border/60 pl-2 text-muted-foreground text-[10px]">
+                      <span className="w-2.5 h-0.75 rounded-full bg-rose-500/60" />
+                      <span>Base</span>
+                    </span>
+                  )}
+                </div>
+
                 {/* Non-Disruptive Top Gradient Loading Indicator (Zero Screen Flashing/Glitching) */}
                 {loading && (
                   <div className="absolute top-0 left-0 right-0 h-[2px] z-20 overflow-hidden bg-sky-500/10 pointer-events-none">
@@ -6933,7 +7284,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     <Activity className="h-6 w-6 opacity-30 text-sky-500" />
                     <span className="text-xs font-bold text-foreground">No Telemetry Buffers</span>
                     <p className="text-[10px] text-muted-foreground">
-                      No waveform chunk recorded for Checkpoint #{activeCheckpointId} on {selectedAxis.toUpperCase()} axis.
+                      No waveform chunk recorded for Checkpoint #{activeCheckpointId} on {(mode === "timedomain" ? selectedTimeAxis : selectedAxis).toUpperCase()} axis.
                     </p>
                   </div>
                 )}
@@ -6967,6 +7318,44 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     <span className="font-bold text-[10px] uppercase tracking-wider text-foreground font-sans shrink-0">
                       Time Series Waveform
                     </span>
+
+                    {/* Dedicated Independent Time Series Axis Selector */}
+                    <div className="flex items-center gap-1 shrink-0 ml-1">
+                      <span className="text-[9px] font-sans font-medium uppercase text-muted-foreground/80 mr-0.5">
+                        Axis:
+                      </span>
+                      <div className="flex items-center bg-muted/20 p-0.5 rounded border border-border/50 text-[10px] gap-0.5">
+                        {(["x", "y", "z"] as AxisType[]).map((ax) => {
+                          const isChecked = selectedTimeAxis === ax
+                          const theme = AXIS_THEME[ax]
+                          const color = isDark ? theme.dark : theme.light
+                          const bgActive = isDark ? theme.bgDark : theme.bgLight
+                          const borderActive = isDark ? theme.borderDark : theme.borderLight
+                          return (
+                            <button
+                              key={ax}
+                              type="button"
+                              onClick={() => handleToggleTimeAxis(ax)}
+                              className={`h-[18px] px-1.5 rounded text-[10px] font-mono font-bold transition-all cursor-pointer flex items-center gap-1 border select-none ${
+                                isChecked
+                                  ? "shadow-xs"
+                                  : "border-transparent text-muted-foreground/50 hover:text-muted-foreground hover:bg-card/30"
+                              }`}
+                              style={isChecked ? { backgroundColor: bgActive, borderColor: borderActive, color } : undefined}
+                              title={`Switch Time Series to ${ax.toUpperCase()} axis waveform`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full transition-all shrink-0 ${
+                                  isChecked ? "" : "border border-muted-foreground/40 bg-transparent"
+                                }`}
+                                style={isChecked ? { backgroundColor: color, boxShadow: `0 0 3px ${color}99` } : undefined}
+                              />
+                              <span className="leading-none uppercase">{ax}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
                   </div>
 
                   {timeData && (
@@ -7005,6 +7394,37 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   {/* Always-Mounted Canvas Container */}
                   <div ref={timeChartContainerRef} className="absolute inset-0 w-full h-full" />
 
+                  {/* Channel Badges HUD Overlay for Time Series */}
+                  <div className="absolute top-2.5 right-3 z-10 flex items-center gap-2 px-2.5 py-1 rounded-md bg-card/85 backdrop-blur-md border border-border/70 shadow-xs text-[10.5px] font-mono select-none">
+                    {(["x", "y", "z"] as AxisType[]).map((ax) => {
+                      const isChecked = selectedTimeAxis === ax
+                      const theme = AXIS_THEME[ax]
+                      const color = isDark ? theme.dark : theme.light
+                      return (
+                        <button
+                          key={ax}
+                          type="button"
+                          onClick={() => handleToggleTimeAxis(ax)}
+                          className={`flex items-center gap-1.5 transition-opacity cursor-pointer ${
+                            isChecked ? "opacity-100" : "opacity-35 hover:opacity-75"
+                          }`}
+                          title={`Switch Time Series to ${ax.toUpperCase()} axis`}
+                        >
+                          <span className="w-2.5 h-0.75 rounded-full" style={{ backgroundColor: isChecked ? color : "#71717a" }} />
+                          <span className="font-bold uppercase leading-none" style={{ color: isChecked ? color : undefined }}>
+                            {ax}
+                          </span>
+                        </button>
+                      )
+                    })}
+                    {showBaseline && (
+                      <span className="flex items-center gap-1.5 border-l border-border/60 pl-2 text-muted-foreground text-[10px]">
+                        <span className="w-2.5 h-0.75 rounded-full bg-rose-500/60" />
+                        <span>Base</span>
+                      </span>
+                    )}
+                  </div>
+
                   {/* Non-Disruptive Top Loading Indicator */}
                   {(loading || timeZoomLoading) && (
                     <div className="absolute top-0 left-0 right-0 h-[2px] z-20 overflow-hidden bg-sky-500/10 pointer-events-none">
@@ -7024,7 +7444,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       <Activity className="h-6 w-6 opacity-30 text-sky-500" />
                       <span className="text-xs font-bold text-foreground">No Time Series Buffers</span>
                       <p className="text-[10px] text-muted-foreground">
-                        No waveform chunk recorded for Checkpoint #{activeCheckpointId} on {selectedAxis.toUpperCase()} axis.
+                        No waveform chunk recorded for Checkpoint #{activeCheckpointId} on {selectedTimeAxis.toUpperCase()} axis.
                       </p>
                     </div>
                   )}

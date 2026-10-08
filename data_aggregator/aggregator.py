@@ -51,6 +51,10 @@ DEFAULT_SENSITIVITY = 0.000122  # ±4g
 SAMPLING_RATE = 26666.666
 
 # UDP packet layouts:
+# 3-Axis Simultaneous Format: uint32 seq, 600 int16 samples (200 triplets X,Y,Z), uint16 full_scale_g, uint64 timestamp_us, uint8 axis ('A' = 65) = 1215 bytes
+PACKET_STRUCT_1215 = struct.Struct("<I600hHQB")
+PACKET_SIZE_1215 = struct.calcsize("<I600hHQB")
+
 # Standard WVM node format: uint32 seq, 1024 int16 samples, uint16 count/scale, uint64 timestamp_us, uint8 axis = 2063 bytes
 PACKET_STRUCT_2063 = struct.Struct("<I1024hHQB")
 PACKET_SIZE_2063 = struct.calcsize("<I1024hHQB")
@@ -99,17 +103,29 @@ class UDPStreamIngester:
         self.time_offset_us: Optional[int] = None
         self.last_packet_time = time.time()
         
-        # 1-second rolling accumulation buffer (~26,624 samples)
+        # Mode detection (True when receiving 1,215-byte 3-axis packets)
+        self.is_3axis: bool = False
+
+        # Legacy 1-channel rolling accumulation buffer (~26,624 samples)
         self.second_raw_int16 = []
         self.second_start_time: Optional[datetime] = None
-        # Entire-burst accumulation buffer for whole-sample metric calculation
         self.session_samples: List[int] = []
+
+        # 3-channel simultaneous rolling accumulation buffers (~26,600 samples per axis)
+        self.second_raw_x: List[int] = []
+        self.second_raw_y: List[int] = []
+        self.second_raw_z: List[int] = []
+        self.second_start_time_3ch: Optional[datetime] = None
+        self.session_samples_x: List[int] = []
+        self.session_samples_y: List[int] = []
+        self.session_samples_z: List[int] = []
+
         self.conn = None
 
         # Sequence tracking, UDP packet reordering & gap preservation
         self.expected_seq: Optional[int] = None
         self.reorder_buffer: Dict[int, tuple] = {}
-        self.MAX_REORDER_BUF = 16
+        self.MAX_REORDER_BUF = 256  # 256 packets (~1.9s jitter window for 133 pkts/s)
         self.last_seqs = deque(maxlen=5)
         self.seq_check_bypassed = False
         self.last_hw_ts_us: Optional[int] = None
@@ -220,7 +236,8 @@ class UDPStreamIngester:
                 pass
         if self.thread:
             self.thread.join(timeout=2.0)
-        logger.info(f"[{self.device_name}] Ingestion stopped. Captured {len(self.session_samples)} samples across {self.chunks_flushed} waveform chunks.")
+        captured = len(self.session_samples_x) if self.is_3axis else len(self.session_samples)
+        logger.info(f"[{self.device_name}] Ingestion stopped. Captured {captured} samples across {self.chunks_flushed} waveform chunks.")
 
     def _flush_second_block(self, raw_int16_list: List[int], start_dt: datetime, axis: str, sensitivity: float):
         if not raw_int16_list:
@@ -238,10 +255,32 @@ class UDPStreamIngester:
                 compression, raw_bytes
             ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         """
-        params = (
+        chunk_params = (
             self.checkpoint_id, axis, start_dt,
             SAMPLING_RATE, len(raw_array), sensitivity,
             'zlib', psycopg2.Binary(compressed_bytes)
+        )
+
+        # Compute 1-second trend metrics
+        samples_g = raw_array.astype(np.float64) * sensitivity
+        metrics = compute_time_domain_metrics(samples_g, SAMPLING_RATE)
+
+        sql_trend = """
+            INSERT INTO trend_metric (
+                checkpoint_id, timestamp, axis,
+                accel_rms, accel_peak, accel_p2p, crest_factor, kurtosis,
+                velocity_rms, iso_zone
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """
+        trend_params = (
+            self.checkpoint_id, start_dt, axis,
+            float(metrics.get("accel_rms", 0.0) or 0.0),
+            float(metrics.get("accel_peak", 0.0) or 0.0),
+            float(metrics.get("accel_p2p", 0.0) or 0.0),
+            float(metrics.get("crest_factor", 0.0) or 0.0),
+            float(metrics.get("kurtosis", 0.0) or 0.0),
+            float(metrics.get("velocity_rms", 0.0) or 0.0),
+            str(metrics.get("iso_zone", "A"))
         )
 
         max_flush_retries = 3
@@ -262,7 +301,11 @@ class UDPStreamIngester:
 
             try:
                 with self.conn.cursor() as cur:
-                    cur.execute(sql_chunk, params)
+                    cur.execute(sql_chunk, chunk_params)
+                    try:
+                        cur.execute(sql_trend, trend_params)
+                    except Exception as te:
+                        logger.debug(f"[{self.device_name}] Trend metric insert note: {te}")
                 self.conn.commit()
                 self.chunks_flushed += 1
                 flushed = True
@@ -281,14 +324,12 @@ class UDPStreamIngester:
         if not flushed:
             logger.critical(
                 f"[{self.device_name}] DROPPED waveform chunk for Checkpoint #{self.checkpoint_id} "
-                f"({len(raw_array)} pts) after {max_flush_retries} attempts!"
+                f"({len(raw_array)} pts, Axis {axis}) after {max_flush_retries} attempts!"
             )
             return
 
         if self.broadcast_callback:
             try:
-                samples_g = raw_array * sensitivity
-                metrics = compute_time_domain_metrics(samples_g, SAMPLING_RATE)
                 self.broadcast_callback(self.device_name, {
                     "checkpoint_id": self.checkpoint_id,
                     "timestamp": start_dt.isoformat(),
@@ -303,7 +344,7 @@ class UDPStreamIngester:
         # Pre-acquire healthy connection at the start of ingestion
         self.conn = self._acquire_healthy_connection()
 
-        def _append_packet(samples_to_add: List[int], ts_us: int):
+        def _append_packet_1ch(samples_to_add: List[int], ts_us: int):
             if self.time_offset_us is None:
                 host_now_us = int(time.time() * 1000000.0)
                 self.time_offset_us = host_now_us - ts_us
@@ -327,6 +368,58 @@ class UDPStreamIngester:
 
                 self._flush_second_block(block_data, block_start, self.axis or 'Z', self.sensitivity)
 
+        def _append_packet_3ch(triplets_to_add: np.ndarray, ts_us: int):
+            # triplets_to_add has shape (200, 3) int16
+            if self.time_offset_us is None:
+                host_now_us = int(time.time() * 1000000.0)
+                self.time_offset_us = host_now_us - ts_us
+
+            packet_dt = datetime.fromtimestamp((self.time_offset_us + ts_us) / 1000000.0)
+            if self.second_start_time_3ch is None:
+                self.second_start_time_3ch = packet_dt
+
+            x_batch = triplets_to_add[:, 0].tolist()
+            y_batch = triplets_to_add[:, 1].tolist()
+            z_batch = triplets_to_add[:, 2].tolist()
+
+            self.second_raw_x.extend(x_batch)
+            self.second_raw_y.extend(y_batch)
+            self.second_raw_z.extend(z_batch)
+
+            self.session_samples_x.extend(x_batch)
+            self.session_samples_y.extend(y_batch)
+            self.session_samples_z.extend(z_batch)
+            # Maintain session_samples count for backward compatibility
+            self.session_samples.extend(z_batch)
+
+            # Block size: 133 packets * 200 samples = 26,600 samples (~0.9975 s at 26,666.67 Hz)
+            BLOCK_SIZE = 26600
+            while len(self.second_raw_x) >= BLOCK_SIZE:
+                bx = self.second_raw_x[:BLOCK_SIZE]
+                by = self.second_raw_y[:BLOCK_SIZE]
+                bz = self.second_raw_z[:BLOCK_SIZE]
+
+                self.second_raw_x = self.second_raw_x[BLOCK_SIZE:]
+                self.second_raw_y = self.second_raw_y[BLOCK_SIZE:]
+                self.second_raw_z = self.second_raw_z[BLOCK_SIZE:]
+
+                block_start = self.second_start_time_3ch
+
+                if self.second_raw_x:
+                    self.second_start_time_3ch = block_start + timedelta(seconds=(BLOCK_SIZE / SAMPLING_RATE))
+                else:
+                    self.second_start_time_3ch = None
+
+                self._flush_second_block(bx, block_start, 'X', self.sensitivity)
+                self._flush_second_block(by, block_start, 'Y', self.sensitivity)
+                self._flush_second_block(bz, block_start, 'Z', self.sensitivity)
+
+        def _dispatch_packet(pkt_payload: Any, ts_us: int, is_3ch: bool):
+            if is_3ch:
+                _append_packet_3ch(pkt_payload, ts_us)
+            else:
+                _append_packet_1ch(pkt_payload, ts_us)
+
         try:
             while not self.stop_event.is_set():
                 try:
@@ -337,10 +430,15 @@ class UDPStreamIngester:
                     break
 
                 n_bytes = len(data)
-                if n_bytes == PACKET_SIZE_2063:
+                if n_bytes == PACKET_SIZE_1215:
+                    unpacked = PACKET_STRUCT_1215.unpack(data)
+                    is_packet_3ch = True
+                elif n_bytes == PACKET_SIZE_2063:
                     unpacked = PACKET_STRUCT_2063.unpack(data)
+                    is_packet_3ch = False
                 elif n_bytes == PACKET_SIZE_2060:
                     unpacked = PACKET_STRUCT_2060.unpack(data)
+                    is_packet_3ch = False
                 else:
                     continue
 
@@ -348,25 +446,37 @@ class UDPStreamIngester:
 
                 try:
                     seq = unpacked[0]
-                    raw_samples = list(unpacked[1:1025])
-                    fs_raw = unpacked[1025]
-                    timestamp_us = unpacked[1026]
-                    axis_raw = unpacked[1027]
-
-                    axis_char = chr(axis_raw) if axis_raw in (ord('X'), ord('Y'), ord('Z')) else 'Z'
-                    self.axis = axis_char
+                    if is_packet_3ch:
+                        self.is_3axis = True
+                        pkt_payload = np.array(unpacked[1:601], dtype=np.int16).reshape(-1, 3)
+                        fs_raw = unpacked[601]
+                        timestamp_us = unpacked[602]
+                        axis_raw = unpacked[603]  # 'A' = 65
+                        self.axis = "3-Axis"
+                        expected_delta_us = 7490
+                        delta_threshold_us = 25000
+                    else:
+                        self.is_3axis = False
+                        pkt_payload = list(unpacked[1:1025])
+                        fs_raw = unpacked[1025]
+                        timestamp_us = unpacked[1026]
+                        axis_raw = unpacked[1027]
+                        axis_char = chr(axis_raw) if axis_raw in (ord('X'), ord('Y'), ord('Z')) else 'Z'
+                        self.axis = axis_char
+                        expected_delta_us = 38400
+                        delta_threshold_us = 55000
 
                     fs_val = str(fs_raw)
                     if fs_val in FS_RANGES:
                         self.current_fs = fs_val
                         self.sensitivity = FS_RANGES[fs_val]
 
-                    # Hardware timestamp delta check (~38400 us for 1024 samples at 26666.67 Hz)
+                    # Hardware timestamp delta check
                     if self.last_hw_ts_us is not None:
                         hw_delta_us = timestamp_us - self.last_hw_ts_us
-                        if hw_delta_us > 55000:
+                        if hw_delta_us > delta_threshold_us:
                             logger.warning(
-                                f"[{self.device_name}] Hardware timer gap detected: {hw_delta_us} us (expected ~38400 us)"
+                                f"[{self.device_name}] Hardware timer gap detected: {hw_delta_us} us (expected ~{expected_delta_us} us)"
                             )
                     self.last_hw_ts_us = timestamp_us
 
@@ -378,7 +488,7 @@ class UDPStreamIngester:
                             logger.info(f"[{self.device_name}] Constant sequence number ({seq}) detected. Bypassing sequence validation.")
 
                     if self.seq_check_bypassed:
-                        _append_packet(raw_samples, timestamp_us)
+                        _dispatch_packet(pkt_payload, timestamp_us, is_packet_3ch)
                         continue
 
                     if self.expected_seq is None:
@@ -393,17 +503,17 @@ class UDPStreamIngester:
                         diff = 0
 
                     if diff == 0:
-                        _append_packet(raw_samples, timestamp_us)
+                        _dispatch_packet(pkt_payload, timestamp_us, is_packet_3ch)
                         self.expected_seq = (self.expected_seq + 1) & 0xFFFFFFFF
 
                         while self.expected_seq in self.reorder_buffer:
-                            r_samples, r_ts = self.reorder_buffer.pop(self.expected_seq)
-                            _append_packet(r_samples, r_ts)
+                            r_payload, r_ts, r_is_3ch = self.reorder_buffer.pop(self.expected_seq)
+                            _dispatch_packet(r_payload, r_ts, r_is_3ch)
                             self.expected_seq = (self.expected_seq + 1) & 0xFFFFFFFF
 
                     elif diff < 0x80000000:
                         if diff < 1000:
-                            self.reorder_buffer[seq] = (raw_samples, timestamp_us)
+                            self.reorder_buffer[seq] = (pkt_payload, timestamp_us, is_packet_3ch)
                             if len(self.reorder_buffer) >= self.MAX_REORDER_BUF:
                                 next_avail_seq = min(
                                     self.reorder_buffer.keys(),
@@ -418,14 +528,17 @@ class UDPStreamIngester:
                                 # Zero-pad each missing packet to preserve physical timeline and avoid phase jump
                                 curr_missing = self.expected_seq
                                 while curr_missing != next_avail_seq:
-                                    missing_ts = (self.last_hw_ts_us or timestamp_us) + 38400
-                                    _append_packet([0] * 1024, missing_ts)
+                                    missing_ts = (self.last_hw_ts_us or timestamp_us) + expected_delta_us
+                                    if is_packet_3ch:
+                                        _dispatch_packet(np.zeros((200, 3), dtype=np.int16), missing_ts, True)
+                                    else:
+                                        _dispatch_packet([0] * 1024, missing_ts, False)
                                     curr_missing = (curr_missing + 1) & 0xFFFFFFFF
 
                                 self.expected_seq = next_avail_seq
                                 while self.expected_seq in self.reorder_buffer:
-                                    r_samples, r_ts = self.reorder_buffer.pop(self.expected_seq)
-                                    _append_packet(r_samples, r_ts)
+                                    r_payload, r_ts, r_is_3ch = self.reorder_buffer.pop(self.expected_seq)
+                                    _dispatch_packet(r_payload, r_ts, r_is_3ch)
                                     self.expected_seq = (self.expected_seq + 1) & 0xFFFFFFFF
 
                 except Exception as e:
@@ -435,12 +548,20 @@ class UDPStreamIngester:
             if self.reorder_buffer:
                 sorted_seqs = sorted(self.reorder_buffer.keys(), key=lambda k: (k - (self.expected_seq or 0)) & 0xFFFFFFFF)
                 for s in sorted_seqs:
-                    r_samples, r_ts = self.reorder_buffer.pop(s)
-                    _append_packet(r_samples, r_ts)
+                    r_payload, r_ts, r_is_3ch = self.reorder_buffer.pop(s)
+                    _dispatch_packet(r_payload, r_ts, r_is_3ch)
 
-            if self.second_raw_int16 and self.second_start_time:
-                if len(self.second_raw_int16) >= 13000:
-                    self._flush_second_block(self.second_raw_int16, self.second_start_time, self.axis or 'Z', self.sensitivity)
+            # Drain remaining partial blocks
+            if self.is_3axis:
+                if self.second_raw_x and self.second_start_time_3ch:
+                    if len(self.second_raw_x) >= 200:
+                        self._flush_second_block(self.second_raw_x, self.second_start_time_3ch, 'X', self.sensitivity)
+                        self._flush_second_block(self.second_raw_y, self.second_start_time_3ch, 'Y', self.sensitivity)
+                        self._flush_second_block(self.second_raw_z, self.second_start_time_3ch, 'Z', self.sensitivity)
+            else:
+                if self.second_raw_int16 and self.second_start_time:
+                    if len(self.second_raw_int16) >= 1024:
+                        self._flush_second_block(self.second_raw_int16, self.second_start_time, self.axis or 'Z', self.sensitivity)
 
         finally:
             if self.conn:
@@ -635,9 +756,10 @@ class VibrationDataAggregator:
         logger.info(f"[SCHEDULER] Triggering {duration_sec}s burst on '{device_id}' (Axis: {axis}, Port: {gateway_ip}:{port})...")
         
         try:
-            # 1. Set configured axis
-            self.send_command(device_id, f"SET_AXIS {axis}")
-            time.sleep(0.2)
+            # 1. Set configured axis (for legacy 1-ch nodes; 3-ch nodes ignore SET_AXIS and stream X,Y,Z concurrently)
+            if axis and axis.upper() in ('X', 'Y', 'Z'):
+                self.send_command(device_id, f"SET_AXIS {axis}")
+                time.sleep(0.1)
             
             # 2. Start streaming to dedicated port
             self.send_command(device_id, f"START {gateway_ip}:{port}")
@@ -1176,36 +1298,86 @@ class VibrationDataAggregator:
             if checkpoint:
                 end_time = datetime.now()
                 checkpoint.end = end_time
-                sample_count = len(ingester.session_samples)
-                if sample_count > 0:
+                
+                if ingester.is_3axis and len(ingester.session_samples_x) > 0:
+                    sample_count = len(ingester.session_samples_x)
                     checkpoint.duration = round(float(sample_count / SAMPLING_RATE), 2)
+                    checkpoint.axis = "3-Axis"
                     
-                    # Compute Time-Domain & ISO 10816 Metrics on the ENTIRE sample burst
-                    raw_array = np.array(ingester.session_samples, dtype=np.int16)
-                    samples_g = raw_array * ingester.sensitivity
-                    metrics = compute_time_domain_metrics(samples_g, SAMPLING_RATE)
+                    # Compute Time-Domain & ISO metrics for X, Y, Z
+                    raw_x = np.array(ingester.session_samples_x, dtype=np.int16)
+                    raw_y = np.array(ingester.session_samples_y, dtype=np.int16)
+                    raw_z = np.array(ingester.session_samples_z, dtype=np.int16)
                     
-                    checkpoint.axis = ingester.axis or self.axis or 'Z'
-                    checkpoint.accel_rms = metrics.get("accel_rms")
-                    checkpoint.accel_peak = metrics.get("accel_peak")
-                    checkpoint.accel_p2p = metrics.get("accel_p2p")
-                    checkpoint.crest_factor = metrics.get("crest_factor")
-                    checkpoint.kurtosis = metrics.get("kurtosis")
-                    checkpoint.velocity_rms = metrics.get("velocity_rms")
-                    checkpoint.iso_zone = metrics.get("iso_zone")
+                    mx = compute_time_domain_metrics(raw_x.astype(np.float64) * ingester.sensitivity, SAMPLING_RATE)
+                    my = compute_time_domain_metrics(raw_y.astype(np.float64) * ingester.sensitivity, SAMPLING_RATE)
+                    mz = compute_time_domain_metrics(raw_z.astype(np.float64) * ingester.sensitivity, SAMPLING_RATE)
                     
+                    # Tri-axial resultant RMS: sqrt(X^2 + Y^2 + Z^2)
+                    res_accel_rms = float(np.sqrt((mx.get("accel_rms") or 0.0)**2 + (my.get("accel_rms") or 0.0)**2 + (mz.get("accel_rms") or 0.0)**2))
+                    res_vel_rms = float(np.sqrt((mx.get("velocity_rms") or 0.0)**2 + (my.get("velocity_rms") or 0.0)**2 + (mz.get("velocity_rms") or 0.0)**2))
+                    
+                    checkpoint.accel_rms = round(res_accel_rms, 4)
+                    checkpoint.velocity_rms = round(res_vel_rms, 2)
+                    checkpoint.accel_peak = round(max(mx.get("accel_peak") or 0.0, my.get("accel_peak") or 0.0, mz.get("accel_peak") or 0.0), 4)
+                    checkpoint.accel_p2p = round(max(mx.get("accel_p2p") or 0.0, my.get("accel_p2p") or 0.0, mz.get("accel_p2p") or 0.0), 4)
+                    checkpoint.crest_factor = round(max(mx.get("crest_factor") or 0.0, my.get("crest_factor") or 0.0, mz.get("crest_factor") or 0.0), 2)
+                    checkpoint.kurtosis = round(float(np.mean([mx.get("kurtosis") or 0.0, my.get("kurtosis") or 0.0, mz.get("kurtosis") or 0.0])), 2)
+                    
+                    # Highest ISO zone amongst the 3 channels
+                    zone_order = {"A": 1, "B": 2, "C": 3, "D": 4}
+                    zones = [mx.get("iso_zone") or "A", my.get("iso_zone") or "A", mz.get("iso_zone") or "A"]
+                    worst_zone = max(zones, key=lambda z: zone_order.get(z, 1))
+                    checkpoint.iso_zone = worst_zone
+                    
+                    # Store tri-axial breakdown in trigger_details JSON
+                    curr_details = checkpoint.trigger_details or {}
+                    if isinstance(curr_details, dict):
+                        curr_details["triaxial_metrics"] = {
+                            "x": mx,
+                            "y": my,
+                            "z": mz,
+                            "resultant_accel_rms": res_accel_rms,
+                            "resultant_velocity_rms": res_vel_rms
+                        }
+                        checkpoint.trigger_details = curr_details
+                        
                     db.commit()
                     logger.info(
-                        f"Finalized Checkpoint ID {checkpoint_id} on whole sample ({sample_count} pts, "
-                        f"{checkpoint.duration:.2f}s, Axis {checkpoint.axis}): "
-                        f"Accel RMS={checkpoint.accel_rms:.4f}g, Velocity RMS={checkpoint.velocity_rms:.2f}mm/s, ISO={checkpoint.iso_zone}"
+                        f"Finalized Checkpoint ID {checkpoint_id} (Tri-Axial, {sample_count} pts/ch, {checkpoint.duration:.2f}s): "
+                        f"Resultant Accel RMS={checkpoint.accel_rms:.4f}g, Resultant Vel RMS={checkpoint.velocity_rms:.2f}mm/s, ISO={checkpoint.iso_zone}"
                     )
                 else:
-                    if checkpoint.start:
-                        checkpoint.duration = round((end_time - checkpoint.start).total_seconds(), 2)
-                    checkpoint.axis = ingester.axis or self.axis or 'Z'
-                    db.commit()
-                    logger.info(f"Finalized Checkpoint ID {checkpoint_id} (0 samples received)")
+                    sample_count = len(ingester.session_samples)
+                    if sample_count > 0:
+                        checkpoint.duration = round(float(sample_count / SAMPLING_RATE), 2)
+                        
+                        # Compute Time-Domain & ISO 10816 Metrics on the ENTIRE sample burst
+                        raw_array = np.array(ingester.session_samples, dtype=np.int16)
+                        samples_g = raw_array.astype(np.float64) * ingester.sensitivity
+                        metrics = compute_time_domain_metrics(samples_g, SAMPLING_RATE)
+                        
+                        checkpoint.axis = ingester.axis or self.axis or 'Z'
+                        checkpoint.accel_rms = metrics.get("accel_rms")
+                        checkpoint.accel_peak = metrics.get("accel_peak")
+                        checkpoint.accel_p2p = metrics.get("accel_p2p")
+                        checkpoint.crest_factor = metrics.get("crest_factor")
+                        checkpoint.kurtosis = metrics.get("kurtosis")
+                        checkpoint.velocity_rms = metrics.get("velocity_rms")
+                        checkpoint.iso_zone = metrics.get("iso_zone")
+                        
+                        db.commit()
+                        logger.info(
+                            f"Finalized Checkpoint ID {checkpoint_id} on single-axis sample ({sample_count} pts, "
+                            f"{checkpoint.duration:.2f}s, Axis {checkpoint.axis}): "
+                            f"Accel RMS={checkpoint.accel_rms:.4f}g, Velocity RMS={checkpoint.velocity_rms:.2f}mm/s, ISO={checkpoint.iso_zone}"
+                        )
+                    else:
+                        if checkpoint.start:
+                            checkpoint.duration = round((end_time - checkpoint.start).total_seconds(), 2)
+                        checkpoint.axis = ingester.axis or self.axis or 'Z'
+                        db.commit()
+                        logger.info(f"Finalized Checkpoint ID {checkpoint_id} (0 samples received)")
         except Exception as e:
             logger.error(f"Failed to close Checkpoint ID {checkpoint_id}: {e}")
         finally:

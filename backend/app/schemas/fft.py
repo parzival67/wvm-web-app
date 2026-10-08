@@ -16,6 +16,9 @@ class FftPlotResponse(BaseModel):
     point_count: int
     frequencies: List[float] = Field(description="Downsampled frequency bins (Hz)")
     magnitudes: List[float] = Field(description="Downsampled FFT magnitudes")
+    magnitudes_x: Optional[List[float]] = Field(default=None, description="Downsampled X-axis FFT magnitudes")
+    magnitudes_y: Optional[List[float]] = Field(default=None, description="Downsampled Y-axis FFT magnitudes")
+    magnitudes_z: Optional[List[float]] = Field(default=None, description="Downsampled Z-axis FFT magnitudes")
     unit: Optional[str] = "accel"
     rpm: Optional[float] = None
     defect_frequencies: Optional[Dict[str, Any]] = None

@@ -143,6 +143,9 @@ export interface FftPlotResponse {
   point_count: number
   frequencies: number[]
   magnitudes: number[]
+  magnitudes_x?: number[]
+  magnitudes_y?: number[]
+  magnitudes_z?: number[]
   unit?: string
   rpm?: number | null
   defect_frequencies?: any
@@ -919,6 +922,25 @@ export const api = {
     if (freqMax != null && freqMax > 0) params.freq_max = freqMax
     const res = await apiClient.get<FftPlotResponse>(`/vibration/fft-plot/${checkpointId}`, { params })
     return res.data
+  },
+
+  getTriaxialFftPlot: async (
+    checkpointId: number,
+    maxPoints = 2000,
+    freqMin = 0,
+    freqMax = 10000,
+    unit = "accel",
+    window = "hann",
+    hpCutoff = 2.0,
+    ampScale = "linear",
+    spectrumType = "fft"
+  ): Promise<{ x: FftPlotResponse | null; y: FftPlotResponse | null; z: FftPlotResponse | null }> => {
+    const [x, y, z] = await Promise.all([
+      api.getFftPlot(checkpointId, "x", maxPoints, freqMin, freqMax, unit, window, hpCutoff, ampScale, spectrumType).catch(() => null),
+      api.getFftPlot(checkpointId, "y", maxPoints, freqMin, freqMax, unit, window, hpCutoff, ampScale, spectrumType).catch(() => null),
+      api.getFftPlot(checkpointId, "z", maxPoints, freqMin, freqMax, unit, window, hpCutoff, ampScale, spectrumType).catch(() => null),
+    ])
+    return { x, y, z }
   },
 
   getRecentBaseFftPlot: async (

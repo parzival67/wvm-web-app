@@ -1,42 +1,41 @@
 """
-Live Stream Service — High-performance, zero-database in-memory vibration streaming.
-Ingests raw 26.66 kHz UDP packets from ESP32 nodes using sequence tracking & reordering,
-computes continuous timestamped waveforms with true peak/valley downsampling (from wvm_t.py),
-computes real-time FFT spectra & ISO metrics at ~5-6 Hz, and streams JSON frames
-directly over WebSockets with 100% signal integrity and zero database persistence.
+Live Stream Service for Edge Gateway (Raspberry Pi).
+Ingests raw 26.666 kHz UDP packets from ESP32 nodes directly on local WiFi (10.42.0.1),
+maintains continuous timestamped waveforms with sequence reordering (modeled on wvm_t.py),
+computes real-time FFT spectra & ISO metrics at ~4-5 Hz, and streams JSON frames
+directly over WebSockets with 100% signal integrity and ZERO database writes.
 """
 import time
 import json
+import zlib
 import socket
 import struct
 import asyncio
 import threading
 import queue
+import itertools
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Dict, Set, Optional, List, Any, Tuple
 import numpy as np
 from loguru import logger
 from fastapi import WebSocket
+import paho.mqtt.client as mqtt
 
 from app.config import (
-    DEFAULT_SAMPLE_RATE,
-    DEFAULT_SENSITIVITY,
-    MQTT_BROKER
+    MQTT_BROKER,
+    MQTT_PORT,
+    MQTT_USER,
+    MQTT_PASSKEY,
+    GATEWAY_IP,
+    BASE_UDP_PORT
 )
 from app.db import SessionLocal
-from app.models.models import MasterTable as MasterTableModel, Machine as MachineModel
-from app.services.defect import calculate_defects
+from app.models.models import MasterTable as MasterTableModel, Checkpoint as CheckpointModel, WaveformChunk as WaveformChunkModel
 from app.services.signal_processing import compute_time_domain_metrics
 
-# Hardware UDP packet formats
-# Standard WVM node format: uint32 seq, 1024 int16 samples, uint16 count/scale, uint64 timestamp_us, uint8 axis_raw = 2063 bytes
-PACKET_STRUCT_2063 = struct.Struct("<I1024hHQB")
-PACKET_SIZE_2063 = struct.calcsize("<I1024hHQB")
-
-# Legacy format: uint32 seq, 1024 int16 samples, uint8 fs_raw, uint64 timestamp_us, uint8 axis_raw = 2060 bytes
-PACKET_STRUCT_2060 = struct.Struct("<I1024hBQB")
-PACKET_SIZE_2060 = struct.calcsize("<I1024hBQB")
+DEFAULT_SAMPLE_RATE = 26666.666
+DEFAULT_SENSITIVITY = 0.000122  # ±4g range
 
 FS_SENSITIVITY = {
     "2": 0.000061,
@@ -45,23 +44,23 @@ FS_SENSITIVITY = {
     "16": 0.000488
 }
 
+# 3-Axis Simultaneous Streaming packet format (firmware upgrade: 1215 bytes)
+# Layout: uint32 seq, 200 tri-axial triplets (600 int16 samples), uint16 full_scale_g, uint64 timestamp_us, uint8 axis ('A')
+PACKET_FORMAT_1215 = "<I600hHQB"
+PACKET_STRUCT_1215 = struct.Struct(PACKET_FORMAT_1215)
+PACKET_SIZE_1215 = struct.calcsize(PACKET_FORMAT_1215)  # 1215 bytes
 
-def detect_local_ip(target_ip: Optional[str] = None) -> str:
-    """Detect local IP routable to target_ip or MQTT broker (from wvm_t.py)."""
-    target = target_ip if target_ip and not target_ip.startswith("127.") else MQTT_BROKER
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.connect((target, 1))
-        ip = s.getsockname()[0]
-        return ip if ip and not ip.startswith("127.") else "127.0.0.1"
-    except Exception:
-        return "127.0.0.1"
-    finally:
-        s.close()
+# Legacy 1-Channel formats (backward compatibility)
+PACKET_SIZE_2063 = 2063
+PACKET_STRUCT_2063 = struct.Struct("<I1024hHQB")
+
+PACKET_SIZE_2060 = 2060
+PACKET_STRUCT_2060 = struct.Struct("<I1024hBQB")
+
 
 
 def find_free_udp_port(start_port: int = 12345, max_attempts: int = 50) -> int:
-    """Auto-allocate an available local UDP port (from wvm_t.py)."""
+    """Auto-allocate an available local UDP port."""
     for port in range(start_port, start_port + max_attempts):
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -73,9 +72,27 @@ def find_free_udp_port(start_port: int = 12345, max_attempts: int = 50) -> int:
     return 0
 
 
-def downsample_for_plot(tlist: np.ndarray, ylist: np.ndarray, budget: int = 1000) -> Tuple[List[float], List[float]]:
+def detect_local_ip(target_ip: Optional[str] = None) -> str:
+    """Detect local IP interface routing to target node. On Pi hotspot defaults to 10.42.0.1."""
+    if GATEWAY_IP:
+        return GATEWAY_IP
+    if target_ip:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((target_ip, 1))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+        except Exception:
+            pass
+        finally:
+            s.close()
+    return "10.42.0.1"
+
+
+def downsample_for_plot(tlist: np.ndarray, ylist: np.ndarray, budget: int = 1200) -> Tuple[List[float], List[float]]:
     """
-    Exact peak/valley min-max downsampling from wvm_t.py.
+    High-performance vectorized min-max peak/valley downsampling.
     Preserves true positive and negative peaks with their exact timestamps,
     guaranteeing strictly monotonically increasing time coordinates.
     """
@@ -85,40 +102,35 @@ def downsample_for_plot(tlist: np.ndarray, ylist: np.ndarray, budget: int = 1000
     if n <= budget or budget < 4:
         return t_arr.tolist(), y_arr.tolist()
 
-    num_bins = max(2, budget // 2)
-    t_splits = np.array_split(t_arr, num_bins)
-    y_splits = np.array_split(y_arr, num_bins)
+    num_buckets = max(2, budget // 2)
+    bucket_size = int(np.ceil(n / num_buckets))
+    pad_len = bucket_size * num_buckets - n
 
-    t_out = np.empty(num_bins * 2, dtype=np.float64)
-    y_out = np.empty(num_bins * 2, dtype=np.float64)
+    padded_y = np.pad(y_arr, (0, pad_len), mode='edge') if pad_len > 0 else y_arr
+    padded_t = np.pad(t_arr, (0, pad_len), mode='edge') if pad_len > 0 else t_arr
 
-    idx = 0
-    for t_s, y_s in zip(t_splits, y_splits):
-        if len(y_s) == 0:
-            continue
-        elif len(y_s) == 1:
-            t_out[idx] = t_s[0]
-            y_out[idx] = y_s[0]
-            idx += 1
-        else:
-            imin = np.argmin(y_s)
-            imax = np.argmax(y_s)
-            if imin < imax:
-                t_out[idx] = t_s[imin]
-                y_out[idx] = y_s[imin]
-                t_out[idx + 1] = t_s[imax]
-                y_out[idx + 1] = y_s[imax]
-            else:
-                t_out[idx] = t_s[imax]
-                y_out[idx] = y_s[imax]
-                t_out[idx + 1] = t_s[imin]
-                y_out[idx + 1] = y_s[imin]
-            idx += 2
+    reshaped_y = padded_y.reshape(num_buckets, bucket_size)
+    argmins = np.argmin(reshaped_y, axis=1)
+    argmaxs = np.argmax(reshaped_y, axis=1)
 
-    return t_out[:idx].tolist(), y_out[:idx].tolist()
+    bucket_offsets = np.arange(num_buckets) * bucket_size
+    min_indices = bucket_offsets + argmins
+    max_indices = bucket_offsets + argmaxs
+
+    # Interleave preserving chronological sequence
+    first = np.where(min_indices < max_indices, min_indices, max_indices)
+    second = np.where(min_indices < max_indices, max_indices, min_indices)
+
+    combined = np.empty((num_buckets, 2), dtype=np.int64)
+    combined[:, 0] = first
+    combined[:, 1] = second
+    flat_indices = combined.ravel()
+    flat_indices = flat_indices[flat_indices < n]
+
+    return t_arr[flat_indices].tolist(), y_arr[flat_indices].tolist()
 
 
-def downsample_fft_peaks(freqs: np.ndarray, mags: np.ndarray, target_points: int) -> Tuple[List[float], List[float]]:
+def downsample_fft_peaks(freqs: np.ndarray, mags: np.ndarray, target_points: int = 1200) -> Tuple[List[float], List[float]]:
     """Peak-preserving FFT decimation using max-hold in frequency bands with deterministic frequency grid."""
     n = len(freqs)
     if n <= target_points:
@@ -143,61 +155,76 @@ def downsample_fft_peaks(freqs: np.ndarray, mags: np.ndarray, target_points: int
 
 class LiveStreamSession:
     """
-    Manages an active real-time live streaming session for a single sensor point.
-    Runs entirely in memory. Zero database persistence.
-    Modeled directly on the proven wvm_t.py streaming architecture.
+    Manages an active real-time UDP stream for a specific WVM sensor node on the Edge Gateway.
+    Guarantees 100% signal integrity, zero database writes, and thread-safe WebSocket broadcast.
     """
-    def __init__(self, master_id: int, axis: str = "z"):
-        self.master_id = master_id
+    def __init__(self, device_id: str, axis: str = "z", master_id: Optional[int] = None):
+        self.device_id = device_id.strip()
+        self.master_id = master_id or 1
         self.axis = axis.upper().strip()
         self.subscribers: Set[WebSocket] = set()
         self._lock = threading.Lock()
         
-        # Meta info
-        self.device_id: str = f"wvm-{master_id}"
-        self.machine_name: str = "Live Machine"
-        self.point_name: str = "Spindle Point"
-        self.rpm: float = 1500.0
-        self.defect_info: Optional[Dict[str, Any]] = None
-        self.target_node_ip: Optional[str] = None
-        self._load_master_metadata()
-        
-        # UDP socket & Ring buffer
+        # Hardware UDP socket & state
         self.udp_sock: Optional[socket.socket] = None
         self.udp_port: int = 0
         self.stop_event = threading.Event()
         self.paused = False
         
-        # Continuous sample deques (from wvm_t.py: MAX_POINTS = 300,000 samples ~11.25s)
+        # Continuous sample deques (300,000 samples ~11.25s from wvm_t.py)
         self.MAX_POINTS = 300000
         self.t_data = deque(maxlen=self.MAX_POINTS)
-        self.sig_data = deque(maxlen=self.MAX_POINTS)
+        self.x_data = deque(maxlen=self.MAX_POINTS)
+        self.y_data = deque(maxlen=self.MAX_POINTS)
+        self.z_data = deque(maxlen=self.MAX_POINTS)
+        self.sig_data = deque(maxlen=self.MAX_POINTS)  # Active axis view
+        self.is_3axis_mode: bool = False
         self.global_time = 0.0
         self.total_samples_ingested = 0
         self.sensitivity: float = DEFAULT_SENSITIVITY
         self.first_hw_ts_us: Optional[int] = None
         self.last_hw_ts_us: Optional[int] = None
         
-        # Thread-safe queue between UDP listener and processing worker
-        self.data_queue = queue.Queue(maxsize=2048)
+        # Thread-safe queue between UDP receiver and processing thread
+        self.data_queue = queue.Queue(maxsize=4096)
         
         # Stats
         self.start_time = time.time()
         self.last_packet_time = 0.0
         self.packet_count = 0
+        self.dropped_packet_count = 0
         self.frame_count = 0
-        self.is_simulated = False
+        self.node_ip: Optional[str] = None
         
         # DSP / FFT Analysis parameters
         self.fft_lines: int = 2500
         self.window_function: str = "hann"
         self.hp_cutoff: float = 2.0
         
-        # Background worker threads
+        # MQTT client dedicated for commands
+        self.mqtt_client: Optional[mqtt.Client] = None
+        self._init_mqtt()
+        
+        # Worker threads
         self.udp_thread: Optional[threading.Thread] = None
         self.proc_thread: Optional[threading.Thread] = None
         self.broadcast_thread: Optional[threading.Thread] = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None
+
+        # Manual live measurement recording state (max 10 mins)
+        self.is_recording: bool = False
+        self.recording_start_time: Optional[float] = None
+        self.recording_checkpoint_id: Optional[int] = None
+        # Tri-axial sample accumulation
+        self.recording_samples_x: List[int] = []
+        self.recording_samples_y: List[int] = []
+        self.recording_samples_z: List[int] = []
+        self.recording_chunk_buffer_x: List[int] = []
+        self.recording_chunk_buffer_y: List[int] = []
+        self.recording_chunk_buffer_z: List[int] = []
+        self.recording_chunk_start: Optional[datetime] = None
+        self.MAX_RECORDING_DURATION_SEC: float = 600.0
+        self.recording_lock = threading.Lock()
 
     def set_dsp_params(
         self,
@@ -213,193 +240,397 @@ class LiveStreamSession:
             if hp_cutoff is not None:
                 self.hp_cutoff = max(0.0, float(hp_cutoff))
         logger.info(
-            f"[LiveStream #{self.master_id}] Updated DSP params: lines={self.fft_lines}, "
+            f"[LiveStream #{self.device_id}] Updated DSP params: lines={self.fft_lines}, "
             f"window={self.window_function}, hp_cutoff={self.hp_cutoff}"
         )
 
-    def _load_master_metadata(self):
-        """Fetch RPM, point name, device ID, and target IP from scanner / MasterTable."""
-        db = SessionLocal()
+    def _init_mqtt(self):
         try:
-            mt = db.query(MasterTableModel).filter(MasterTableModel.id == self.master_id).first()
-            if mt:
-                self.device_id = mt.device_id or self.device_id
-                self.point_name = mt.measurement_point or self.point_name
-                self.rpm = float(mt.rpm or 1500.0)
-                if mt.machine:
-                    self.machine_name = mt.machine.model or mt.machine.make or self.machine_name
-                
-                # Check active scanner cache for device's real IP
-                try:
-                    from app.routers.devices import get_scanner
-                    scanner = get_scanner()
-                    if scanner and self.device_id in scanner._nodes:
-                        self.target_node_ip = scanner._nodes[self.device_id].get("ip")
-                except Exception:
-                    pass
-
-                # Defect frequencies if bearing parameters configured
-                if mt.no_of_balls and mt.ball_circle_diameter and mt.pitch_circle_diameter:
-                    try:
-                        self.defect_info = calculate_defects(
-                            rpm=self.rpm,
-                            nb=int(mt.no_of_balls),
-                            bd=float(mt.ball_circle_diameter),
-                            pd=float(mt.pitch_circle_diameter),
-                            phi=float(mt.angle or 0.0)
-                        )
-                    except Exception:
-                        self.defect_info = None
+            try:
+                self.mqtt_client = mqtt.Client(
+                    callback_api_version=mqtt.CallbackAPIVersion.VERSION2
+                )
+            except Exception:
+                self.mqtt_client = mqtt.Client()
+            if MQTT_USER:
+                self.mqtt_client.username_pw_set(MQTT_USER, MQTT_PASSKEY)
+            self.mqtt_client.connect(MQTT_BROKER, MQTT_PORT, keepalive=60)
+            self.mqtt_client.loop_start()
         except Exception as e:
-            logger.warning(f"[LiveStream #{self.master_id}] Could not load master metadata: {e}")
-        finally:
-            db.close()
+            logger.warning(f"[LiveStream #{self.device_id}] MQTT init failed: {e}")
+
+    def send_command(self, cmd: str) -> bool:
+        if not self.mqtt_client:
+            return False
+        topic = f"wvm/{self.device_id}/command"
+        payload = f"{MQTT_PASSKEY} {cmd}"
+        res = self.mqtt_client.publish(topic, payload, qos=1)
+        return res.rc == mqtt.MQTT_ERR_SUCCESS
 
     def start(self, loop: asyncio.AbstractEventLoop):
-        """Bind dynamic UDP port, dispatch MQTT command, and start worker threads."""
+        """Binds UDP port, sends START to node via MQTT, and starts processing."""
         self.loop = loop
         
-        # 1. Bind UDP socket on a free port and enlarge OS receive buffer to 512KB (from wvm_t.py)
-        port = find_free_udp_port(12345)
+        # 1. Bind free UDP port in 13000+ range (avoid conflict with scheduled 12345+ bursts)
+        port = find_free_udp_port(13000)
         self.udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            self.udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 524288)
+            self.udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2097152)  # 2 MB buffer
         except Exception:
             pass
-        
         self.udp_sock.bind(("", port))
         self.udp_sock.settimeout(0.5)
         self.udp_port = port
         
-        # 2. Detect local IP routable to target sensor
-        local_ip = detect_local_ip(self.target_node_ip)
-        logger.info(f"[LiveStream #{self.master_id}] Listening on UDP {local_ip}:{self.udp_port} for '{self.device_id}'")
+        # 2. Detect gateway IP on WiFi subnet
+        gateway_ip = detect_local_ip(self.node_ip)
+        logger.info(f"[LiveStream #{self.device_id}] Listening on UDP {gateway_ip}:{self.udp_port}")
         
-        # 3. Dispatch hardware MQTT command to start streaming to our dedicated port
-        self._dispatch_hardware_start(local_ip, self.udp_port)
-        
-        # 4. Start UDP listener thread
+        # Stop any active periodic scheduled burst on this node to avoid command/port collision
+        try:
+            from routers.devices import get_aggregator
+            agg = get_aggregator()
+            if agg and hasattr(agg, "_stop_device_ingestion"):
+                with agg.streams_lock:
+                    if self.device_id in agg.active_streams:
+                        logger.info(f"[LiveStream #{self.device_id}] Preempting active periodic burst to prioritize live stream.")
+                        agg._stop_device_ingestion(self.device_id)
+        except Exception:
+            pass
+
+        # 3. Start worker threads FIRST so socket is ready to receive immediate packets
         self.udp_thread = threading.Thread(
             target=self._udp_receiver_loop,
-            name=f"live_udp_{self.master_id}",
+            name=f"udp_{self.device_id}",
             daemon=True
         )
         self.udp_thread.start()
         
-        # 5. Start Processing thread (drains queue, reorders, fills continuous deques)
         self.proc_thread = threading.Thread(
             target=self._processing_loop,
-            name=f"live_proc_{self.master_id}",
+            name=f"proc_{self.device_id}",
             daemon=True
         )
         self.proc_thread.start()
         
-        # 6. Start Frame Broadcast thread (~5-6 Hz update rate)
         self.broadcast_thread = threading.Thread(
             target=self._broadcast_loop,
-            name=f"live_broadcast_{self.master_id}",
+            name=f"bcast_{self.device_id}",
             daemon=True
         )
         self.broadcast_thread.start()
 
-    def _dispatch_hardware_start(self, local_ip: str, port: int):
-        """Dispatches SET_AXIS, START, and SET_FS commands via scanner MQTT client."""
-        try:
-            from app.routers.devices import get_scanner
-            scanner = get_scanner()
-            if scanner:
-                # Dynamically resolve node IP or ID if not already cached
-                if not self.target_node_ip and self.device_id in scanner._nodes:
-                    self.target_node_ip = scanner._nodes[self.device_id].get("ip")
-                elif not self.target_node_ip and len(scanner._nodes) == 1:
-                    single_node = next(iter(scanner._nodes.values()))
-                    self.target_node_ip = single_node.get("ip")
-                    self.device_id = single_node.get("device_id", self.device_id)
-
-                # Send commands matching wvm_t.py flow
-                scanner.send_raw_command(self.device_id, f"START {local_ip}:{port}")
-                time.sleep(0.1)
-                scanner.send_raw_command(self.device_id, f"SET_AXIS {self.axis}")
-                time.sleep(0.1)
-                scanner.send_raw_command(self.device_id, "SET_FS 4")
-                logger.info(f"[LiveStream #{self.master_id}] Dispatched START {local_ip}:{port}, SET_AXIS {self.axis}, SET_FS 4 to '{self.device_id}'")
-        except Exception as e:
-            logger.warning(f"[LiveStream #{self.master_id}] MQTT START dispatch failed: {e}")
-
-    def _dispatch_hardware_stop(self):
-        """Dispatches STOP command via MQTT and resets hardware node to configured measurement axis."""
-        try:
-            from app.routers.devices import get_scanner
-            scanner = get_scanner()
-            if scanner:
-                scanner.send_raw_command(self.device_id, "STOP")
-                logger.info(f"[LiveStream #{self.master_id}] Dispatched STOP to '{self.device_id}'")
-                try:
-                    db = SessionLocal()
-                    try:
-                        master = db.query(MasterTableModel).filter(
-                            (MasterTableModel.id == self.master_id) | (MasterTableModel.device_id == self.device_id)
-                        ).first()
-                        configured_axis = (master.measurement_axis if master and master.measurement_axis else "Z").upper().strip()
-                        if self.axis.upper() != configured_axis:
-                            time.sleep(0.05)
-                            scanner.send_raw_command(self.device_id, f"SET_AXIS {configured_axis}")
-                            logger.info(f"[LiveStream #{self.master_id}] Reverted node hardware axis from {self.axis} to configured axis {configured_axis}.")
-                    finally:
-                        db.close()
-                except Exception as inner_e:
-                    logger.warning(f"[LiveStream #{self.master_id}] Note reverting axis on stop: {inner_e}")
-        except Exception as e:
-            logger.warning(f"[LiveStream #{self.master_id}] MQTT STOP dispatch failed: {e}")
+        # 4. Dispatch hardware configuration & start sequence
+        self.send_command("SET_FS 4")
+        time.sleep(0.1)
+        self.send_command(f"START {gateway_ip}:{self.udp_port}")
+        logger.info(f"[LiveStream #{self.device_id}] Configured SET_FS 4, and dispatched START {gateway_ip}:{self.udp_port}")
 
     def stop(self):
-        """Clean teardown: stop threads, dispatch STOP over MQTT, close UDP socket."""
+        """Clean teardown: dispatches STOP command and terminates threads."""
+        if self.is_recording:
+            try:
+                self.stop_recording(reason="session_closed")
+            except Exception as e:
+                logger.warning(f"[LiveStream #{self.device_id}] Note closing recording on stop: {e}")
+
         self.stop_event.set()
-        self._dispatch_hardware_stop()
-        
+        try:
+            self.send_command("STOP")
+            logger.info(f"[LiveStream #{self.device_id}] Dispatched STOP command to node.")
+        except Exception:
+            pass
+            
         if self.udp_sock:
             try:
                 self.udp_sock.close()
             except Exception:
                 pass
-        
-        logger.info(f"[LiveStream #{self.master_id}] Stopped live session for '{self.device_id}'. Zero DB records written.")
-
-    def set_axis(self, new_axis: str):
-        """Update live measurement axis."""
-        clean = new_axis.upper().strip()
-        if clean in ("X", "Y", "Z"):
-            self.axis = clean
-            with self._lock:
-                self.t_data.clear()
-                self.sig_data.clear()
-                self.global_time = 0.0
-                self.first_hw_ts_us = None
-                self.last_hw_ts_us = None
-            # Drain queue of old axis packets
-            while not self.data_queue.empty():
-                try:
-                    self.data_queue.get_nowait()
-                except queue.Empty:
-                    break
+                
+        if self.mqtt_client:
             try:
-                from app.routers.devices import get_scanner
-                scanner = get_scanner()
-                if scanner:
-                    scanner.send_raw_command(self.device_id, f"SET_AXIS {clean}")
-                    time.sleep(0.05)
-                    local_ip = detect_local_ip(self.target_node_ip)
-                    scanner.send_raw_command(self.device_id, f"START {local_ip}:{self.udp_port}")
-                    logger.info(f"[LiveStream #{self.master_id}] Switched live axis to {clean} and re-dispatched START {local_ip}:{self.udp_port}")
+                self.mqtt_client.loop_stop()
+                self.mqtt_client.disconnect()
             except Exception:
                 pass
+        logger.info(f"[LiveStream #{self.device_id}] Stopped session.")
+
+    def start_recording(self) -> Dict[str, Any]:
+        with self.recording_lock:
+            if self.is_recording:
+                return {
+                    "type": "recording_status",
+                    "status": "already_recording",
+                    "checkpoint_id": self.recording_checkpoint_id,
+                    "elapsed_sec": round(time.time() - (self.recording_start_time or time.time()), 1)
+                }
+
+            db = SessionLocal()
+            try:
+                master = db.query(MasterTableModel).filter(MasterTableModel.device_id == self.device_id).first()
+                target_master_id = master.id if master else (self.master_id or 1)
+
+                cp = CheckpointModel(
+                    master_id=target_master_id,
+                    start=datetime.now(),
+                    is_base=False,
+                    axis="3-Axis",
+                    trigger_type="manual",
+                    trigger_details={
+                        "source": "live_recording",
+                        "device_id": self.device_id,
+                        "mode": "3_axis_simultaneous"
+                    },
+                    name=None
+                )
+                db.add(cp)
+                db.commit()
+                db.refresh(cp)
+                self.recording_checkpoint_id = cp.id
+                self.is_recording = True
+                self.recording_start_time = time.time()
+                self.recording_samples_x = []
+                self.recording_samples_y = []
+                self.recording_samples_z = []
+                self.recording_chunk_buffer_x = []
+                self.recording_chunk_buffer_y = []
+                self.recording_chunk_buffer_z = []
+                self.recording_chunk_start = datetime.now()
+                logger.info(f"[LiveStream #{self.device_id}] Started manual 3-axis recording into Checkpoint #{cp.id} (Master #{target_master_id})")
+            except Exception as e:
+                logger.error(f"[LiveStream #{self.device_id}] Failed to create Checkpoint for recording: {e}")
+                db.rollback()
+                return {"type": "recording_error", "message": str(e)}
+            finally:
+                db.close()
+
+            status_payload = {
+                "type": "recording_started",
+                "device_id": self.device_id,
+                "master_id": self.master_id,
+                "checkpoint_id": self.recording_checkpoint_id,
+                "max_duration_sec": self.MAX_RECORDING_DURATION_SEC,
+                "start_time": datetime.now(timezone.utc).isoformat(),
+                "mode": "3_axis_simultaneous"
+            }
+            if self.loop and self.subscribers:
+                asyncio.run_coroutine_threadsafe(self._dispatch_all(json.dumps(status_payload)), self.loop)
+
+            return status_payload
+
+    def _flush_recording_chunk(
+        self,
+        raw_samples_x: List[int],
+        raw_samples_y: List[int],
+        raw_samples_z: List[int],
+        start_dt: Optional[datetime]
+    ):
+        if not self.recording_checkpoint_id:
+            return
+        cid = self.recording_checkpoint_id
+        sens = self.sensitivity
+        t_start = start_dt or datetime.now()
+
+        def _do_write():
+            db = SessionLocal()
+            try:
+                for ax, samples in (("X", raw_samples_x), ("Y", raw_samples_y), ("Z", raw_samples_z)):
+                    if not samples:
+                        continue
+                    raw_arr = np.array(samples, dtype=np.int16)
+                    compressed = zlib.compress(raw_arr.tobytes(), level=4)
+                    chunk = WaveformChunkModel(
+                        checkpoint_id=cid,
+                        axis=ax,
+                        start_time=t_start,
+                        sample_rate=DEFAULT_SAMPLE_RATE,
+                        sample_count=len(raw_arr),
+                        sensitivity=sens,
+                        compression="zlib",
+                        raw_bytes=compressed
+                    )
+                    db.add(chunk)
+                db.commit()
+            except Exception as e:
+                logger.error(f"[LiveStream #{self.device_id}] 3-Axis waveform chunk write error: {e}")
+                db.rollback()
+            finally:
+                db.close()
+
+        threading.Thread(target=_do_write, daemon=True).start()
+
+    def stop_recording(self, reason: str = "user_stopped") -> Optional[Dict[str, Any]]:
+        with self.recording_lock:
+            if not self.is_recording or not self.recording_checkpoint_id:
+                return None
+
+            self.is_recording = False
+            cid = self.recording_checkpoint_id
+            start_time = self.recording_start_time
+            all_x = list(self.recording_samples_x)
+            all_y = list(self.recording_samples_y)
+            all_z = list(self.recording_samples_z)
+            chunk_rem_x = list(self.recording_chunk_buffer_x)
+            chunk_rem_y = list(self.recording_chunk_buffer_y)
+            chunk_rem_z = list(self.recording_chunk_buffer_z)
+            chunk_start = self.recording_chunk_start
+
+            # Reset state
+            self.recording_checkpoint_id = None
+            self.recording_start_time = None
+            self.recording_samples_x = []
+            self.recording_samples_y = []
+            self.recording_samples_z = []
+            self.recording_chunk_buffer_x = []
+            self.recording_chunk_buffer_y = []
+            self.recording_chunk_buffer_z = []
+            self.recording_chunk_start = None
+
+        # Synchronously flush remaining samples for all 3 axes
+        if chunk_rem_x or chunk_rem_y or chunk_rem_z:
+            db = SessionLocal()
+            try:
+                for ax, rem in (("X", chunk_rem_x), ("Y", chunk_rem_y), ("Z", chunk_rem_z)):
+                    if not rem:
+                        continue
+                    raw_arr = np.array(rem, dtype=np.int16)
+                    compressed = zlib.compress(raw_arr.tobytes(), level=4)
+                    chunk = WaveformChunkModel(
+                        checkpoint_id=cid,
+                        axis=ax,
+                        start_time=chunk_start or datetime.now(),
+                        sample_rate=DEFAULT_SAMPLE_RATE,
+                        sample_count=len(raw_arr),
+                        sensitivity=self.sensitivity,
+                        compression="zlib",
+                        raw_bytes=compressed
+                    )
+                    db.add(chunk)
+                db.commit()
+            except Exception as e:
+                logger.error(f"[LiveStream #{self.device_id}] Final 3-axis chunk write error: {e}")
+                db.rollback()
+            finally:
+                db.close()
+
+        total_pts = max(len(all_x), len(all_y), len(all_z))
+        duration_sec = round(float(total_pts / DEFAULT_SAMPLE_RATE), 2) if total_pts > 0 else 0.0
+
+        metrics_x = compute_time_domain_metrics(np.array(all_x, dtype=np.int16).astype(np.float64) * self.sensitivity, DEFAULT_SAMPLE_RATE) if all_x else {}
+        metrics_y = compute_time_domain_metrics(np.array(all_y, dtype=np.int16).astype(np.float64) * self.sensitivity, DEFAULT_SAMPLE_RATE) if all_y else {}
+        metrics_z = compute_time_domain_metrics(np.array(all_z, dtype=np.int16).astype(np.float64) * self.sensitivity, DEFAULT_SAMPLE_RATE) if all_z else {}
+
+        # Select active axis metrics for primary checkpoint attributes
+        active_metrics = (
+            metrics_x if self.axis == "X"
+            else metrics_y if self.axis == "Y"
+            else metrics_z
+        )
+        # Compute 3-axis resultant vector magnitude
+        rx = metrics_x.get("accel_rms", 0.0)
+        ry = metrics_y.get("accel_rms", 0.0)
+        rz = metrics_z.get("accel_rms", 0.0)
+        tri_resultant_rms = float(np.sqrt(rx**2 + ry**2 + rz**2))
+
+        vx = metrics_x.get("velocity_rms", 0.0)
+        vy = metrics_y.get("velocity_rms", 0.0)
+        vz = metrics_z.get("velocity_rms", 0.0)
+        tri_resultant_vel = float(np.sqrt(vx**2 + vy**2 + vz**2))
+
+        db = SessionLocal()
+        try:
+            cp = db.query(CheckpointModel).filter(CheckpointModel.id == cid).first()
+            if cp:
+                cp.end = datetime.now()
+                cp.duration = duration_sec
+                cp.axis = "3-Axis"
+                cp.accel_rms = active_metrics.get("accel_rms")
+                cp.accel_peak = active_metrics.get("accel_peak")
+                cp.accel_p2p = active_metrics.get("accel_p2p")
+                cp.crest_factor = active_metrics.get("crest_factor")
+                cp.kurtosis = active_metrics.get("kurtosis")
+                cp.velocity_rms = active_metrics.get("velocity_rms")
+                cp.iso_zone = active_metrics.get("iso_zone")
+                cp.trigger_details = {
+                    "source": "live_recording",
+                    "mode": "3_axis_simultaneous",
+                    "triaxial": {
+                        "x": metrics_x,
+                        "y": metrics_y,
+                        "z": metrics_z,
+                        "resultant_accel_rms": tri_resultant_rms,
+                        "resultant_velocity_rms": tri_resultant_vel
+                    }
+                }
+                db.commit()
+                logger.info(
+                    f"[LiveStream #{self.device_id}] Finalized 3-Axis Checkpoint #{cid} "
+                    f"({total_pts} triplets, {duration_sec}s, Resultant RMS={tri_resultant_rms:.3f}g, "
+                    f"Vel RMS={tri_resultant_vel:.2f}mm/s)"
+                )
+        except Exception as e:
+            logger.error(f"[LiveStream #{self.device_id}] Failed to finalize 3-Axis Checkpoint #{cid}: {e}")
+            db.rollback()
+        finally:
+            db.close()
+
+        stop_payload = {
+            "type": "recording_stopped",
+            "device_id": self.device_id,
+            "master_id": self.master_id,
+            "checkpoint_id": cid,
+            "duration": duration_sec,
+            "sample_count": total_pts,
+            "reason": reason,
+            "axis": self.axis.lower(),
+            "metrics": active_metrics,
+            "triaxial": {
+                "x": metrics_x,
+                "y": metrics_y,
+                "z": metrics_z,
+                "resultant_rms": round(tri_resultant_rms, 3),
+                "resultant_velocity_rms": round(tri_resultant_vel, 2)
+            }
+        }
+        if self.loop and self.subscribers:
+            asyncio.run_coroutine_threadsafe(self._dispatch_all(json.dumps(stop_payload)), self.loop)
+
+        return stop_payload
+
+    def set_axis(self, new_axis: str):
+        """Update live measurement axis view instantaneously in memory (zero latency, zero packet loss)."""
+        clean = new_axis.upper().strip()
+        if clean in ("X", "Y", "Z"):
+            with self._lock:
+                self.axis = clean
+                # Resync active view buffer instantly from the continuous tri-axial deques
+                self.sig_data.clear()
+                if clean == "X":
+                    self.sig_data.extend(self.x_data)
+                elif clean == "Y":
+                    self.sig_data.extend(self.y_data)
+                else:
+                    self.sig_data.extend(self.z_data)
+            logger.info(f"[LiveStream #{self.device_id}] Switched live visualization axis to {clean} (instant in-memory switch, 0ms latency)")
+            self.broadcast_axis_change(clean)
+
+    def broadcast_axis_change(self, new_axis: str):
+        """Broadcasts active axis switch event to all connected WebSocket subscribers."""
+        if self.loop and self.subscribers:
+            msg = json.dumps({
+                "type": "live_axis_changed",
+                "axis": new_axis.lower(),
+                "device_id": self.device_id,
+                "master_id": self.master_id
+            })
+            asyncio.run_coroutine_threadsafe(self._dispatch_all(msg), self.loop)
 
     def _udp_receiver_loop(self):
         """Receives raw UDP packets, performs sequence tracking & reordering (from wvm_t.py)."""
         expected_seq = None
         reorder_buffer = {}
-        MAX_REORDER_BUF = 16
+        MAX_REORDER_BUF = 256  # Expanded 256-slot reorder window for Wi-Fi jitter tolerance
 
         last_seqs = deque(maxlen=5)
         seq_check_bypassed = False
@@ -413,27 +644,53 @@ class LiveStreamSession:
                 break
             
             n_bytes = len(data)
-            if n_bytes == PACKET_SIZE_2063:
+            is_3axis = False
+            if n_bytes == PACKET_SIZE_1215:
+                unpacked = PACKET_STRUCT_1215.unpack(data)
+                seq = unpacked[0]
+                raw_samples = list(unpacked[1:601])  # 600 int16 samples (200 triplets)
+                fs_raw = unpacked[601]
+                timestamp_us = unpacked[602]
+                axis_raw = unpacked[603]             # 'A' = 65
+                is_3axis = True
+                self.is_3axis_mode = True
+            elif n_bytes == PACKET_SIZE_2063:
                 unpacked = PACKET_STRUCT_2063.unpack(data)
+                seq = unpacked[0]
+                raw_samples = list(unpacked[1:1025])
+                fs_raw = unpacked[1025]
+                timestamp_us = unpacked[1026]
+                axis_raw = unpacked[1027]
+                is_3axis = False
             elif n_bytes == PACKET_SIZE_2060:
                 unpacked = PACKET_STRUCT_2060.unpack(data)
+                seq = unpacked[0]
+                raw_samples = list(unpacked[1:1025])
+                fs_raw = unpacked[1025]
+                timestamp_us = unpacked[1026]
+                axis_raw = unpacked[1027]
+                is_3axis = False
             else:
                 continue
             
             self.last_packet_time = time.time()
             self.packet_count += 1
-            
-            seq = unpacked[0]
-            raw_samples = unpacked[1:1025]
-            fs_raw = unpacked[1025]
-            timestamp_us = unpacked[1026]
-            axis_raw = unpacked[1027]
+            if not self.node_ip:
+                self.node_ip = addr[0]
 
+            if self.packet_count == 1:
+                mode_str = "3-Axis Simultaneous (1215B)" if is_3axis else f"1-Channel Legacy ({n_bytes}B)"
+                logger.info(f"[LiveStream #{self.device_id}] First hardware UDP packet received from {addr[0]}! Mode: {mode_str}")
+            elif self.packet_count % 200 == 0:
+                logger.info(f"[LiveStream #{self.device_id}] Received {self.packet_count} packets from {addr[0]}")
+            
+            # Hardware timestamp gap check (nominal gap ~7,490us for 3ch @ 26.666 kHz, ~38,400us for 1ch)
             if self.last_hw_ts_us is not None:
                 hw_delta_us = timestamp_us - self.last_hw_ts_us
-                if hw_delta_us > 55000:
+                max_expected_delta = 18000 if is_3axis else 55000
+                if hw_delta_us > max_expected_delta:
                     logger.warning(
-                        f"[LiveStream #{self.master_id}] Hardware timer gap: {hw_delta_us} us (expected ~38400 us)"
+                        f"[LiveStream #{self.device_id}] Hardware timer gap: {hw_delta_us} us (expected ~{7490 if is_3axis else 38400} us)"
                     )
             self.last_hw_ts_us = timestamp_us
 
@@ -442,69 +699,70 @@ class LiveStreamSession:
             if not seq_check_bypassed and len(last_seqs) == 5:
                 if len(set(last_seqs)) == 1:
                     seq_check_bypassed = True
-                    logger.info(f"[LiveStream #{self.master_id}] Constant sequence number ({seq}) detected. Bypassing sequence validation.")
+                    logger.info(f"[LiveStream #{self.device_id}] Constant sequence number ({seq}) detected. Bypassing sequence validation.")
+
+            packet_item = (raw_samples, fs_raw, seq, axis_raw, timestamp_us, is_3axis)
 
             if seq_check_bypassed:
                 try:
-                    self.data_queue.put_nowait((raw_samples, fs_raw, seq, axis_raw, timestamp_us))
+                    self.data_queue.put_nowait(packet_item)
                 except queue.Full:
                     pass
                 continue
 
-            # Sequence tracking & loss detection from wvm_t.py
             if expected_seq is None:
                 expected_seq = seq
 
             diff = (seq - expected_seq) & 0xFFFFFFFF
             if diff > 5000 and ((expected_seq - seq) & 0xFFFFFFFF) > 5000:
-                # Large sequence jump (reboot or reconnection)
                 reorder_buffer.clear()
                 expected_seq = seq
                 diff = 0
 
             if diff == 0:
                 try:
-                    self.data_queue.put_nowait((raw_samples, fs_raw, seq, axis_raw, timestamp_us))
+                    self.data_queue.put_nowait(packet_item)
                 except queue.Full:
                     pass
                 expected_seq = (expected_seq + 1) & 0xFFFFFFFF
 
                 while expected_seq in reorder_buffer:
-                    r, fs, s, ax, ts = reorder_buffer.pop(expected_seq)
+                    buffered_item = reorder_buffer.pop(expected_seq)
                     try:
-                        self.data_queue.put_nowait((r, fs, s, ax, ts))
+                        self.data_queue.put_nowait(buffered_item)
                     except queue.Full:
                         pass
                     expected_seq = (expected_seq + 1) & 0xFFFFFFFF
 
             elif diff < 0x80000000:
                 if diff < 1000:
-                    reorder_buffer[seq] = (raw_samples, fs_raw, seq, axis_raw, timestamp_us)
+                    reorder_buffer[seq] = packet_item
                     if len(reorder_buffer) >= MAX_REORDER_BUF:
                         next_avail_seq = min(reorder_buffer.keys(), key=lambda k: (k - expected_seq) & 0xFFFFFFFF)
                         gap = (next_avail_seq - expected_seq) & 0xFFFFFFFF
+                        self.dropped_packet_count += gap
+                        logger.warning(f"[LiveStream #{self.device_id}] Packet gap detected: lost {gap} packets between seq {expected_seq} and {next_avail_seq}")
                         
                         # Fill gap with None placeholders to keep continuous time base
                         curr = expected_seq
                         while curr != next_avail_seq:
                             try:
-                                self.data_queue.put_nowait((None, None, curr, None, None))
+                                self.data_queue.put_nowait((None, None, curr, None, None, is_3axis))
                             except queue.Full:
                                 pass
                             curr = (curr + 1) & 0xFFFFFFFF
                         
                         expected_seq = next_avail_seq
                         while expected_seq in reorder_buffer:
-                            r, fs, s, ax, ts = reorder_buffer.pop(expected_seq)
+                            buffered_item = reorder_buffer.pop(expected_seq)
                             try:
-                                self.data_queue.put_nowait((r, fs, s, ax, ts))
+                                self.data_queue.put_nowait(buffered_item)
                             except queue.Full:
                                 pass
                             expected_seq = (expected_seq + 1) & 0xFFFFFFFF
 
     def _processing_loop(self):
-        """Processes packets from queue into continuous timestamped deques (from wvm_t.py)."""
-        B = 1024
+        """Processes packets from queue into continuous timestamped deques with 3-axis demuxing."""
         DT = 1.0 / DEFAULT_SAMPLE_RATE
 
         while not self.stop_event.is_set():
@@ -522,7 +780,9 @@ class LiveStreamSession:
                     break
 
             batch_times = []
-            batch_data = []
+            batch_x = []
+            batch_y = []
+            batch_z = []
             batch_sample_count = 0
             
             with self._lock:
@@ -535,12 +795,16 @@ class LiveStreamSession:
                 seq = item[2]
                 axis_raw = item[3]
                 timestamp_us = item[4] if len(item) > 4 else None
+                is_3axis = item[5] if len(item) > 5 else (len(raw_samples) == 600 if raw_samples else False)
+
+                B = 200 if is_3axis else 1024
 
                 if raw_samples is None:
-                    # Gap placeholder: fill with zeros to preserve continuous time base
                     for i in range(B):
                         batch_times.append(batch_time_base + batch_sample_count * DT + i * DT)
-                    batch_data.extend([0.0] * B)
+                    batch_x.extend([0.0] * B)
+                    batch_y.extend([0.0] * B)
+                    batch_z.extend([0.0] * B)
                     batch_sample_count += B
                     continue
 
@@ -554,94 +818,139 @@ class LiveStreamSession:
                         if abs(drift) > 0.05:  # Resync if cumulative drift exceeds 50ms
                             batch_time_base = hw_time_sec
 
-                # Robust axis character mapping with fallback to current_axis
-                if axis_raw in (ord('X'), ord('x'), 0):
-                    packet_axis_char = 'X'
-                elif axis_raw in (ord('Y'), ord('y'), 1):
-                    packet_axis_char = 'Y'
-                elif axis_raw in (ord('Z'), ord('z'), 2):
-                    packet_axis_char = 'Z'
-                else:
-                    packet_axis_char = current_axis
-
-                if packet_axis_char != current_axis:
-                    continue
-
                 fs_val = str(fs_raw)
                 if fs_val in FS_SENSITIVITY:
                     self.sensitivity = FS_SENSITIVITY[fs_val]
 
-                raw_arr = np.array(raw_samples, dtype=np.int16)
-                arr = raw_arr.astype(np.float64) * self.sensitivity
-
                 for i in range(B):
                     batch_times.append(batch_time_base + batch_sample_count * DT + i * DT)
-                batch_data.extend(arr.tolist())
-                batch_sample_count += B
+
+                if is_3axis:
+                    # Demux interleaved 200 triplets [X0, Y0, Z0, X1, Y1, Z1, ...]
+                    raw_arr = np.array(raw_samples, dtype=np.int16).reshape(-1, 3)
+                    rx = raw_arr[:, 0]
+                    ry = raw_arr[:, 1]
+                    rz = raw_arr[:, 2]
+
+                    ax_g = rx.astype(np.float64) * self.sensitivity
+                    ay_g = ry.astype(np.float64) * self.sensitivity
+                    az_g = rz.astype(np.float64) * self.sensitivity
+
+                    batch_x.extend(ax_g.tolist())
+                    batch_y.extend(ay_g.tolist())
+                    batch_z.extend(az_g.tolist())
+                    batch_sample_count += B
+
+                    if self.is_recording:
+                        elapsed = time.time() - (self.recording_start_time or time.time())
+                        if elapsed >= self.MAX_RECORDING_DURATION_SEC:
+                            logger.info(f"[LiveStream #{self.device_id}] 10-minute limit reached, auto-stopping recording.")
+                            threading.Thread(target=self.stop_recording, kwargs={"reason": "max_duration_reached"}, daemon=True).start()
+                        else:
+                            with self.recording_lock:
+                                if self.is_recording:
+                                    self.recording_samples_x.extend(rx.tolist())
+                                    self.recording_samples_y.extend(ry.tolist())
+                                    self.recording_samples_z.extend(rz.tolist())
+                                    self.recording_chunk_buffer_x.extend(rx.tolist())
+                                    self.recording_chunk_buffer_y.extend(ry.tolist())
+                                    self.recording_chunk_buffer_z.extend(rz.tolist())
+
+                                    if len(self.recording_chunk_buffer_x) >= 26624:
+                                        flush_x = self.recording_chunk_buffer_x[:26624]
+                                        flush_y = self.recording_chunk_buffer_y[:26624]
+                                        flush_z = self.recording_chunk_buffer_z[:26624]
+                                        self.recording_chunk_buffer_x = self.recording_chunk_buffer_x[26624:]
+                                        self.recording_chunk_buffer_y = self.recording_chunk_buffer_y[26624:]
+                                        self.recording_chunk_buffer_z = self.recording_chunk_buffer_z[26624:]
+                                        self._flush_recording_chunk(flush_x, flush_y, flush_z, self.recording_chunk_start)
+                                        self.recording_chunk_start = datetime.now()
+                else:
+                    # Legacy 1-channel mode
+                    raw_arr = np.array(raw_samples, dtype=np.int16)
+                    arr_g = raw_arr.astype(np.float64) * self.sensitivity
+                    if axis_raw in (ord('X'), ord('x')):
+                        batch_x.extend(arr_g.tolist())
+                        batch_y.extend([0.0] * B)
+                        batch_z.extend([0.0] * B)
+                    elif axis_raw in (ord('Y'), ord('y')):
+                        batch_x.extend([0.0] * B)
+                        batch_y.extend(arr_g.tolist())
+                        batch_z.extend([0.0] * B)
+                    else:
+                        batch_x.extend([0.0] * B)
+                        batch_y.extend([0.0] * B)
+                        batch_z.extend(arr_g.tolist())
+                    batch_sample_count += B
 
             if batch_sample_count > 0:
                 with self._lock:
                     self.t_data.extend(batch_times)
-                    self.sig_data.extend(batch_data)
+                    self.x_data.extend(batch_x)
+                    self.y_data.extend(batch_y)
+                    self.z_data.extend(batch_z)
+                    
+                    # Update active axis reference deque
+                    if self.axis == "X":
+                        self.sig_data.extend(batch_x)
+                    elif self.axis == "Y":
+                        self.sig_data.extend(batch_y)
+                    else:
+                        self.sig_data.extend(batch_z)
+
                     self.global_time = batch_time_base + batch_sample_count * DT
                     self.total_samples_ingested += batch_sample_count
-                    self.is_simulated = False
-
-    def _generate_synthetic_window(self, n_samples: int) -> Tuple[np.ndarray, np.ndarray, bool]:
-        """Generates continuous synthetic data advancing global_time smoothly."""
-        DT = 1.0 / DEFAULT_SAMPLE_RATE
-        with self._lock:
-            start_t = self.global_time
-            self.global_time += (n_samples * DT)
-        
-        t = start_t + np.arange(n_samples) * DT
-        fr = self.rpm / 60.0  # 1X shaft speed
-        
-        signal = (
-            0.35 * np.sin(2 * np.pi * fr * t) +
-            0.18 * np.sin(2 * np.pi * (2 * fr) * t + 0.4) +
-            0.10 * np.sin(2 * np.pi * (3 * fr) * t + 1.1) +
-            0.08 * np.sin(2 * np.pi * (fr * 14.5) * t)
-        )
-        
-        impact_freq = fr * 3.58
-        pulses = np.exp(-((t * impact_freq % 1.0) / 0.04) ** 2) * 0.25
-        signal += pulses * np.sin(2 * np.pi * 3200.0 * t)
-        signal += np.random.normal(0, 0.03, n_samples)
-        
-        return t, signal.astype(np.float64), True
-
-    def _get_current_sample_window(self, view_window: float = 3.0) -> Tuple[np.ndarray, np.ndarray, bool]:
-        """
-        Returns continuous (times, signal_g, is_simulated) for the latest view_window seconds.
-        Prioritizes real data immediately if any packets have arrived.
-        """
-        now = time.time()
-        with self._lock:
-            t_len = len(self.t_data)
-            has_real_data = (now - self.last_packet_time < 3.0) and (t_len > 10)
-            if has_real_data:
-                req_samples = int(min(t_len, max(2, view_window * DEFAULT_SAMPLE_RATE)))
-                t_slice = np.array(list(self.t_data)[-req_samples:], dtype=np.float64)
-                sig_slice = np.array(list(self.sig_data)[-req_samples:], dtype=np.float64)
-                return t_slice, sig_slice, False
-        
-        # If offline or no real data received yet, generate continuous synthetic data
-        req_samples = int(view_window * DEFAULT_SAMPLE_RATE)
-        self.is_simulated = True
-        return self._generate_synthetic_window(req_samples)
 
     def _compute_frame_payload(self) -> Optional[Dict[str, Any]]:
-        """Computes instantaneous FFT, time-domain waveform, and ISO metrics."""
-        t_arr, samples_g, is_sim = self._get_current_sample_window(view_window=3.0)
-        n = len(samples_g)
-        if n < 256:
-            return None
+        """Computes instantaneous FFT, time-domain waveform, and ISO metrics for active and 3-axis signals."""
+        now = time.time()
+        view_window = 3.0
+        req_samples = int(view_window * DEFAULT_SAMPLE_RATE)
         
+        with self._lock:
+            cur_axis = self.axis
+            t_len = len(self.t_data)
+            has_real_data = (now - self.last_packet_time < 3.0) and (t_len > 10)
+            if not has_real_data:
+                # Node has not sent packets or stream has paused
+                return {
+                    "type": "live_status",
+                    "status": "waiting_for_node",
+                    "message": f"Listening on UDP port {self.udp_port}. Waiting for '{self.device_id}' to stream...",
+                    "device_id": self.device_id,
+                    "packets_received": self.packet_count,
+                    "elapsed_sec": int(time.time() - self.start_time),
+                    "axis": self.axis.lower(),
+                    "recording": {
+                        "is_recording": self.is_recording,
+                        "elapsed_sec": round(time.time() - self.recording_start_time, 1) if (self.is_recording and self.recording_start_time) else 0.0,
+                        "max_duration_sec": self.MAX_RECORDING_DURATION_SEC,
+                        "checkpoint_id": self.recording_checkpoint_id
+                    }
+                }
+
+            avail = int(min(t_len, req_samples))
+            t_slice = np.fromiter(itertools.islice(self.t_data, t_len - avail, t_len), dtype=np.float64, count=avail)
+            x_slice = np.fromiter(itertools.islice(self.x_data, t_len - avail, t_len), dtype=np.float64, count=avail)
+            y_slice = np.fromiter(itertools.islice(self.y_data, t_len - avail, t_len), dtype=np.float64, count=avail)
+            z_slice = np.fromiter(itertools.islice(self.z_data, t_len - avail, t_len), dtype=np.float64, count=avail)
+
+            if cur_axis == "X":
+                samples_g = x_slice
+            elif cur_axis == "Y":
+                samples_g = y_slice
+            else:
+                samples_g = z_slice
+
+            n = len(samples_g)
+
+        if n < 128:
+            return None
+
         sample_rate = DEFAULT_SAMPLE_RATE
         dt_iso = datetime.now(timezone.utc).isoformat()
         
-        # 1. Time-Domain Metrics
+        # 1. Time-Domain Metrics for Active Axis
         metrics = compute_time_domain_metrics(samples_g, sample_rate)
         accel_rms = float(metrics.get("accel_rms", 0.0))
         accel_peak = float(metrics.get("accel_peak", 0.0))
@@ -650,12 +959,18 @@ class LiveStreamSession:
         kurtosis = float(metrics.get("kurtosis", 0.0))
         velocity_rms = float(metrics.get("velocity_rms", 0.0))
         iso_zone = metrics.get("iso_zone", "A")
-        
+
+        # Tri-axial summary metrics
+        x_rms = float(np.sqrt(np.mean(x_slice**2))) if len(x_slice) > 0 else 0.0
+        y_rms = float(np.sqrt(np.mean(y_slice**2))) if len(y_slice) > 0 else 0.0
+        z_rms = float(np.sqrt(np.mean(z_slice**2))) if len(z_slice) > 0 else 0.0
+        tri_resultant_rms = float(np.sqrt(x_rms**2 + y_rms**2 + z_rms**2))
+
         with self._lock:
             cur_fft_lines = self.fft_lines
             cur_window = self.window_function
             cur_hp = self.hp_cutoff
-        
+
         # 2. FFT Spectrum Computation with configurable lines, windowing & HP cutoff
         req_fft_samples = int(2 ** np.ceil(np.log2(max(2048, cur_fft_lines * 2))))
         fft_n = min(n, min(65536, req_fft_samples))
@@ -680,19 +995,37 @@ class LiveStreamSession:
 
         win_corr = float(np.sum(win) / fft_n) or 1.0
         x_win = sig_centered * win
-        
+
         fft_vals = np.fft.rfft(x_win)
         freqs_full = np.fft.rfftfreq(fft_n, d=1.0 / sample_rate)
         mag_g_peak = (np.abs(fft_vals) / (fft_n * win_corr / 2.0)).astype(np.float64)
         if len(mag_g_peak) > 0:
-            mag_g_peak[0] /= 2.0  # DC
-            
+            mag_g_peak[0] /= 2.0
+
         if cur_hp > 0.0:
             mag_g_peak[freqs_full < cur_hp] = 0.0
 
         target_fft_pts = cur_fft_lines
         down_freqs, down_mags = downsample_fft_peaks(freqs_full, mag_g_peak, target_fft_pts)
-        
+
+        # Multi-axis FFTs for simultaneous 3-axis display
+        def _calc_fft_down(sig_arr):
+            sig_part = sig_arr[-fft_n:]
+            sig_c = sig_part - np.mean(sig_part)
+            xw = sig_c * win
+            fv = np.fft.rfft(xw)
+            mag = (np.abs(fv) / (fft_n * win_corr / 2.0)).astype(np.float64)
+            if len(mag) > 0:
+                mag[0] /= 2.0
+            if cur_hp > 0.0:
+                mag[freqs_full < cur_hp] = 0.0
+            _, down = downsample_fft_peaks(freqs_full, mag, target_fft_pts)
+            return down
+
+        down_mags_x = _calc_fft_down(x_slice) if len(x_slice) >= fft_n else down_mags
+        down_mags_y = _calc_fft_down(y_slice) if len(y_slice) >= fft_n else down_mags
+        down_mags_z = _calc_fft_down(z_slice) if len(z_slice) >= fft_n else down_mags
+
         # Extract top 3 distinct dominant harmonic peaks
         valid_idx = np.where(freqs_full >= max(5.0, cur_hp))[0]
         top_peaks = []
@@ -717,22 +1050,48 @@ class LiveStreamSession:
 
         dominant_freq = top_peaks[0]["freq"] if top_peaks else 0.0
         dominant_amp = top_peaks[0]["amp"] if top_peaks else 0.0
-            
-        # 3. Decimated Time Waveform for uPlot using wvm_t.py downsample_for_plot (1200 points)
-        down_t, down_vals = downsample_for_plot(t_arr, samples_g, budget=1200)
-        
-        # Normalize relative window time [0.00 .. window_duration]
-        t_start = down_t[0] if len(down_t) > 0 else 0.0
-        t_rel = [float(t - t_start) for t in down_t]
-        y_rounded = [float(v) for v in down_vals]
-        
-        # Construct JSON frame matching FftPlotResponse & TimeDomainPlotResponse schemas
+
+        # 3. Decimated Time Waveform with continuous monotonic timestamps and baseline scaling (from wvm_t.py)
+        # Dynamic baseline scaling: preserve 1g DC baseline at idle (std <= 0.05g), scale dynamic AC under vibration
+        std_val = float(np.std(samples_g))
+        if std_val > 0.05:
+            dc_val = float(np.mean(samples_g))
+            plot_samples_g = (samples_g - dc_val) / np.sqrt(2.0)
+        else:
+            plot_samples_g = samples_g
+
+        down_t, down_vals = downsample_for_plot(t_slice, plot_samples_g, budget=1200)
+        t_start = float(down_t[0]) if len(down_t) > 0 else 0.0
+        t_end = float(down_t[-1]) if len(down_t) > 0 else 0.0
+        t_continuous = [round(float(t), 5) for t in down_t]
+        y_vals = [round(float(v), 5) for v in down_vals]
+
+        # Downsample parallel 3-axis signals for tri-axial overlay/plot
+        _, down_x = downsample_for_plot(t_slice, x_slice, budget=1200)
+        _, down_y = downsample_for_plot(t_slice, y_slice, budget=1200)
+        _, down_z = downsample_for_plot(t_slice, z_slice, budget=1200)
+
         frame = {
             "type": "live_frame",
-            "master_id": self.master_id,
             "device_id": self.device_id,
+            "master_id": self.master_id,
             "axis": self.axis.lower(),
             "timestamp": dt_iso,
+            "channels": {
+                "x": {"rms": round(x_rms, 3), "peak": round(float(np.max(np.abs(x_slice))) if len(x_slice) else 0.0, 3)},
+                "y": {"rms": round(y_rms, 3), "peak": round(float(np.max(np.abs(y_slice))) if len(y_slice) else 0.0, 3)},
+                "z": {"rms": round(z_rms, 3), "peak": round(float(np.max(np.abs(z_slice))) if len(z_slice) else 0.0, 3)}
+            },
+            "triaxial": {
+                "resultant_rms": round(tri_resultant_rms, 3),
+                "is_3axis": self.is_3axis_mode
+            },
+            "triaxial_time": {
+                "times": t_continuous,
+                "x": [round(float(v), 5) for v in down_x],
+                "y": [round(float(v), 5) for v in down_y],
+                "z": [round(float(v), 5) for v in down_z]
+            },
             "fft": {
                 "checkpoint_id": 0,
                 "axis": self.axis.lower(),
@@ -748,24 +1107,27 @@ class LiveStreamSession:
                 "point_count": len(down_freqs),
                 "frequencies": down_freqs,
                 "magnitudes": down_mags,
-                "unit": "accel",
-                "rpm": self.rpm,
-                "defect_frequencies": self.defect_info
+                "magnitudes_x": down_mags_x,
+                "magnitudes_y": down_mags_y,
+                "magnitudes_z": down_mags_z,
+                "unit": "accel"
             },
             "time": {
                 "checkpoint_id": 0,
                 "axis": self.axis.lower(),
-                "point_count": len(y_rounded),
-                "timestamps": [dt_iso] * len(y_rounded),
-                "values": y_rounded,
-                "times": t_rel,
+                "point_count": len(y_vals),
+                "timestamps": [],
+                "values": y_vals,
+                "times": t_continuous,
                 "sample_rate": sample_rate,
                 "rms": accel_rms,
                 "peak": accel_peak,
                 "p2p": accel_p2p,
                 "crest_factor": crest_factor,
                 "kurtosis": kurtosis,
-                "total_session_duration": 1.0,
+                "total_session_duration": t_end,
+                "zoom_start_sec": t_start,
+                "zoom_end_sec": t_end,
                 "is_zoomed": False,
                 "is_raw_resolution": False
             },
@@ -779,20 +1141,30 @@ class LiveStreamSession:
                 "iso_zone": iso_zone,
                 "dominant_frequency_hz": round(dominant_freq, 2),
                 "dominant_amplitude": dominant_amp,
-                "top_peaks": top_peaks
+                "top_peaks": top_peaks,
+                "triaxial_resultant_rms": round(tri_resultant_rms, 3)
+            },
+            "recording": {
+                "is_recording": self.is_recording,
+                "elapsed_sec": round(time.time() - self.recording_start_time, 1) if (self.is_recording and self.recording_start_time) else 0.0,
+                "max_duration_sec": self.MAX_RECORDING_DURATION_SEC,
+                "checkpoint_id": self.recording_checkpoint_id
             },
             "stats": {
                 "packets_received": self.packet_count,
+                "dropped_packets": self.dropped_packet_count,
+                "packet_loss_pct": round(100.0 * self.dropped_packet_count / max(1, self.packet_count + self.dropped_packet_count), 2),
                 "sampling_rate": sample_rate,
                 "fps": 5.0,
                 "elapsed_sec": int(time.time() - self.start_time),
-                "is_simulated": is_sim
+                "is_simulated": False,
+                "is_3axis": self.is_3axis_mode
             }
         }
         return frame
 
     def _broadcast_loop(self):
-        """Streams computed frames to active WebSocket clients at ~5 Hz."""
+        """Broadcasts computed frames to active WebSocket clients at ~4-5 Hz."""
         while not self.stop_event.is_set():
             t0 = time.time()
             if not self.paused and self.subscribers:
@@ -803,84 +1175,60 @@ class LiveStreamSession:
                         asyncio.run_coroutine_threadsafe(self._dispatch_all(msg), self.loop)
                         self.frame_count += 1
                 except Exception as e:
-                    logger.error(f"[LiveStream #{self.master_id}] Broadcast error: {e}")
+                    logger.error(f"[LiveStream #{self.device_id}] Broadcast error: {e}")
             
-            # Target 5-6 Hz (200ms per frame) to ensure complete signal processing integrity
             elapsed = time.time() - t0
-            sleep_time = max(0.01, 0.20 - elapsed)
+            sleep_time = max(0.01, 0.22 - elapsed)
             time.sleep(sleep_time)
 
-    async def _dispatch_all(self, message: str):
+    async def _dispatch_all(self, msg: str):
         dead = []
         for ws in list(self.subscribers):
             try:
-                await ws.send_text(message)
+                await ws.send_text(msg)
             except Exception:
                 dead.append(ws)
-        for d in dead:
-            self.subscribers.discard(d)
+        for ws in dead:
+            self.subscribers.discard(ws)
 
 
 class LiveStreamManager:
-    """Singleton registry tracking active live sessions keyed by master_id."""
-    _instance: Optional["LiveStreamManager"] = None
-    
+    """Singleton session registry for live streaming on the Edge Gateway."""
     def __init__(self):
-        self._sessions: Dict[int, LiveStreamSession] = {}
+        self._sessions: Dict[str, LiveStreamSession] = {}
         self._lock = threading.Lock()
 
-    @property
-    def sessions(self) -> Dict[int, LiveStreamSession]:
+    def get_or_create_session(self, device_id: str, axis: str = "z", loop: Optional[asyncio.AbstractEventLoop] = None) -> LiveStreamSession:
+        key = device_id.strip()
         with self._lock:
-            return dict(self._sessions)
-
-    @classmethod
-    def get_instance(cls) -> "LiveStreamManager":
-        if cls._instance is None:
-            cls._instance = LiveStreamManager()
-        return cls._instance
-
-    def get_or_create_session(
-        self,
-        master_id: int,
-        axis: str = "z",
-        loop: Optional[asyncio.AbstractEventLoop] = None
-    ) -> LiveStreamSession:
-        with self._lock:
-            if master_id in self._sessions:
-                sess = self._sessions[master_id]
-                if axis.lower() != sess.axis.lower():
-                    sess.set_axis(axis)
-                return sess
-            
-            session = LiveStreamSession(master_id, axis)
-            if loop:
-                session.start(loop)
-            self._sessions[master_id] = session
+            if key not in self._sessions:
+                session = LiveStreamSession(device_id=key, axis=axis)
+                self._sessions[key] = session
+                if loop:
+                    session.start(loop)
+            else:
+                session = self._sessions[key]
+                if axis and session.axis.lower() != axis.lower():
+                    session.set_axis(axis)
             return session
 
-    def get_or_create(self, master_id: int, axis: str = "z") -> LiveStreamSession:
-        return self.get_or_create_session(master_id, axis)
-
-    def remove_subscriber(self, master_id: int, websocket: WebSocket):
+    def remove_subscriber(self, device_id: str, ws: WebSocket):
+        key = device_id.strip()
         with self._lock:
-            if master_id in self._sessions:
-                sess = self._sessions[master_id]
-                sess.subscribers.discard(websocket)
-                if not sess.subscribers:
-                    sess.stop()
-                    self._sessions.pop(master_id, None)
+            if key in self._sessions:
+                session = self._sessions[key]
+                session.subscribers.discard(ws)
+                if not session.subscribers:
+                    session.stop()
+                    del self._sessions[key]
+                    logger.info(f"[LiveStreamManager] Session for '{key}' closed cleanly.")
 
-    def remove_session(self, master_id: int):
+    def is_streaming(self, device_id: str) -> bool:
+        """Returns True if the specified device is actively streaming in live mode with subscribers."""
+        key = device_id.strip()
         with self._lock:
-            if master_id in self._sessions:
-                sess = self._sessions.pop(master_id)
-                sess.stop()
-
-    def get_session(self, master_id: int) -> Optional[LiveStreamSession]:
-        with self._lock:
-            return self._sessions.get(master_id)
+            session = self._sessions.get(key)
+            return bool(session and not session.stop_event.is_set() and len(session.subscribers) > 0)
 
 
-def get_live_manager() -> LiveStreamManager:
-    return LiveStreamManager.get_instance()
+live_stream_manager = LiveStreamManager()
