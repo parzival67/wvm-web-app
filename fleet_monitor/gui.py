@@ -160,6 +160,7 @@ _stop_callbacks   = {}
 _axis_callbacks   = {}
 _range_callbacks  = {}
 _test_callbacks   = {}
+_calib_callbacks  = {}
 
 
 def _make_device_callbacks(name):
@@ -184,16 +185,21 @@ def _make_device_callbacks(name):
         if _service:
             _service.send_self_test(name)
 
+    def _calib(s, a):
+        if _service:
+            _service.send_calibrate(name)
+
     _start_callbacks[name]  = _start
     _stop_callbacks[name]   = _stop
     _axis_callbacks[name]   = _axis
     _range_callbacks[name]  = _range
     _test_callbacks[name]   = _test
+    _calib_callbacks[name]  = _calib
 
 
 def _remove_device_callbacks(name):
     for d in (_start_callbacks, _stop_callbacks, _axis_callbacks,
-              _range_callbacks, _test_callbacks):
+              _range_callbacks, _test_callbacks, _calib_callbacks):
         d.pop(name, None)
 
 
@@ -323,17 +329,92 @@ def _run_device_ota(device_name, ota_url):
     _service.log(f"[OTA → {device_name}] Sending OTA command with URL: {ota_url}")
     _service.send_ota(device_name, ota_url)
 
+# Per-device callbacks for OTA screen actions
+_ota_calib_callbacks  = {}
+_ota_test_callbacks   = {}
+_ota_reboot_callbacks = {}
+
+
+def _make_ota_action_callbacks(name):
+    def _calib(s, a):
+        if _service:
+            _service.log(f"[OTA Screen] Sending CALIBRATE to '{name}'...")
+            _service.send_calibrate(name)
+
+    def _test(s, a):
+        if _service:
+            _service.log(f"[OTA Screen] Sending SELF_TEST to '{name}'...")
+            _service.send_self_test(name)
+
+    def _reboot(s, a):
+        if _service:
+            _service.log(f"[OTA Screen] Sending REBOOT to '{name}'...")
+            _service.send_reboot(name)
+
+    _ota_calib_callbacks[name]  = _calib
+    _ota_test_callbacks[name]   = _test
+    _ota_reboot_callbacks[name] = _reboot
+
+
+def _remove_ota_action_callbacks(name):
+    _ota_calib_callbacks.pop(name, None)
+    _ota_test_callbacks.pop(name, None)
+    _ota_reboot_callbacks.pop(name, None)
+
+
+def _cb_ota_calibrate_selected(sender, app_data):
+    if not _service:
+        return
+    global _known_devices_ota
+    for name in _known_devices_ota:
+        chk_tag = f"chk_ota_{name}"
+        if dpg.does_item_exist(chk_tag) and dpg.get_value(chk_tag):
+            _service.log(f"[OTA Screen] Sending CALIBRATE to '{name}'...")
+            _service.send_calibrate(name)
+
+
+def _cb_ota_selftest_selected(sender, app_data):
+    if not _service:
+        return
+    global _known_devices_ota
+    for name in _known_devices_ota:
+        chk_tag = f"chk_ota_{name}"
+        if dpg.does_item_exist(chk_tag) and dpg.get_value(chk_tag):
+            _service.log(f"[OTA Screen] Sending SELF_TEST to '{name}'...")
+            _service.send_self_test(name)
+
+
+def _cb_ota_reboot_selected(sender, app_data):
+    if not _service:
+        return
+    global _known_devices_ota
+    for name in _known_devices_ota:
+        chk_tag = f"chk_ota_{name}"
+        if dpg.does_item_exist(chk_tag) and dpg.get_value(chk_tag):
+            _service.log(f"[OTA Screen] Sending REBOOT to '{name}'...")
+            _service.send_reboot(name)
+
+
 def _create_ota_row(name):
+    _make_ota_action_callbacks(name)
     with dpg.table_row(parent="ota_table", tag=f"ota_row_{name}"):
         dpg.add_checkbox(default_value=False, tag=f"chk_ota_{name}")
         dpg.add_text(name, color=(100, 200, 255))
         dpg.add_text("—",       tag=f"ota_ip_{name}")
         dpg.add_text("UNKNOWN", tag=f"ota_state_{name}", color=(251, 191, 36))
-        dpg.add_progress_bar(tag=f"ota_progress_{name}", default_value=0.0, overlay="0%", width=180)
+        dpg.add_progress_bar(tag=f"ota_progress_{name}", default_value=0.0, overlay="0%", width=160)
+        with dpg.group(horizontal=True):
+            dpg.add_button(label="CALIB", tag=f"btn_ota_calib_{name}", width=48, callback=_ota_calib_callbacks[name])
+            dpg.add_button(label="TEST", tag=f"btn_ota_test_{name}", width=44, callback=_ota_test_callbacks[name])
+            dpg.add_button(label="REBOOT", tag=f"btn_ota_reboot_{name}", width=54, callback=_ota_reboot_callbacks[name])
+            if dpg.does_item_exist("red_btn_theme"):
+                dpg.bind_item_theme(f"btn_ota_reboot_{name}", "red_btn_theme")
+
 
 def _remove_ota_row(name):
     tags = [
-        f"ota_row_{name}", f"chk_ota_{name}", f"ota_ip_{name}", f"ota_state_{name}", f"ota_progress_{name}"
+        f"ota_row_{name}", f"chk_ota_{name}", f"ota_ip_{name}", f"ota_state_{name}", f"ota_progress_{name}",
+        f"btn_ota_calib_{name}", f"btn_ota_test_{name}", f"btn_ota_reboot_{name}"
     ]
     for tag in tags:
         try:
@@ -341,6 +422,7 @@ def _remove_ota_row(name):
                 dpg.delete_item(tag)
         except Exception:
             pass
+    _remove_ota_action_callbacks(name)
 
 # Config callbacks and row helpers
 _reboot_callbacks = {}
@@ -563,6 +645,9 @@ def _create_device_row(name):
             dpg.add_button(label="TEST", width=44, tag=f"btn_test_{name}",
                            callback=_test_callbacks[name])
 
+            dpg.add_button(label="CALIB", width=46, tag=f"btn_calib_{name}",
+                           callback=_calib_callbacks[name])
+
 
 def _remove_device_row(name):
     """Remove the row and all tagged items for a device."""
@@ -572,7 +657,7 @@ def _remove_device_row(name):
         f"state_{name}", f"rssi_{name}", f"port_{name}",
         f"rate_{name}", f"tput_{name}", f"loss_{name}", f"jitter_{name}",
         f"axis_{name}", f"range_{name}",
-        f"btn_start_{name}", f"btn_stop_{name}", f"btn_test_{name}",
+        f"btn_start_{name}", f"btn_stop_{name}", f"btn_test_{name}", f"btn_calib_{name}",
     ]
     for tag in tags:
         try:
@@ -1042,9 +1127,13 @@ def build_gui(service):
                             dpg.add_text("SELECT DEVICES FOR UPDATE", color=(100, 200, 255))
                             if _font_bold:
                                 dpg.bind_item_font(dpg.last_item(), _font_bold)
-                            dpg.add_spacer(width=20)
-                            dpg.add_button(label="SELECT ALL", callback=_cb_ota_select_all, width=90)
-                            dpg.add_button(label="CLEAR ALL", callback=_cb_ota_clear_all, width=90)
+                            dpg.add_spacer(width=16)
+                            dpg.add_button(label="SELECT ALL", callback=_cb_ota_select_all, width=85)
+                            dpg.add_button(label="CLEAR ALL", callback=_cb_ota_clear_all, width=80)
+                            dpg.add_spacer(width=12)
+                            dpg.add_button(label="CALIBRATE SELECTED", callback=_cb_ota_calibrate_selected, width=145)
+                            dpg.add_button(label="SELF-TEST SELECTED", callback=_cb_ota_selftest_selected, width=140)
+                            dpg.add_button(label="REBOOT SELECTED", callback=_cb_ota_reboot_selected, width=125)
 
                         dpg.add_spacer(height=8)
                         with dpg.table(
@@ -1056,10 +1145,11 @@ def build_gui(service):
                             policy=dpg.mvTable_SizingFixedFit,
                         ):
                             dpg.add_table_column(parent="ota_table", label="Update?",       width_fixed=True,  init_width_or_weight=65)
-                            dpg.add_table_column(parent="ota_table", label="Device Name",   width_fixed=True,  init_width_or_weight=160)
-                            dpg.add_table_column(parent="ota_table", label="IP Address",    width_fixed=True,  init_width_or_weight=130)
-                            dpg.add_table_column(parent="ota_table", label="State",         width_fixed=True,  init_width_or_weight=90)
-                            dpg.add_table_column(parent="ota_table", label="OTA Progress",  width_fixed=True,  init_width_or_weight=200)
+                            dpg.add_table_column(parent="ota_table", label="Device Name",   width_fixed=True,  init_width_or_weight=150)
+                            dpg.add_table_column(parent="ota_table", label="IP Address",    width_fixed=True,  init_width_or_weight=125)
+                            dpg.add_table_column(parent="ota_table", label="State",         width_fixed=True,  init_width_or_weight=85)
+                            dpg.add_table_column(parent="ota_table", label="OTA Progress",  width_fixed=True,  init_width_or_weight=170)
+                            dpg.add_table_column(parent="ota_table", label="Actions",       width_stretch=True, init_width_or_weight=0)
 
             with dpg.tab(label="Config", tag="tab_config"):
                 with dpg.group(horizontal=True):

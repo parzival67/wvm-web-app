@@ -619,6 +619,60 @@ def send_device_command(device_id: str, req: CommandRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Failed to send command: {e}")
 
 
+@router.post("/{device_id}/calibrate")
+def calibrate_single_device(device_id: str) -> Dict[str, Any]:
+    """Dispatch zero-offset calibration command ('CALIBRATE') to a sensor node."""
+    scanner = get_scanner()
+    if not scanner.is_connected:
+        raise HTTPException(status_code=503, detail="MQTT broker not connected")
+    success = scanner.send_raw_command(device_id, "CALIBRATE")
+    if not success:
+        raise HTTPException(status_code=500, detail=f"Failed to dispatch CALIBRATE to {device_id}")
+    return {
+        "status": "success",
+        "device_id": device_id,
+        "command": "CALIBRATE",
+        "message": f"Zero-offset calibration command dispatched to {device_id}.",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.post("/{device_id}/self-test")
+def self_test_single_device(device_id: str) -> Dict[str, Any]:
+    """Dispatch hardware self-test command ('SELF_TEST') to a sensor node."""
+    scanner = get_scanner()
+    if not scanner.is_connected:
+        raise HTTPException(status_code=503, detail="MQTT broker not connected")
+    success = scanner.send_raw_command(device_id, "SELF_TEST")
+    if not success:
+        raise HTTPException(status_code=500, detail=f"Failed to dispatch SELF_TEST to {device_id}")
+    return {
+        "status": "success",
+        "device_id": device_id,
+        "command": "SELF_TEST",
+        "message": f"Hardware self-test command dispatched to {device_id}.",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.post("/{device_id}/reboot")
+def reboot_single_device(device_id: str) -> Dict[str, Any]:
+    """Dispatch REBOOT command to a sensor node."""
+    scanner = get_scanner()
+    if not scanner.is_connected:
+        raise HTTPException(status_code=503, detail="MQTT broker not connected")
+    success = scanner.send_raw_command(device_id, "REBOOT")
+    if not success:
+        raise HTTPException(status_code=500, detail=f"Failed to dispatch REBOOT to {device_id}")
+    return {
+        "status": "success",
+        "device_id": device_id,
+        "command": "REBOOT",
+        "message": f"Reboot command dispatched to {device_id}.",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 @router.get("/{device_id}/config")
 def get_device_config(
     device_id: str,

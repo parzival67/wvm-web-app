@@ -242,15 +242,13 @@ export const AppContent: React.FC = () => {
         onOpenHelp={() => setHelpModalOpen(true)}
       />
 
-        {/* Main Workspace Area (Each section hosts its own top toolbar) */}
-        <div className={`flex-1 flex flex-col h-full overflow-hidden ${
-          activeNav === "vibration" ? "bg-background" : "bg-white dark:bg-background"
+      {/* Main Workspace Area (Each section hosts its own top toolbar) */}
+      <div className={`flex-1 flex flex-col h-full overflow-hidden ${activeNav === "vibration" ? "bg-background" : "bg-white dark:bg-background"
         }`}>
-          {/* Main Content */}
-          <main className={`flex-1 ${
-            activeNav === "vibration"
-              ? "overflow-hidden p-2"
-              : activeNav === "analytics"
+        {/* Main Content */}
+        <main className={`flex-1 ${activeNav === "vibration"
+            ? "overflow-hidden p-2"
+            : activeNav === "analytics"
               ? "overflow-y-auto px-4 py-2.5 bg-white dark:bg-background"
               : "overflow-y-auto px-4 py-3 bg-white dark:bg-background"
           }`}>

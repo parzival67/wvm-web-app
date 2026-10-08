@@ -132,6 +132,28 @@ class BatchRebootRequest(BaseModel):
     device_ids: List[str]
 
 
+class BatchActionRequest(BaseModel):
+    device_ids: List[str]
+
+
+class BatchConfigRequest(BaseModel):
+    device_ids: List[str]
+    accel_range_g: Optional[int] = None
+    measurement_axis: Optional[str] = None
+
+
+class BatchCommandRequest(BaseModel):
+    device_ids: List[str]
+    command: str
+
+
+class BatchStreamRequest(BaseModel):
+    device_ids: List[str]
+    action: str = "STOP"
+    target_ip: Optional[str] = None
+    port: Optional[int] = 12345
+
+
 # ---------------------------------------------------------------------------
 # Firmware Binary Management Endpoints
 # ---------------------------------------------------------------------------
@@ -361,6 +383,9 @@ def get_fleet_ota_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "battery_v": n.get("battery_v", 0.0),
             "current_firmware": n.get("firmware", "—"),
             "ota_progress": live_progress,
+            "accel_range_g": n.get("accel_range_g", 4),
+            "measurement_axis": n.get("measurement_axis", "Z"),
+            "port": n.get("port", 12345),
             "last_seen": n.get("last_seen"),
             "last_seen_sec_ago": n.get("last_seen_sec_ago"),
             "last_update": last_hist,
@@ -492,6 +517,164 @@ def reboot_devices(req: BatchRebootRequest) -> Dict[str, Any]:
 
     return {
         "status": "success",
+        "results": results,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.post("/calibrate")
+def calibrate_devices(req: BatchActionRequest) -> Dict[str, Any]:
+    """
+    Dispatch zero-offset calibration command ('CALIBRATE') to one or more sensor nodes.
+    Commands the node to compute and store zero-g offset trim for accelerometer channels.
+    """
+    scanner = get_scanner()
+    if not scanner.is_connected:
+        raise HTTPException(status_code=503, detail="MQTT Broker is currently offline.")
+
+    results = {}
+    dispatched_count = 0
+    for dev_id in req.device_ids:
+        success = scanner.send_raw_command(dev_id, "CALIBRATE")
+        results[dev_id] = "calibrate_dispatched" if success else "failed"
+        if success:
+            dispatched_count += 1
+            logger.info(f"[Fleet] Dispatched CALIBRATE command to '{dev_id}'")
+
+    return {
+        "status": "success" if dispatched_count > 0 else "failed",
+        "dispatched_count": dispatched_count,
+        "results": results,
+        "message": f"Zero-offset calibration command dispatched to {dispatched_count} device(s).",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.post("/self-test")
+def self_test_devices(req: BatchActionRequest) -> Dict[str, Any]:
+    """
+    Dispatch transducer hardware self-test command ('SELF_TEST') to one or more sensor nodes.
+    Actuates internal MEMS electrostatic deflection to verify sensor silicon integrity.
+    """
+    scanner = get_scanner()
+    if not scanner.is_connected:
+        raise HTTPException(status_code=503, detail="MQTT Broker is currently offline.")
+
+    results = {}
+    dispatched_count = 0
+    for dev_id in req.device_ids:
+        success = scanner.send_raw_command(dev_id, "SELF_TEST")
+        results[dev_id] = "self_test_dispatched" if success else "failed"
+        if success:
+            dispatched_count += 1
+            logger.info(f"[Fleet] Dispatched SELF_TEST command to '{dev_id}'")
+
+    return {
+        "status": "success" if dispatched_count > 0 else "failed",
+        "dispatched_count": dispatched_count,
+        "results": results,
+        "message": f"Hardware self-test command dispatched to {dispatched_count} device(s).",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.post("/batch-config")
+def batch_configure_devices(
+    req: BatchConfigRequest,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Apply measurement axis and/or full-scale acceleration range across multiple nodes simultaneously.
+    """
+    scanner = get_scanner()
+    if not scanner.is_connected:
+        raise HTTPException(status_code=503, detail="MQTT Broker is currently offline.")
+
+    results = {}
+    dispatched_count = 0
+    for dev_id in req.device_ids:
+        try:
+            res = scanner.set_device_config(
+                device_id=dev_id,
+                accel_range_g=req.accel_range_g,
+                measurement_axis=req.measurement_axis,
+            )
+            results[dev_id] = res
+            if res.get("success"):
+                dispatched_count += 1
+        except Exception as e:
+            results[dev_id] = {"success": False, "error": str(e)}
+
+    return {
+        "status": "success" if dispatched_count > 0 else "partial",
+        "dispatched_count": dispatched_count,
+        "results": results,
+        "message": f"Updated hardware configuration for {dispatched_count} device(s).",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.post("/batch-command")
+def batch_send_command(req: BatchCommandRequest) -> Dict[str, Any]:
+    """
+    Dispatch arbitrary command string to multiple sensor nodes via MQTT.
+    """
+    scanner = get_scanner()
+    if not scanner.is_connected:
+        raise HTTPException(status_code=503, detail="MQTT Broker is currently offline.")
+
+    cmd_clean = req.command.strip()
+    if not cmd_clean:
+        raise HTTPException(status_code=400, detail="Command cannot be empty.")
+
+    results = {}
+    dispatched_count = 0
+    for dev_id in req.device_ids:
+        success = scanner.send_raw_command(dev_id, cmd_clean)
+        results[dev_id] = "dispatched" if success else "failed"
+        if success:
+            dispatched_count += 1
+
+    return {
+        "status": "success" if dispatched_count > 0 else "failed",
+        "command": cmd_clean,
+        "dispatched_count": dispatched_count,
+        "results": results,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.post("/batch-stream")
+def batch_stream_control(req: BatchStreamRequest) -> Dict[str, Any]:
+    """
+    Start or stop UDP streaming across selected devices.
+    """
+    scanner = get_scanner()
+    if not scanner.is_connected:
+        raise HTTPException(status_code=503, detail="MQTT Broker is currently offline.")
+
+    action_clean = req.action.upper().strip()
+    results = {}
+    dispatched_count = 0
+    target_ip = req.target_ip or get_server_lan_ip()
+
+    for dev_id in req.device_ids:
+        node_info = scanner._nodes.get(dev_id, {})
+        port = req.port or node_info.get("port", 12345)
+        if action_clean == "START":
+            cmd = f"START {target_ip}:{port}"
+        else:
+            cmd = "STOP"
+
+        success = scanner.send_raw_command(dev_id, cmd)
+        results[dev_id] = "dispatched" if success else "failed"
+        if success:
+            dispatched_count += 1
+
+    return {
+        "status": "success" if dispatched_count > 0 else "failed",
+        "action": action_clean,
+        "dispatched_count": dispatched_count,
         "results": results,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }

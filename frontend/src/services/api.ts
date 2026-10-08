@@ -322,12 +322,15 @@ export interface DeviceOtaHistoryItem {
 export interface FleetOtaDevice {
   device_id: string
   ip: string
+  port?: number
   online: boolean
   state: string
   rssi: number
   battery_v: number
   current_firmware: string
   ota_progress: number
+  accel_range_g?: number
+  measurement_axis?: string
   last_seen?: string | null
   last_seen_sec_ago?: number | null
   last_update?: {
@@ -1238,6 +1241,68 @@ export const api = {
   rebootFleetDevices: async (deviceIds: string[]): Promise<any> => {
     const res = await apiClient.post("/devices/ota/reboot", { device_ids: deviceIds })
     return res.data
+  },
+
+  calibrateFleetDevices: async (deviceIds: string[]): Promise<any> => {
+    const res = await apiClient.post("/devices/ota/calibrate", { device_ids: deviceIds })
+    return res.data
+  },
+
+  selfTestFleetDevices: async (deviceIds: string[]): Promise<any> => {
+    const res = await apiClient.post("/devices/ota/self-test", { device_ids: deviceIds })
+    return res.data
+  },
+
+  batchConfigFleetDevices: async (
+    deviceIds: string[],
+    config: { accel_range_g?: number; measurement_axis?: string }
+  ): Promise<any> => {
+    const res = await apiClient.post("/devices/ota/batch-config", {
+      device_ids: deviceIds,
+      accel_range_g: config.accel_range_g,
+      measurement_axis: config.measurement_axis,
+    })
+    return res.data
+  },
+
+  batchCommandFleetDevices: async (deviceIds: string[], command: string): Promise<any> => {
+    const res = await apiClient.post("/devices/ota/batch-command", {
+      device_ids: deviceIds,
+      command,
+    })
+    return res.data
+  },
+
+  batchStreamControlFleetDevices: async (
+    deviceIds: string[],
+    action: "START" | "STOP",
+    targetIp?: string,
+    port?: number
+  ): Promise<any> => {
+    const res = await apiClient.post("/devices/ota/batch-stream", {
+      device_ids: deviceIds,
+      action,
+      target_ip: targetIp,
+      port: port || 12345,
+    })
+    return res.data
+  },
+
+  calibrateDevice: async (deviceId: string): Promise<any> => {
+    const res = await apiClient.post(`/devices/${encodeURIComponent(deviceId)}/calibrate`)
+    return res.data
+  },
+
+  selfTestDevice: async (deviceId: string): Promise<any> => {
+    const res = await apiClient.post(`/devices/${encodeURIComponent(deviceId)}/self-test`)
+    return res.data
+  },
+
+  setDeviceConfig: async (
+    deviceId: string,
+    config: { accel_range_g?: number; measurement_axis?: string; sample_duration_s?: number }
+  ): Promise<any> => {
+    return api.configureDevice(deviceId, config)
   },
 
   getOtaHistory: async (deviceId?: string): Promise<DeviceOtaHistoryItem[]> => {
