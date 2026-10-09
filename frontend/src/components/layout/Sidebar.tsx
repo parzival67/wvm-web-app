@@ -66,7 +66,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <TooltipProvider delayDuration={150}>
       <aside
-        className={`flex flex-col border-r border-[#262626] bg-[#0a0a0a] text-neutral-200 transition-all duration-200 ease-in-out select-none relative z-30 ${
+        className={`flex flex-col border-r border-[#262626] bg-[#0a0a0a] text-neutral-200 transition-[width] duration-200 ease-in-out select-none relative z-30 ${
           collapsed ? "w-14" : "w-60"
         } h-screen`}
       >
@@ -113,7 +113,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 key={item.id}
                 onClick={() => onSelectNav(item.id)}
-                className={`w-full flex items-center gap-2.5 rounded-[3px] px-2 py-1.5 text-xs font-medium transition-colors text-left cursor-pointer ${
+                className={`w-full flex items-center gap-2.5 rounded-[3px] px-2 py-1.5 text-xs font-medium text-left cursor-pointer ${
                   isActive
                     ? "bg-sky-500/15 text-sky-400 font-semibold border border-sky-500/30"
                     : "text-neutral-400 hover:bg-[#181818] hover:text-neutral-200 border border-transparent"

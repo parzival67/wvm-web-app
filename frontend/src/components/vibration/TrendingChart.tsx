@@ -216,14 +216,14 @@ export const TrendingChart: React.FC<TrendingChartProps> = ({
         {},
         {
           label: "Velocity RMS",
-          stroke: isDark ? "#38bdf8" : "#0284c7", // Clean Precision Cyan/Sky
-          width: 1.5,
-          fill: createGradientFill(isDark ? "56, 189, 248" : "2, 132, 199"),
+          stroke: isDark ? "#38bdf8" : "#0ea5e9", // Clean Precision Cyan/Sky
+          width: isDark ? 1.4 : 1.0,
+          fill: createGradientFill(isDark ? "56, 189, 248" : "14, 165, 233"),
           points: {
             show: true,
             size: 3,
             stroke: isDark ? "#0c4a6e" : "#e0f2fe",
-            fill: isDark ? "#38bdf8" : "#0284c7",
+            fill: isDark ? "#38bdf8" : "#0ea5e9",
             width: 1,
           },
           value: (_u, v) => (v != null ? `${v.toFixed(2)} mm/s` : "—"),
@@ -292,27 +292,27 @@ export const TrendingChart: React.FC<TrendingChartProps> = ({
         {},
         {
           label: "Accel RMS",
-          stroke: isDark ? "#818cf8" : "#4f46e5", // Indigo
-          width: 1.5,
-          fill: createGradientFill(isDark ? "129, 140, 248" : "79, 70, 229"),
+          stroke: isDark ? "#818cf8" : "#6366f1", // Indigo
+          width: isDark ? 1.4 : 1.0,
+          fill: createGradientFill(isDark ? "129, 140, 248" : "99, 102, 241"),
           points: {
             show: true,
             size: 3,
             stroke: isDark ? "#312e81" : "#e0e7ff",
-            fill: isDark ? "#818cf8" : "#4f46e5",
+            fill: isDark ? "#818cf8" : "#6366f1",
             width: 1,
           },
           value: (_u, v) => (v != null ? `${v.toFixed(3)} g` : "—"),
         },
         {
           label: "Accel Pk-Pk",
-          stroke: isDark ? "#fbbf24" : "#d97706", // Amber
-          width: 1.2,
+          stroke: isDark ? "#fbbf24" : "#f59e0b", // Amber
+          width: isDark ? 1.2 : 0.9,
           points: {
             show: true,
             size: 2.5,
             stroke: isDark ? "#78350f" : "#fef3c7",
-            fill: isDark ? "#fbbf24" : "#d97706",
+            fill: isDark ? "#fbbf24" : "#f59e0b",
             width: 1,
           },
           value: (_u, v) => (v != null ? `${v.toFixed(3)} g` : "—"),
@@ -367,14 +367,14 @@ export const TrendingChart: React.FC<TrendingChartProps> = ({
         {
           scale: "y",
           label: "Crest Factor (CF)",
-          stroke: isDark ? "#2dd4bf" : "#0d9488", // Teal
-          width: 1.5,
-          fill: createGradientFill(isDark ? "45, 212, 191" : "13, 148, 136"),
+          stroke: isDark ? "#2dd4bf" : "#14b8a6", // Teal
+          width: isDark ? 1.4 : 1.0,
+          fill: createGradientFill(isDark ? "45, 212, 191" : "20, 184, 166"),
           points: {
             show: true,
             size: 3,
             stroke: isDark ? "#134e4a" : "#ccfbf1",
-            fill: isDark ? "#2dd4bf" : "#0d9488",
+            fill: isDark ? "#2dd4bf" : "#14b8a6",
             width: 1,
           },
           value: (_u, v) => (v != null ? `${v.toFixed(2)}` : "—"),
@@ -382,13 +382,13 @@ export const TrendingChart: React.FC<TrendingChartProps> = ({
         {
           scale: "y2",
           label: "Kurtosis (Ku)",
-          stroke: isDark ? "#fb7185" : "#e11d48", // Rose
-          width: 1.2,
+          stroke: isDark ? "#fb7185" : "#f43f5e", // Rose
+          width: isDark ? 1.2 : 0.9,
           points: {
             show: true,
             size: 3,
             stroke: isDark ? "#881337" : "#ffe4e6",
-            fill: isDark ? "#fb7185" : "#e11d48",
+            fill: isDark ? "#fb7185" : "#f43f5e",
             width: 1,
           },
           value: (_u, v) => (v != null ? `${v.toFixed(2)}` : "—"),
@@ -454,8 +454,8 @@ export const TrendingChart: React.FC<TrendingChartProps> = ({
             u.over.style.cursor = "crosshair"
             const tt = document.createElement("div")
             tt.className = isDark
-              ? "absolute hidden z-50 pointer-events-none select-none rounded-[4px] bg-[#121316]/95 text-neutral-100 border border-neutral-700/80 shadow-md backdrop-blur-md px-2 py-1 text-[11px] font-mono whitespace-nowrap transition-opacity duration-75"
-              : "absolute hidden z-50 pointer-events-none select-none rounded-[4px] bg-white/95 text-slate-900 border border-slate-300 shadow-lg backdrop-blur-md px-2 py-1 text-[11px] font-mono whitespace-nowrap transition-opacity duration-75"
+              ? "absolute hidden z-50 pointer-events-none select-none rounded-[4px] bg-[#121316]/95 text-neutral-100 border border-neutral-700/80 shadow-md backdrop-blur-md px-2 py-1 text-[11px] font-mono whitespace-nowrap"
+              : "absolute hidden z-50 pointer-events-none select-none rounded-[4px] bg-white/95 text-slate-900 border border-slate-300 shadow-lg backdrop-blur-md px-2 py-1 text-[11px] font-mono whitespace-nowrap"
             u.over.appendChild(tt)
             tooltipElementRef.current = tt
           },

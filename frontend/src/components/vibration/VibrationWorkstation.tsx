@@ -137,8 +137,9 @@ const BEARING_DEFECT_THEMES = {
 // Flat, Minimalist Palette for Industrial Diagnostics
 const THEME = {
   accent: "#38bdf8", // Refined Ice Cyan (Luminous, crisp, eliminates dark-mode blue clutter)
-  accentLight: "#0284c7", // Precision Cerulean for light mode
-  baseline: "rgba(239, 68, 68, 0.45)", // Light-red, semi-transparent baseline (background reference)
+  accentLight: "#0ea5e9", // Precision Sky-500 for light mode (airy, clean)
+  baseline: "rgba(239, 68, 68, 0.45)", // Light-red, semi-transparent baseline (dark mode)
+  baselineLight: "rgba(239, 68, 68, 0.25)", // Soft delicate baseline for light mode
   dominant: "#f59e0b", // Amber-500 for Dominant Frequency / Harmonic Cursors (1X..10X)
 }
 
@@ -146,30 +147,30 @@ const THEME = {
 const AXIS_THEME = {
   x: {
     dark: "#fb7185",    // Rose-400 (Vivid, luminous coral-rose)
-    light: "#e11d48",   // Rose-600
+    light: "#f43f5e",   // Rose-500 (Soft, bright coral-rose, never harsh or bold)
     label: "X-Axis",
     bgDark: "rgba(251, 113, 133, 0.12)",
-    bgLight: "rgba(225, 29, 72, 0.08)",
+    bgLight: "rgba(244, 63, 94, 0.08)",
     borderDark: "rgba(251, 113, 133, 0.35)",
-    borderLight: "rgba(225, 29, 72, 0.30)",
+    borderLight: "rgba(244, 63, 94, 0.25)",
   },
   y: {
     dark: "#34d399",    // Emerald-400 (Mint-emerald)
-    light: "#059669",   // Emerald-600
+    light: "#10b981",   // Emerald-500 (Fresh mint-emerald, avoids dark forest tone)
     label: "Y-Axis",
     bgDark: "rgba(52, 211, 153, 0.12)",
-    bgLight: "rgba(5, 150, 105, 0.08)",
+    bgLight: "rgba(16, 185, 129, 0.08)",
     borderDark: "rgba(52, 211, 153, 0.35)",
-    borderLight: "rgba(5, 150, 105, 0.30)",
+    borderLight: "rgba(16, 185, 129, 0.25)",
   },
   z: {
     dark: "#38bdf8",    // Sky-400 (Crisp, vibrant azure)
-    light: "#0284c7",   // Sky-600
+    light: "#0ea5e9",   // Sky-500 (Clean, luminous cyan-sky, avoids dark navy)
     label: "Z-Axis",
     bgDark: "rgba(56, 189, 248, 0.12)",
-    bgLight: "rgba(2, 132, 199, 0.08)",
+    bgLight: "rgba(14, 165, 233, 0.08)",
     borderDark: "rgba(56, 189, 248, 0.35)",
-    borderLight: "rgba(2, 132, 199, 0.30)",
+    borderLight: "rgba(14, 165, 233, 0.25)",
   },
 } as const
 
@@ -3758,7 +3759,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               return [effMin - pad, effMax + pad]
             }
 
-            return [0, effMax > 0 ? effMax * 1.15 : 1]
+            const minUpper = (mode === "fft" || mode === "defects") && selectedUnit === "accel" && spectrumType !== "psd" ? 0.01 : 0.001
+            return [0, Math.max(minUpper, effMax > 0 ? effMax * 1.15 : minUpper)]
           },
         },
       },
@@ -3768,43 +3770,43 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         {
           label: "X-Axis",
           stroke: isDark ? AXIS_THEME.x.dark : AXIS_THEME.x.light,
-          width: 0.85,
+          width: isDark ? 0.75 : 0.6,
           show: selectedAxes.x,
         },
         {
           label: "Y-Axis",
           stroke: isDark ? AXIS_THEME.y.dark : AXIS_THEME.y.light,
-          width: 0.85,
+          width: isDark ? 0.75 : 0.6,
           show: selectedAxes.y,
         },
         {
           label: "Z-Axis",
           stroke: isDark ? AXIS_THEME.z.dark : AXIS_THEME.z.light,
-          width: 0.85,
+          width: isDark ? 0.75 : 0.6,
           show: selectedAxes.z,
         },
         ...(showBaseline
           ? [
             {
               label: spectrumType === "psd" ? "Baseline PSD" : "Baseline Reference",
-              stroke: THEME.baseline,
-              width: 0.6,
+              stroke: isDark ? THEME.baseline : THEME.baselineLight,
+              width: isDark ? 0.55 : 0.4,
             },
           ]
           : []),
       ] : [
         {}, // X axis (time)
         {
-          label: `${selectedAxis.toUpperCase()} Waveform`,
-          stroke: isDark ? (AXIS_THEME[selectedAxis]?.dark || THEME.accent) : (AXIS_THEME[selectedAxis]?.light || THEME.accentLight),
-          width: 0.85,
+          label: `${selectedTimeAxis.toUpperCase()} Waveform`,
+          stroke: isDark ? (AXIS_THEME[selectedTimeAxis]?.dark || THEME.accent) : (AXIS_THEME[selectedTimeAxis]?.light || THEME.accentLight),
+          width: isDark ? 0.75 : 0.6,
         },
         ...(showBaseline
           ? [
             {
               label: "Baseline Waveform",
-              stroke: THEME.baseline,
-              width: 0.6,
+              stroke: isDark ? THEME.baseline : THEME.baselineLight,
+              width: isDark ? 0.55 : 0.4,
             },
           ]
           : []),
@@ -4609,16 +4611,16 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       series: [
         {}, // X axis
         {
-          label: `${selectedAxis.toUpperCase()} Waveform`,
-          stroke: isDark ? (AXIS_THEME[selectedAxis]?.dark || THEME.accent) : (AXIS_THEME[selectedAxis]?.light || THEME.accentLight),
-          width: 0.85,
+          label: `${selectedTimeAxis.toUpperCase()} Waveform`,
+          stroke: isDark ? (AXIS_THEME[selectedTimeAxis]?.dark || THEME.accent) : (AXIS_THEME[selectedTimeAxis]?.light || THEME.accentLight),
+          width: isDark ? 0.75 : 0.6,
         },
         ...(showBaseline
           ? [
             {
               label: "Baseline Reference",
-              stroke: THEME.baseline,
-              width: 0.6,
+              stroke: isDark ? THEME.baseline : THEME.baselineLight,
+              width: isDark ? 0.55 : 0.4,
             },
           ]
           : []),
@@ -7202,40 +7204,6 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 {/* Always-Mounted Canvas Container */}
                 <div ref={chartContainerRef} className="absolute inset-0 w-full h-full" />
 
-                {/* Channel Badges HUD Overlay (Spectrum & Time Domain) */}
-                <div className="absolute top-2.5 right-3 z-10 flex items-center gap-2 px-2.5 py-1 rounded-md bg-card/85 backdrop-blur-md border border-border/70 shadow-xs text-[10.5px] font-mono select-none">
-                  {(["x", "y", "z"] as AxisType[]).map((ax) => {
-                    const isChecked = mode === "timedomain" ? selectedTimeAxis === ax : selectedAxes[ax]
-                    const theme = AXIS_THEME[ax]
-                    const color = isDark ? theme.dark : theme.light
-                    return (
-                      <button
-                        key={ax}
-                        type="button"
-                        onClick={() => (mode === "timedomain" ? handleToggleTimeAxis(ax) : handleToggleFftAxis(ax))}
-                        className={`flex items-center gap-1.5 transition-opacity cursor-pointer ${
-                          isChecked ? "opacity-100" : "opacity-35 hover:opacity-75"
-                        }`}
-                        title={
-                          mode === "timedomain"
-                            ? `Switch to ${ax.toUpperCase()} axis waveform`
-                            : `Toggle ${ax.toUpperCase()} axis spectrum`
-                        }
-                      >
-                        <span className="w-2.5 h-0.75 rounded-full" style={{ backgroundColor: isChecked ? color : "#71717a" }} />
-                        <span className="font-bold uppercase leading-none" style={{ color: isChecked ? color : undefined }}>
-                          {ax}
-                        </span>
-                      </button>
-                    )
-                  })}
-                  {showBaseline && (
-                    <span className="flex items-center gap-1.5 border-l border-border/60 pl-2 text-muted-foreground text-[10px]">
-                      <span className="w-2.5 h-0.75 rounded-full bg-rose-500/60" />
-                      <span>Base</span>
-                    </span>
-                  )}
-                </div>
 
                 {/* Non-Disruptive Top Gradient Loading Indicator (Zero Screen Flashing/Glitching) */}
                 {loading && (
@@ -7394,36 +7362,6 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   {/* Always-Mounted Canvas Container */}
                   <div ref={timeChartContainerRef} className="absolute inset-0 w-full h-full" />
 
-                  {/* Channel Badges HUD Overlay for Time Series */}
-                  <div className="absolute top-2.5 right-3 z-10 flex items-center gap-2 px-2.5 py-1 rounded-md bg-card/85 backdrop-blur-md border border-border/70 shadow-xs text-[10.5px] font-mono select-none">
-                    {(["x", "y", "z"] as AxisType[]).map((ax) => {
-                      const isChecked = selectedTimeAxis === ax
-                      const theme = AXIS_THEME[ax]
-                      const color = isDark ? theme.dark : theme.light
-                      return (
-                        <button
-                          key={ax}
-                          type="button"
-                          onClick={() => handleToggleTimeAxis(ax)}
-                          className={`flex items-center gap-1.5 transition-opacity cursor-pointer ${
-                            isChecked ? "opacity-100" : "opacity-35 hover:opacity-75"
-                          }`}
-                          title={`Switch Time Series to ${ax.toUpperCase()} axis`}
-                        >
-                          <span className="w-2.5 h-0.75 rounded-full" style={{ backgroundColor: isChecked ? color : "#71717a" }} />
-                          <span className="font-bold uppercase leading-none" style={{ color: isChecked ? color : undefined }}>
-                            {ax}
-                          </span>
-                        </button>
-                      )
-                    })}
-                    {showBaseline && (
-                      <span className="flex items-center gap-1.5 border-l border-border/60 pl-2 text-muted-foreground text-[10px]">
-                        <span className="w-2.5 h-0.75 rounded-full bg-rose-500/60" />
-                        <span>Base</span>
-                      </span>
-                    )}
-                  </div>
 
                   {/* Non-Disruptive Top Loading Indicator */}
                   {(loading || timeZoomLoading) && (

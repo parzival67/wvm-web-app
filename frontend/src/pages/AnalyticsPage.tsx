@@ -273,7 +273,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             <button
               type="button"
               onClick={() => setShowSidebar((prev) => !prev)}
-              className={`px-2 py-1 rounded text-[11px] border transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`px-2 py-1 rounded text-[11px] border cursor-pointer flex items-center gap-1.5 ${
                 showSidebar
                   ? "bg-muted/40 text-foreground border-border/60 font-medium"
                   : "border-border/40 text-muted-foreground hover:text-foreground"
@@ -347,7 +347,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedTrigger("all")}
-                  className={`px-1.5 py-0.5 rounded transition-all cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded cursor-pointer ${
                     selectedTrigger === "all"
                       ? "bg-background text-foreground font-semibold shadow-2xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -358,7 +358,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedTrigger("idle")}
-                  className={`px-1.5 py-0.5 rounded transition-all cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded cursor-pointer ${
                     selectedTrigger === "idle"
                       ? "bg-background text-foreground font-semibold shadow-2xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -370,7 +370,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedTrigger("interval")}
-                  className={`px-1.5 py-0.5 rounded transition-all cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded cursor-pointer ${
                     selectedTrigger === "interval"
                       ? "bg-background text-foreground font-semibold shadow-2xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -381,7 +381,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedTrigger("manual")}
-                  className={`px-1.5 py-0.5 rounded transition-all cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded cursor-pointer ${
                     selectedTrigger === "manual"
                       ? "bg-background text-foreground font-semibold shadow-2xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -403,7 +403,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                     key={hor}
                     type="button"
                     onClick={() => setSelectedHorizon(hor)}
-                    className={`px-1.5 py-0.5 rounded font-medium transition-all cursor-pointer uppercase ${
+                    className={`px-1.5 py-0.5 rounded font-medium cursor-pointer uppercase ${
                       selectedHorizon === hor
                         ? "bg-background text-foreground font-bold shadow-2xs"
                         : "text-muted-foreground hover:text-foreground"
@@ -441,7 +441,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setMetricMode("velocity")}
-                  className={`px-2 py-0.5 rounded transition-all cursor-pointer ${
+                  className={`px-2 py-0.5 rounded cursor-pointer ${
                     metricMode === "velocity"
                       ? "bg-background text-foreground font-semibold shadow-2xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -452,7 +452,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setMetricMode("accel")}
-                  className={`px-2 py-0.5 rounded transition-all cursor-pointer ${
+                  className={`px-2 py-0.5 rounded cursor-pointer ${
                     metricMode === "accel"
                       ? "bg-background text-foreground font-semibold shadow-2xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -463,7 +463,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setMetricMode("impulsiveness")}
-                  className={`px-2 py-0.5 rounded transition-all cursor-pointer ${
+                  className={`px-2 py-0.5 rounded cursor-pointer ${
                     metricMode === "impulsiveness"
                       ? "bg-background text-foreground font-semibold shadow-2xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -485,7 +485,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                     key={ax}
                     type="button"
                     onClick={() => setSelectedAxis(ax)}
-                    className={`w-5 h-4.5 rounded font-bold uppercase transition-all cursor-pointer flex items-center justify-center ${
+                    className={`w-5 h-4.5 rounded font-bold uppercase cursor-pointer flex items-center justify-center ${
                       selectedAxis === ax
                         ? "bg-background text-foreground font-bold shadow-2xs"
                         : "text-muted-foreground hover:text-foreground"
@@ -506,7 +506,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setScaleMode("iso")}
-                  className={`px-1.5 py-0.5 rounded transition-all cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded cursor-pointer ${
                     scaleMode === "iso"
                       ? "bg-background text-foreground font-semibold shadow-2xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -518,7 +518,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setScaleMode("auto")}
-                  className={`px-1.5 py-0.5 rounded transition-all cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded cursor-pointer ${
                     scaleMode === "auto"
                       ? "bg-background text-foreground font-semibold shadow-2xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -530,7 +530,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setScaleMode("log")}
-                  className={`px-1.5 py-0.5 rounded transition-all cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded cursor-pointer ${
                     scaleMode === "log"
                       ? "bg-background text-foreground font-semibold shadow-2xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -548,7 +548,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             <button
               type="button"
               onClick={() => setShowThresholds(!showThresholds)}
-              className={`px-1.5 py-0.5 rounded text-[10.5px] border transition-all cursor-pointer flex items-center gap-1 ${
+              className={`px-1.5 py-0.5 rounded text-[10.5px] border cursor-pointer flex items-center gap-1 ${
                 showThresholds
                   ? "bg-muted/40 text-foreground border-border/60 font-medium"
                   : "border-transparent text-muted-foreground hover:text-foreground"
@@ -564,7 +564,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
               <button
                 type="button"
                 onClick={() => setShowForecast(!showForecast)}
-                className={`px-1.5 py-0.5 rounded text-[10.5px] border transition-all cursor-pointer flex items-center gap-1 ${
+                className={`px-1.5 py-0.5 rounded text-[10.5px] border cursor-pointer flex items-center gap-1 ${
                   showForecast
                     ? "bg-muted/40 text-foreground border-border/60 font-medium"
                     : "border-transparent text-muted-foreground hover:text-foreground"
@@ -602,7 +602,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowSidebar(false)}
-                  className="h-5 w-5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 flex items-center justify-center cursor-pointer transition-colors"
+                  className="h-5 w-5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 flex items-center justify-center cursor-pointer"
                   title="Collapse Sidebar"
                 >
                   <PanelLeftClose className="h-3.5 w-3.5" />
@@ -624,7 +624,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                       return (
                         <tr
                           key={z.zone}
-                          className={`transition-colors ${
+                          className={`${
                             isActive ? `${z.activeBg} font-medium` : "hover:bg-muted/20"
                           }`}
                           title={`${z.condition}: ${z.description}`}
@@ -871,7 +871,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                     onClick={() =>
                       onNavigateToDiagnostics(selectedMachineId || undefined, inspectedPoint.checkpoint_id)
                     }
-                    className="w-full h-7 text-[11px] font-medium rounded gap-1.5 cursor-pointer bg-muted/20 hover:bg-muted/50 border-border/60 text-foreground transition-all hover:border-sky-500/40 hover:text-sky-400"
+                    className="w-full h-7 text-[11px] font-medium rounded gap-1.5 cursor-pointer bg-muted/20 hover:bg-muted/50 border-border/60 text-foreground hover:border-sky-500/40 hover:text-sky-400"
                   >
                     <span>Inspect Diagnostics</span>
                     <ExternalLink className="h-3 w-3" />
@@ -888,7 +888,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
         ) : (
           <div
             onClick={() => setShowSidebar(true)}
-            className="w-8 shrink-0 flex flex-col items-center py-2 bg-card border border-border/70 rounded-md cursor-pointer hover:border-sky-500/50 hover:bg-muted/20 transition-all h-full group select-none"
+            className="w-8 shrink-0 flex flex-col items-center py-2 bg-card border border-border/70 rounded-md cursor-pointer hover:border-sky-500/50 hover:bg-muted/20 h-full group select-none"
             title="Click to Expand Analytics Sidebar"
           >
             <Button

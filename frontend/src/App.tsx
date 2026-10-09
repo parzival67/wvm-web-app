@@ -64,7 +64,8 @@ function parseUrlRoute(): NavState {
 
 export const AppContent: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
-    return localStorage.getItem("wvm-sidebar-collapsed") === "true"
+    const saved = localStorage.getItem("wvm-sidebar-collapsed")
+    return saved !== null ? saved === "true" : true
   })
 
   // URL-driven persistent route state
