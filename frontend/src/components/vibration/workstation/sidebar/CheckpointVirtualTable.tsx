@@ -113,12 +113,12 @@ export const CheckpointVirtualTable: React.FC<CheckpointVirtualTableProps> = ({
             <span>{isDeleteMode ? "Cancel" : "Delete"}</span>
           </button>
 
-          {!isDeleteMode && activeCheckpointId && (
+          {!isDeleteMode && (activeCheckpointId != null || (workstationMode === "waterfall" && selectedWaterfallIds.size > 0)) && (
             <button
               type="button"
               onClick={onClearActiveCheckpoint}
               className="px-1.5 py-0.5 rounded text-[9.5px] font-sans font-medium text-sky-600 dark:text-sky-400 hover:text-sky-500 hover:bg-sky-500/10 border border-sky-500/30 transition-colors cursor-pointer"
-              title="Deselect active capture"
+              title={workstationMode === "waterfall" ? "Clear all selected captures" : "Deselect active capture"}
             >
               Clear
             </button>

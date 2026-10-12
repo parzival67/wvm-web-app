@@ -21,6 +21,8 @@ import {
   ColormapTheme,
   CameraPreset,
 } from "@/components/vibration/Waterfall3DPlot"
+import { FrequencyDualSlider } from "@/components/vibration/FrequencyDualSlider"
+import { FftSettingsSection } from "@/components/vibration/workstation/drawer/FftSettingsSection"
 import { TimeHorizon, TriggerFilter, getIsoDotColor } from "./types"
 
 interface WaterfallSidebarProps {
@@ -35,13 +37,23 @@ interface WaterfallSidebarProps {
   waterfallSearchText: string
   waterfallAxis: "z" | "x" | "y" | "triaxial"
   waterfallUnit: "vel" | "accel"
-  waterfallCutoff: number
+  waterfallFreqMin?: number
+  waterfallFreqMax?: number
+  waterfallCutoff?: number
   waterfallAmpScale: "linear" | "sqrt" | "log"
   waterfallStyle: WaterfallStyle
   waterfallColormap: ColormapTheme
   waterfallHeightScale: number
   waterfallAutoRotate: boolean
   waterfallCameraPreset: CameraPreset
+  spectrumType?: "fft" | "psd"
+  onToggleSpectrumType?: (mode: "fft" | "psd") => void
+  windowFunction?: string
+  onChangeWindowFunction?: (val: string) => void
+  fftLines?: number
+  onChangeFftLines?: (val: number) => void
+  hpCutoffFreq?: number
+  onChangeHpCutoffFreq?: (val: number) => void
   collapsedSections: {
     checkpoints: boolean
     dsp: boolean
@@ -64,7 +76,9 @@ interface WaterfallSidebarProps {
   setHoveredSliceIdx: (idx: number | null) => void
   setWaterfallAxis: (a: "z" | "x" | "y" | "triaxial") => void
   setWaterfallUnit: (u: "vel" | "accel") => void
-  setWaterfallCutoff: (c: number) => void
+  setWaterfallFreqMin?: (min: number) => void
+  setWaterfallFreqMax?: (max: number) => void
+  setWaterfallCutoff?: (c: number) => void
   setWaterfallAmpScale: (s: "linear" | "sqrt" | "log") => void
   setWaterfallStyle: (st: WaterfallStyle) => void
   setWaterfallColormap: (c: ColormapTheme) => void
@@ -85,13 +99,23 @@ export const WaterfallSidebar: React.FC<WaterfallSidebarProps> = ({
   waterfallSearchText,
   waterfallAxis,
   waterfallUnit,
-  waterfallCutoff,
+  waterfallFreqMin = 0,
+  waterfallFreqMax = 1000,
+  waterfallCutoff = 1000,
   waterfallAmpScale,
   waterfallStyle,
   waterfallColormap,
   waterfallHeightScale,
   waterfallAutoRotate,
   waterfallCameraPreset,
+  spectrumType = "fft",
+  onToggleSpectrumType,
+  windowFunction = "hann",
+  onChangeWindowFunction,
+  fftLines = 2000,
+  onChangeFftLines,
+  hpCutoffFreq = 2.0,
+  onChangeHpCutoffFreq,
   collapsedSections,
   allDisplayedSelected,
   toggleSection,
@@ -109,6 +133,8 @@ export const WaterfallSidebar: React.FC<WaterfallSidebarProps> = ({
   setHoveredSliceIdx,
   setWaterfallAxis,
   setWaterfallUnit,
+  setWaterfallFreqMin,
+  setWaterfallFreqMax,
   setWaterfallCutoff,
   setWaterfallAmpScale,
   setWaterfallStyle,
@@ -146,6 +172,9 @@ export const WaterfallSidebar: React.FC<WaterfallSidebarProps> = ({
       </span>
     )
   }
+
+  const effFreqMin = Math.max(0, waterfallFreqMin ?? 0)
+  const effFreqMax = Math.max(effFreqMin + 10, waterfallFreqMax ?? waterfallCutoff ?? 1000)
 
   return (
     <>
@@ -442,7 +471,7 @@ export const WaterfallSidebar: React.FC<WaterfallSidebarProps> = ({
           </div>
           <div className="flex items-center gap-1.5">
             <span className="text-[9px] font-mono text-muted-foreground bg-muted/50 px-1 py-0.2 rounded border border-border/40">
-              {waterfallAxis.toUpperCase()} · {waterfallUnit === "vel" ? "Vel" : "Acc"} · {waterfallCutoff}Hz
+              {waterfallAxis.toUpperCase()} · {waterfallUnit === "vel" ? "Vel" : "Acc"} · {effFreqMin}–{effFreqMax}Hz
             </span>
             <ChevronDown
               className={`h-3.5 w-3.5 text-muted-foreground transition-transform duration-200 ${
@@ -505,29 +534,21 @@ export const WaterfallSidebar: React.FC<WaterfallSidebarProps> = ({
               </div>
             </div>
 
-            {/* Frequency Cutoff */}
-            <div className="flex flex-col gap-0.5">
-              <div className="flex items-center justify-between text-[9px]">
-                <span className="text-muted-foreground uppercase font-semibold">Frequency Cutoff</span>
-                <span className="font-mono font-bold text-sky-400">{waterfallCutoff} Hz</span>
-              </div>
-              <div className="grid grid-cols-6 gap-0.5 text-[9.5px]">
-                {[100, 200, 500, 1000, 2000, 5000].map((cut) => (
-                  <button
-                    key={cut}
-                    type="button"
-                    onClick={() => setWaterfallCutoff(cut)}
-                    className={`py-0.5 rounded font-medium cursor-pointer text-center border transition-colors ${
-                      waterfallCutoff === cut
-                        ? "bg-sky-500/20 border-sky-500/50 text-sky-400 font-bold"
-                        : "border-border/40 text-muted-foreground hover:text-foreground bg-muted/20"
-                    }`}
-                  >
-                    {cut >= 1000 ? `${cut / 1000}k` : cut}
-                  </button>
-                ))}
-              </div>
-            </div>
+            {/* Frequency Range Dual Slider */}
+            <FrequencyDualSlider
+              freqMin={effFreqMin}
+              freqMax={effFreqMax}
+              onChangeFreqMin={(min) => setWaterfallFreqMin?.(min)}
+              onChangeFreqMax={(max) => {
+                setWaterfallFreqMax?.(max)
+                setWaterfallCutoff?.(max)
+              }}
+              onChangeRange={(min, max) => {
+                setWaterfallFreqMin?.(min)
+                setWaterfallFreqMax?.(max)
+                setWaterfallCutoff?.(max)
+              }}
+            />
 
             {/* Amp Scale */}
             <div className="flex flex-col gap-0.5">
@@ -552,6 +573,20 @@ export const WaterfallSidebar: React.FC<WaterfallSidebarProps> = ({
                   </button>
                 ))}
               </div>
+            </div>
+
+            {/* FFT Settings & Transform (Identical to Diagnostics) */}
+            <div className="pt-1.5 border-t border-border/40">
+              <FftSettingsSection
+                spectrumType={spectrumType}
+                onToggleSpectrumType={(s) => onToggleSpectrumType?.(s)}
+                windowFunction={windowFunction}
+                onChangeWindowFunction={(w) => onChangeWindowFunction?.(w)}
+                fftLines={fftLines}
+                onChangeFftLines={(l) => onChangeFftLines?.(l)}
+                hpCutoffFreq={hpCutoffFreq}
+                onChangeHpCutoffFreq={(c) => onChangeHpCutoffFreq?.(c)}
+              />
             </div>
           </div>
         )}
@@ -585,8 +620,8 @@ export const WaterfallSidebar: React.FC<WaterfallSidebarProps> = ({
             {/* Render Style */}
             <div className="flex flex-col gap-0.5">
               <span className="text-[9px] text-muted-foreground uppercase font-semibold">Render Style</span>
-              <div className="grid grid-cols-3 gap-0.5 text-[9.5px]">
-                {(["ribbons", "surface", "wireframe"] as WaterfallStyle[]).map((st) => (
+              <div className="grid grid-cols-4 gap-0.5 text-[9.5px]">
+                {(["ribbons", "lines", "surface", "wireframe"] as WaterfallStyle[]).map((st) => (
                   <button
                     key={st}
                     type="button"
@@ -605,26 +640,27 @@ export const WaterfallSidebar: React.FC<WaterfallSidebarProps> = ({
 
             {/* Colormap Palette */}
             <div className="flex flex-col gap-0.5">
-              <span className="text-[9px] text-muted-foreground uppercase font-semibold">Scientific Palette</span>
-              <div className="grid grid-cols-4 gap-0.5 text-[9.5px]">
+              <span className="text-[9px] text-muted-foreground uppercase font-semibold">Color Scale</span>
+              <div className="grid grid-cols-5 gap-1 text-[10px]">
                 {[
-                  { key: "turbo", label: "Turbo", dot: "bg-gradient-to-r from-blue-500 via-green-400 to-red-500" },
-                  { key: "viridis", label: "Viridis", dot: "bg-gradient-to-r from-purple-600 via-teal-500 to-yellow-400" },
-                  { key: "magma", label: "Magma", dot: "bg-gradient-to-r from-purple-950 via-rose-500 to-amber-200" },
-                  { key: "neon", label: "Neon", dot: "bg-gradient-to-r from-cyan-400 via-purple-500 to-pink-500" },
+                  { key: "neon", label: "Neon", bar: "bg-gradient-to-r from-blue-900 via-sky-400 to-white" },
+                  { key: "magma", label: "Thermal", bar: "bg-gradient-to-r from-purple-950 via-rose-500 to-amber-200" },
+                  { key: "viridis", label: "Viridis", bar: "bg-gradient-to-r from-purple-800 via-teal-500 to-yellow-300" },
+                  { key: "turbo", label: "Turbo", bar: "bg-gradient-to-r from-indigo-700 via-emerald-400 to-red-500" },
+                  { key: "mono", label: "Mono", bar: "bg-gradient-to-r from-neutral-900 via-neutral-500 to-neutral-100" },
                 ].map((cm) => (
                   <button
                     key={cm.key}
                     type="button"
                     onClick={() => setWaterfallColormap(cm.key as ColormapTheme)}
-                    className={`py-0.5 rounded font-medium cursor-pointer flex items-center justify-center gap-1 border transition-colors ${
+                    className={`py-1 px-1 rounded font-medium cursor-pointer flex flex-col gap-1 border transition-all text-center ${
                       waterfallColormap === cm.key
-                        ? "bg-sky-500/20 border-sky-500/50 text-sky-400 font-bold"
+                        ? "bg-sky-500/15 border-sky-500/60 text-sky-400 font-bold shadow-xs"
                         : "border-border/40 text-muted-foreground hover:text-foreground bg-muted/20"
                     }`}
                   >
-                    <span className={`w-1.5 h-1.5 rounded-full inline-block ${cm.dot}`} />
-                    <span>{cm.label}</span>
+                    <span className="truncate text-[9.5px] leading-tight">{cm.label}</span>
+                    <span className={`w-full h-1 rounded-full ${cm.bar}`} />
                   </button>
                 ))}
               </div>

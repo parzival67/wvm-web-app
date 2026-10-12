@@ -1,0 +1,498 @@
+import React, { useRef, useEffect, useCallback, useMemo } from "react"
+import uPlot from "uplot"
+import "uplot/dist/uPlot.min.css"
+
+export interface SpectrumSeriesItem {
+  id: string
+  label: string
+  stroke: string
+  fill?: string
+  width?: number
+  show?: boolean
+  values: (number | null)[]
+}
+
+export interface BearingDefectFreqs {
+  bpfo?: number
+  bpfi?: number
+  bsf?: number
+  ftf?: number
+}
+
+export interface FftSpectrumChartProps {
+  frequencies: number[]
+  series: SpectrumSeriesItem[]
+  xScaleType?: "linear" | "log"
+  yScaleType?: "linear" | "log"
+  freqMin?: number
+  freqMax?: number
+  yMin?: number | null
+  yMax?: number | null
+  autoscaleY?: boolean
+  unitSuffix?: string
+  isDark?: boolean
+  dominantFreq?: number
+  topPeaks?: Array<{ freq: number; amp: number }>
+  defectFrequencies?: BearingDefectFreqs | null
+  showDefects?: boolean
+  faultBPFO?: boolean
+  faultBPFI?: boolean
+  faultBSF?: boolean
+  faultFTF?: boolean
+  harmonicOrdersCount?: number
+  crossSectionFreq?: number
+  onHoverPoint?: (pt: { freq: number; amp: number } | null) => void
+  onRangeChange?: (min: number, max: number) => void
+  className?: string
+}
+
+export const FftSpectrumChart: React.FC<FftSpectrumChartProps> = ({
+  frequencies,
+  series,
+  xScaleType = "linear",
+  yScaleType = "linear",
+  freqMin,
+  freqMax,
+  yMin,
+  yMax,
+  autoscaleY = true,
+  unitSuffix = "g",
+  isDark = true,
+  dominantFreq = 0,
+  topPeaks = [],
+  defectFrequencies,
+  showDefects = false,
+  faultBPFO = true,
+  faultBPFI = true,
+  faultBSF = true,
+  faultFTF = true,
+  harmonicOrdersCount = 0,
+  crossSectionFreq,
+  onHoverPoint,
+  onRangeChange,
+  className = "",
+}) => {
+  const chartContainerRef = useRef<HTMLDivElement>(null)
+  const uplotInstanceRef = useRef<uPlot | null>(null)
+
+  // Tracking refs to avoid stale callbacks and retain active bounds
+  const sliderMinRef = useRef<number>(freqMin ?? 0)
+  const sliderMaxRef = useRef<number>(freqMax ?? 1000)
+  sliderMinRef.current = freqMin ?? 0
+  sliderMaxRef.current = freqMax ?? 1000
+
+  const autoscaleYRef = useRef<boolean>(autoscaleY)
+  autoscaleYRef.current = autoscaleY
+
+  const manualYMinRef = useRef<number | null>(yMin ?? null)
+  manualYMinRef.current = yMin ?? null
+  const manualYMaxRef = useRef<number | null>(yMax ?? null)
+  manualYMaxRef.current = yMax ?? null
+
+  const annotationsRef = useRef({
+    dominantFreq,
+    topPeaks,
+    defectFrequencies,
+    showDefects,
+    faultBPFO,
+    faultBPFI,
+    faultBSF,
+    faultFTF,
+    harmonicOrdersCount,
+    crossSectionFreq,
+    isDark,
+  })
+  annotationsRef.current = {
+    dominantFreq,
+    topPeaks,
+    defectFrequencies,
+    showDefects,
+    faultBPFO,
+    faultBPFI,
+    faultBSF,
+    faultFTF,
+    harmonicOrdersCount,
+    crossSectionFreq,
+    isDark,
+  }
+
+  // Synchronize plot bounding rect for smooth coordinate mapping
+  const syncPlotBounds = useCallback((u: uPlot) => {
+    if (!u || !chartContainerRef.current) return
+    const rect = chartContainerRef.current.getBoundingClientRect()
+    if (rect.width > 0 && rect.height > 0) {
+      if (u.width !== Math.floor(rect.width) || u.height !== Math.floor(rect.height)) {
+        u.setSize({ width: Math.floor(rect.width), height: Math.floor(rect.height) })
+      }
+    }
+  }, [])
+
+  // Tooltip & Crosshair Plugin
+  const tooltipPlugin = useCallback((): uPlot.Plugin => {
+    return {
+      hooks: {
+        setCursor: (u) => {
+          const idx = u.cursor.idx
+          if (idx != null && u.data[0] && idx < (u.data[0] as number[]).length) {
+            const f = (u.data[0] as number[])[idx]
+            // Search highest value across visible series at hovered frequency
+            let maxA: number | null = null
+            for (let s = 1; s < u.data.length; s++) {
+              if (u.series[s]?.show) {
+                const a = (u.data[s] as (number | null)[])[idx]
+                if (a != null && (maxA == null || a > maxA)) {
+                  maxA = a
+                }
+              }
+            }
+            if (f != null && maxA != null) {
+              onHoverPoint?.({ freq: f, amp: maxA })
+              return
+            }
+          }
+          onHoverPoint?.(null)
+        },
+      },
+    }
+  }, [onHoverPoint])
+
+  // Annotations Overlay Plugin (Defects, Harmonics, Dominant Peaks)
+  const annotationsPlugin = useCallback((): uPlot.Plugin => {
+    return {
+      hooks: {
+        draw: (u) => {
+          const ctx = u.ctx
+          if (!ctx || !u.bbox) return
+          const { top: pTop, height: pHeight, left: pLeft, width: pWidth } = u.bbox
+          if (!Number.isFinite(pTop) || !Number.isFinite(pHeight) || !Number.isFinite(pLeft) || !Number.isFinite(pWidth)) {
+            return
+          }
+
+          const st = annotationsRef.current
+          ctx.save()
+
+          // 1. Dominant 1X Peak Indicator
+          if (st.dominantFreq > 0) {
+            const xPos = u.valToPos(st.dominantFreq, "x", true)
+            if (Number.isFinite(xPos) && xPos >= pLeft && xPos <= pLeft + pWidth) {
+              ctx.beginPath()
+              ctx.setLineDash([3, 3])
+              ctx.strokeStyle = st.isDark ? "#f59e0b" : "#d97706"
+              ctx.lineWidth = 1.0
+              ctx.moveTo(xPos, pTop)
+              ctx.lineTo(xPos, pTop + pHeight)
+              ctx.stroke()
+
+              // Top Triangle Marker
+              ctx.setLineDash([])
+              ctx.fillStyle = st.isDark ? "#f59e0b" : "#d97706"
+              ctx.beginPath()
+              ctx.moveTo(xPos - 4, pTop)
+              ctx.lineTo(xPos + 4, pTop)
+              ctx.lineTo(xPos, pTop + 5)
+              ctx.closePath()
+              ctx.fill()
+            }
+          }
+
+          // 2. Harmonic Orders (2X, 3X, ...)
+          if (st.dominantFreq > 0 && st.harmonicOrdersCount > 1) {
+            ctx.setLineDash([2, 4])
+            ctx.strokeStyle = st.isDark ? "rgba(245, 158, 11, 0.45)" : "rgba(217, 119, 6, 0.45)"
+            ctx.lineWidth = 0.8
+            ctx.fillStyle = st.isDark ? "#fbbf24" : "#b45309"
+            ctx.font = "9px system-ui, sans-serif"
+            ctx.textAlign = "center"
+
+            for (let order = 2; order <= st.harmonicOrdersCount; order++) {
+              const hFreq = st.dominantFreq * order
+              const xPos = u.valToPos(hFreq, "x", true)
+              if (Number.isFinite(xPos) && xPos >= pLeft && xPos <= pLeft + pWidth) {
+                ctx.beginPath()
+                ctx.moveTo(xPos, pTop)
+                ctx.lineTo(xPos, pTop + pHeight)
+                ctx.stroke()
+                ctx.fillText(`${order}X`, xPos, pTop + 10)
+              }
+            }
+          }
+
+          // 3. Bearing Defect Overlays (BPFO, BPFI, BSF, FTF)
+          if (st.showDefects && st.defectFrequencies) {
+            const defects: Array<{ label: string; freq?: number; color: string; active: boolean }> = [
+              { label: "BPFO", freq: st.defectFrequencies.bpfo, color: "#ef4444", active: st.faultBPFO },
+              { label: "BPFI", freq: st.defectFrequencies.bpfi, color: "#ec4899", active: st.faultBPFI },
+              { label: "BSF", freq: st.defectFrequencies.bsf, color: "#a855f7", active: st.faultBSF },
+              { label: "FTF", freq: st.defectFrequencies.ftf, color: "#06b6d4", active: st.faultFTF },
+            ]
+
+            ctx.setLineDash([4, 4])
+            ctx.lineWidth = 1.0
+            ctx.font = "bold 9px system-ui, sans-serif"
+            ctx.textAlign = "center"
+
+            for (const d of defects) {
+              if (d.active && d.freq && d.freq > 0) {
+                const xPos = u.valToPos(d.freq, "x", true)
+                if (Number.isFinite(xPos) && xPos >= pLeft && xPos <= pLeft + pWidth) {
+                  ctx.strokeStyle = d.color
+                  ctx.beginPath()
+                  ctx.moveTo(xPos, pTop)
+                  ctx.lineTo(xPos, pTop + pHeight)
+                  ctx.stroke()
+
+                  ctx.fillStyle = d.color
+                  ctx.fillText(d.label, xPos, pTop + 12)
+                }
+              }
+            }
+          }
+
+          // 4. Cross-Section Frequency Indicator (Minimal Rose Guide)
+          if (st.crossSectionFreq && st.crossSectionFreq > 0) {
+            const xPos = u.valToPos(st.crossSectionFreq, "x", true)
+            if (Number.isFinite(xPos) && xPos >= pLeft && xPos <= pLeft + pWidth) {
+              ctx.beginPath()
+              ctx.setLineDash([3, 3])
+              ctx.strokeStyle = st.isDark ? "rgba(244, 63, 94, 0.55)" : "rgba(225, 29, 72, 0.5)"
+              ctx.lineWidth = 1.0
+              ctx.moveTo(xPos, pTop)
+              ctx.lineTo(xPos, pTop + pHeight)
+              ctx.stroke()
+
+              // Subtle Top Dot
+              ctx.setLineDash([])
+              ctx.fillStyle = st.isDark ? "#fb7185" : "#f43f5e"
+              ctx.beginPath()
+              ctx.arc(xPos, pTop + 2.5, 2.5, 0, Math.PI * 2)
+              ctx.fill()
+            }
+          }
+
+          ctx.restore()
+        },
+      },
+    }
+  }, [])
+
+  // Prepare full data series matrix for uPlot: [frequencies, series1, series2, ...]
+  const fullPlotData = useMemo(() => {
+    if (!frequencies || frequencies.length === 0) return [[], []]
+    const matrix: (number | null)[][] = [frequencies]
+    for (const s of series) {
+      matrix.push(s.values)
+    }
+    return matrix
+  }, [frequencies, series])
+
+  // Initialize or Rebuild uPlot instance upon major scale/mode shifts
+  useEffect(() => {
+    if (!chartContainerRef.current) return
+    const container = chartContainerRef.current
+    const rect = container.getBoundingClientRect()
+    const containerW = Math.floor(rect.width) || container.clientWidth || 800
+    const containerH = Math.floor(rect.height) || container.clientHeight || 350
+
+    const opts: uPlot.Options = {
+      width: containerW,
+      height: containerH,
+      mode: 1,
+      focus: { alpha: 0.3 },
+      cursor: {
+        drag: { setScale: false, x: false, y: false },
+        points: { show: false },
+      },
+      legend: { show: false },
+      scales: {
+        x: {
+          time: false,
+          auto: false,
+          distr: xScaleType === "log" ? 3 : 1,
+          log: 10,
+          range: (_u, _min, _max) => {
+            const min = sliderMinRef.current
+            const max = sliderMaxRef.current
+            if (xScaleType === "log") {
+              const safeMin = min > 0 ? min : 1.0
+              const safeMax = max > safeMin ? max : safeMin * 10
+              return [safeMin, safeMax]
+            }
+            return [min, max > min ? max : min + 10]
+          },
+        },
+        y: {
+          auto: autoscaleYRef.current,
+          distr: yScaleType === "log" ? 3 : 1,
+          log: 10,
+          range: (u, min, max) => {
+            if (!autoscaleYRef.current && manualYMaxRef.current != null) {
+              const yMax = manualYMaxRef.current
+              const yMin = manualYMinRef.current ?? 0
+              if (yScaleType === "log") {
+                const safeMin = yMin > 0 ? yMin : yMax * 1e-4
+                return [safeMin, yMax]
+              }
+              return [yMin, yMax]
+            }
+
+            // Dynamically scan visible data in u.data for exact current maximum
+            let curYMax = -Infinity
+            let curYMin = Infinity
+
+            for (let sIdx = 1; sIdx < u.data.length; sIdx++) {
+              if (u.series[sIdx]?.show !== false) {
+                const sData = u.data[sIdx] as (number | null)[] | undefined
+                if (sData && sData.length > 0) {
+                  for (let i = 0; i < sData.length; i++) {
+                    const val = sData[i]
+                    if (val != null && Number.isFinite(val) && val > 0) {
+                      if (val > curYMax) curYMax = val
+                      if (val < curYMin) curYMin = val
+                    }
+                  }
+                }
+              }
+            }
+
+            if (!Number.isFinite(curYMax) || curYMax <= 0) {
+              curYMax = max > 0 && Number.isFinite(max) ? max : 1.0
+            }
+            if (!Number.isFinite(curYMin) || curYMin <= 0) {
+              curYMin = min > 0 && Number.isFinite(min) ? min : 0
+            }
+
+            if (yScaleType === "log") {
+              const floorDecade = Math.pow(10, Math.floor(Math.log10(Math.max(1e-8, curYMin))))
+              const ceilDecade = Math.pow(10, Math.ceil(Math.log10(curYMax * 1.15)))
+              const dynamicFloor = ceilDecade * 1e-4
+              const minDecade = Math.max(floorDecade, dynamicFloor)
+              return [minDecade, Math.max(minDecade * 10, ceilDecade)]
+            }
+
+            const minUpper = unitSuffix.includes("g") ? 0.005 : 0.05
+            return [0, Math.max(minUpper, curYMax * 1.15)]
+          },
+        },
+      },
+      plugins: [tooltipPlugin(), annotationsPlugin()],
+      series: [
+        {}, // X axis (frequencies)
+        ...series.map((s) => ({
+          label: s.label,
+          stroke: s.stroke,
+          fill: s.fill,
+          width: s.width ?? 0.75,
+          show: s.show !== false,
+        })),
+      ],
+      axes: [
+        {
+          label: xScaleType === "log" ? "Frequency (Hz — Log)" : "Frequency (Hz)",
+          labelSize: 15,
+          labelFont: "500 11px system-ui, sans-serif",
+          font: "10px system-ui, sans-serif",
+          stroke: isDark ? "#a1a1aa" : "#475569",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.08)", width: 1 },
+          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.18)", width: 1, size: 4 },
+          gap: 6,
+          size: 38,
+          values: (_u: uPlot, ticks: number[]) =>
+            ticks.map((t) => {
+              if (t == null || !Number.isFinite(t)) return ""
+              return t >= 1000 ? `${(t / 1000).toFixed(t % 1000 === 0 ? 0 : 1)}k` : `${t.toFixed(t < 10 && t % 1 !== 0 ? 1 : 0)}`
+            }),
+        },
+        {
+          label: `Amplitude (${unitSuffix})`,
+          labelSize: 18,
+          labelFont: "500 11px system-ui, sans-serif",
+          font: "10px system-ui, sans-serif",
+          stroke: isDark ? "#a1a1aa" : "#475569",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.08)", width: 1 },
+          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.18)", width: 1, size: 4 },
+          gap: 6,
+          size: 64,
+        },
+      ],
+      hooks: {
+        setSize: [(u) => syncPlotBounds(u)],
+      },
+    }
+
+    container.innerHTML = ""
+    const plot = new uPlot(opts, fullPlotData as any, container)
+    uplotInstanceRef.current = plot
+    syncPlotBounds(plot)
+
+    if (sliderMaxRef.current > sliderMinRef.current) {
+      plot.setScale("x", { min: sliderMinRef.current, max: sliderMaxRef.current })
+    }
+
+    const resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.floor(entry.contentRect.width)
+        const h = Math.floor(entry.contentRect.height)
+        if (w > 0 && h > 0 && uplotInstanceRef.current) {
+          uplotInstanceRef.current.setSize({ width: w, height: h })
+          uplotInstanceRef.current.redraw()
+          syncPlotBounds(uplotInstanceRef.current)
+        }
+      }
+    })
+
+    resizeObserver.observe(container)
+
+    return () => {
+      resizeObserver.disconnect()
+      if (uplotInstanceRef.current) {
+        uplotInstanceRef.current.destroy()
+        uplotInstanceRef.current = null
+      }
+    }
+  }, [xScaleType, yScaleType, unitSuffix, isDark, series.length])
+
+  // In-Place Data Update Effect (Rapid, Zero Canvas Rebuild)
+  useEffect(() => {
+    const u = uplotInstanceRef.current
+    if (!u || !fullPlotData || fullPlotData.length === 0) return
+
+    const resetScales = autoscaleYRef.current || manualYMaxRef.current == null
+    u.setData(fullPlotData as any, resetScales)
+
+    if (sliderMaxRef.current > sliderMinRef.current) {
+      u.setScale("x", { min: sliderMinRef.current, max: sliderMaxRef.current })
+    }
+    if (!autoscaleYRef.current && manualYMaxRef.current != null) {
+      u.setScale("y", { min: manualYMinRef.current ?? 0, max: manualYMaxRef.current })
+    }
+    u.redraw()
+  }, [fullPlotData])
+
+  // In-Place X Scale Zoom Pan Sync
+  useEffect(() => {
+    const u = uplotInstanceRef.current
+    if (!u) return
+    const min = freqMin ?? 0
+    const max = freqMax ?? 1000
+    if (max > min) {
+      u.setScale("x", { min, max })
+      u.redraw()
+    }
+  }, [freqMin, freqMax])
+
+  // In-Place Redraw for Live Annotations
+  useEffect(() => {
+    const u = uplotInstanceRef.current
+    if (u) {
+      u.redraw()
+    }
+  }, [dominantFreq, topPeaks, showDefects, faultBPFO, faultBPFI, faultBSF, faultFTF, harmonicOrdersCount])
+
+  return (
+    <div className={`relative w-full h-full min-h-[160px] overflow-hidden ${className}`}>
+      <div ref={chartContainerRef} className="w-full h-full absolute inset-0" />
+    </div>
+  )
+}
+
+export default FftSpectrumChart

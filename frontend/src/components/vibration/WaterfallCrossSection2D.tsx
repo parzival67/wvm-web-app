@@ -1,35 +1,43 @@
-import React, { useState, useMemo, useRef, useEffect, useCallback } from "react"
-import uPlot from "uplot"
-import "uplot/dist/uPlot.min.css"
+import React, { useState, useMemo, useRef } from "react"
 import {
-  ChevronLeft,
-  ChevronRight,
-  Play,
-  Pause,
   RotateCcw,
   Activity,
   Layers,
+  GripVertical,
 } from "lucide-react"
 import { WaterfallSlice, ColormapTheme } from "./Waterfall3DPlot"
 import { Button } from "@/components/ui/button"
+import { FftSpectrumChart, SpectrumSeriesItem } from "./FftSpectrumChart"
+import { CrossSectionSliceChart } from "./CrossSectionSliceChart"
+import { convertFftMagnitudes } from "./fftDsp"
+import { THEME, AXIS_THEME } from "./workstation/types"
 
 export interface WaterfallCrossSection2DProps {
   slice: WaterfallSlice | null
+  hoveredSlice?: WaterfallSlice | null
   allSlices: WaterfallSlice[]
   currentIndex: number
+  hoveredIndex?: number | null
   onSelectIndex: (idx: number) => void
   unitSuffix?: string
+  freqMin?: number
+  freqMax?: number
+  hpCutoffFreq?: number
   maxFreqCutoff?: number
   ampScale?: "linear" | "sqrt" | "log"
   colormap?: ColormapTheme
   isDark?: boolean
+  crossSectionFreq?: number
+  onChangeCrossSectionFreq?: (freq: number) => void
 }
 
-// Axis colors matching Diagnostics AXIS_THEME
-const AXIS_COLORS: Record<string, { stroke: string; bg: string; border: string }> = {
-  x: { stroke: "#fb7185", bg: "rgba(251, 113, 133, 0.15)", border: "rgba(251, 113, 133, 0.4)" },
-  y: { stroke: "#38bdf8", bg: "rgba(56, 189, 248, 0.15)", border: "rgba(56, 189, 248, 0.4)" },
-  z: { stroke: "#34d399", bg: "rgba(52, 211, 153, 0.15)", border: "rgba(52, 211, 153, 0.4)" },
+const getAxisBadgeTheme = (axis: "x" | "y" | "z", isDark: boolean) => {
+  const t = AXIS_THEME[axis] || AXIS_THEME.z
+  return {
+    stroke: isDark ? t.dark : t.light,
+    bg: isDark ? t.bgDark : t.bgLight,
+    border: isDark ? t.borderDark : t.borderLight,
+  }
 }
 
 class WaterfallErrorBoundary extends React.Component<
@@ -69,28 +77,64 @@ class WaterfallErrorBoundary extends React.Component<
 
 const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = ({
   slice,
+  hoveredSlice = null,
   allSlices,
   currentIndex,
+  hoveredIndex = null,
   onSelectIndex,
   unitSuffix = "mm/s",
-  maxFreqCutoff = 500,
+  freqMin = 0,
+  freqMax = 1000,
+  hpCutoffFreq = 2.0,
+  maxFreqCutoff,
   ampScale = "linear",
+  colormap = "neon",
   isDark = true,
+  crossSectionFreq,
+  onChangeCrossSectionFreq,
 }) => {
-  const [isPlaying, setIsPlaying] = useState<boolean>(false)
   const [hoveredPoint, setHoveredPoint] = useState<{ freq: number; amp: number } | null>(null)
+  const [resetKey, setResetKey] = useState<number>(0)
 
-  const chartContainerRef = useRef<HTMLDivElement>(null)
-  const uplotInstanceRef = useRef<uPlot | null>(null)
+  // Resizable Divider State between Left FFT & Right Cross-Section Profile
+  const [leftPanePercent, setLeftPanePercent] = useState<number>(50)
+  const [, setIsDraggingHorizontalDivider] = useState<boolean>(false)
+  const dualPaneContainerRef = useRef<HTMLDivElement>(null)
 
-  // Auto-play timeline scrubber
-  useEffect(() => {
-    if (!isPlaying || allSlices.length <= 1) return
-    const interval = setInterval(() => {
-      onSelectIndex((currentIndex + 1) % allSlices.length)
-    }, 1200)
-    return () => clearInterval(interval)
-  }, [isPlaying, currentIndex, allSlices.length, onSelectIndex])
+  const handleHorizontalDragStart = (e: React.MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setIsDraggingHorizontalDivider(true)
+
+    const onMove = (moveEv: MouseEvent) => {
+      if (!dualPaneContainerRef.current) return
+      const rect = dualPaneContainerRef.current.getBoundingClientRect()
+      const totalW = rect.width
+      if (totalW <= 0) return
+
+      const offsetX = moveEv.clientX - rect.left
+      // Carefully enforced min widths: FFT min 260px, Cross-Section min 260px
+      const minLeftPx = 260
+      const minRightPx = 260
+
+      const clampedX = Math.max(minLeftPx, Math.min(totalW - minRightPx, offsetX))
+      const nextPct = (clampedX / totalW) * 100
+      setLeftPanePercent(nextPct)
+    }
+
+    const onUp = () => {
+      setIsDraggingHorizontalDivider(false)
+      window.removeEventListener("mousemove", onMove)
+      window.removeEventListener("mouseup", onUp)
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+    }
+
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+    window.addEventListener("mousemove", onMove)
+    window.addEventListener("mouseup", onUp)
+  }
 
   // Extract detected axis from slice label (e.g. "#425 [Z]" -> "z")
   const detectedAxis = useMemo(() => {
@@ -99,34 +143,93 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
     return (match ? match[1].toLowerCase() : "z") as "x" | "y" | "z"
   }, [slice?.label])
 
-  const axisTheme = AXIS_COLORS[detectedAxis] || AXIS_COLORS.z
+  const axisTheme = useMemo(
+    () => getAxisBadgeTheme(detectedAxis, isDark),
+    [detectedAxis, isDark]
+  )
 
-  // Filter frequencies and amplitudes according to cutoff
-  const { frequencies, amplitudes, maxAmp, dominantFreq, peakFreq } = useMemo(() => {
-    if (!slice || !slice.frequencies || slice.frequencies.length === 0) {
-      return { frequencies: [], amplitudes: [], maxAmp: 0, dominantFreq: 0, peakFreq: 0 }
+  // 2D Theme synced exactly with Diagnostics FFT Spectrum colors
+  const colormapTheme2D = useMemo(() => {
+    if (colormap === "mono") {
+      return {
+        stroke: isDark ? "#ffffff" : "#0f172a",
+        fill: undefined,
+        width: isDark ? 0.8 : 0.7,
+      }
+    }
+    if (colormap === "magma") {
+      return {
+        stroke: isDark ? "#f59e0b" : "#be123c",
+        fill: undefined,
+        width: isDark ? 0.75 : 0.65,
+      }
+    }
+    if (colormap === "viridis") {
+      return {
+        stroke: isDark ? "#10b981" : "#059669",
+        fill: undefined,
+        width: isDark ? 0.75 : 0.65,
+      }
+    }
+    if (colormap === "turbo") {
+      return {
+        stroke: isDark ? "#38bdf8" : "#2563eb",
+        fill: undefined,
+        width: isDark ? 0.75 : 0.65,
+      }
     }
 
+    // Default / Neon: EXACT Diagnostics Blue (#38bdf8 for dark mode, #0284c7 for light mode)
+    const strokeColor =
+      detectedAxis && AXIS_THEME[detectedAxis]
+        ? (isDark ? AXIS_THEME[detectedAxis].dark : AXIS_THEME[detectedAxis].light)
+        : (isDark ? THEME.accent : THEME.accentLight)
+
+    return {
+      stroke: strokeColor,
+      fill: undefined, // Identical to Diagnostics: clean, crisp stroke with zero muddy fill
+      width: isDark ? 0.75 : 0.65,
+    }
+  }, [colormap, detectedAxis, isDark])
+
+  const fMin = Math.max(0, freqMin ?? 0)
+  const fMax = Math.max(fMin + 1, freqMax ?? maxFreqCutoff ?? 1000)
+
+  // Filter frequencies and amplitudes for ACTIVE slice
+  const { frequencies, amplitudes, maxAmp, dominantFreq } = useMemo(() => {
+    if (!slice || !slice.frequencies || slice.frequencies.length === 0) {
+      return { frequencies: [], amplitudes: [], maxAmp: 0, dominantFreq: 0 }
+    }
+
+    const rawFreqs = slice.frequencies
+    const rawMags = slice.magnitudes || []
+
+    const converted = convertFftMagnitudes({
+      frequencies: rawFreqs,
+      magnitudes: rawMags,
+      sourceUnit: unitSuffix.includes("g") ? "accel" : "vel",
+      targetUnit: unitSuffix.includes("g") ? "accel" : "vel",
+      hpCutoffFreq,
+      amplitudeScale: "standard",
+      spectrumType: "fft",
+    })
+
     const freqs: number[] = []
-    const amps: number[] = []
+    const amps: (number | null)[] = []
     let mA = 0
     let pF = 0
 
-    for (let i = 0; i < slice.frequencies.length; i++) {
-      const f = slice.frequencies[i]
-      if (f >= 0.5 && f <= maxFreqCutoff) {
-        let a = slice.magnitudes[i] ?? 0
-        if (a < 0) a = 0
-
-        // Optional amplitude dynamic scaling
-        if (ampScale === "sqrt") {
-          a = Math.sqrt(a)
-        }
+    for (let i = 0; i < rawFreqs.length; i++) {
+      const f = rawFreqs[i]
+      if (f >= fMin && f <= fMax) {
+        let a = converted[i] ?? 0
+        if (a != null && a < 0) a = 0
+        if (a != null && ampScale === "sqrt") a = Math.sqrt(a)
 
         freqs.push(f)
         amps.push(a)
 
-        if (a > mA) {
+        if (a != null && a > mA) {
           mA = a
           pF = f
         }
@@ -139,383 +242,167 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
       amplitudes: amps,
       maxAmp: mA,
       dominantFreq: domF,
-      peakFreq: pF,
     }
-  }, [slice, maxFreqCutoff, ampScale])
+  }, [slice, fMin, fMax, hpCutoffFreq, ampScale, unitSuffix])
 
-  // Tooltip & Crosshair Plugin
-  const tooltipPlugin = useCallback((): uPlot.Plugin => {
-    return {
-      hooks: {
-        setCursor: (u) => {
-          const idx = u.cursor.idx
-          if (idx != null && u.data[0] && u.data[1] && idx < (u.data[0] as number[]).length) {
-            const f = (u.data[0] as number[])[idx]
-            const a = (u.data[1] as number[])[idx]
-            if (f != null && a != null) {
-              setHoveredPoint({ freq: f, amp: a })
-              return
+  // Filter frequencies and amplitudes for HOVERED slice (SciChart style transparent preview)
+  const hoveredAmplitudes = useMemo(() => {
+    if (!hoveredSlice || !hoveredSlice.frequencies || hoveredSlice.frequencies.length === 0) {
+      return null
+    }
+    // Only overlay if distinct from selected slice
+    if (slice && hoveredSlice.checkpointId === slice.checkpointId) {
+      return null
+    }
+
+    const rawFreqs = hoveredSlice.frequencies
+    const rawMags = hoveredSlice.magnitudes || []
+
+    const converted = convertFftMagnitudes({
+      frequencies: rawFreqs,
+      magnitudes: rawMags,
+      sourceUnit: unitSuffix.includes("g") ? "accel" : "vel",
+      targetUnit: unitSuffix.includes("g") ? "accel" : "vel",
+      hpCutoffFreq,
+      amplitudeScale: "standard",
+      spectrumType: "fft",
+    })
+
+    const amps: (number | null)[] = []
+    for (let i = 0; i < rawFreqs.length; i++) {
+      const f = rawFreqs[i]
+      if (f >= fMin && f <= fMax) {
+        let a = converted[i] ?? 0
+        if (a != null && a < 0) a = 0
+        if (a != null && ampScale === "sqrt") a = Math.sqrt(a)
+        amps.push(a)
+      }
+    }
+    return amps
+  }, [hoveredSlice, slice, fMin, fMax, hpCutoffFreq, ampScale, unitSuffix])
+
+  // Target frequency for orthogonal cross-section (defaults to dominant peak or 50Hz)
+  const targetCrossFreq = useMemo(() => {
+    if (crossSectionFreq != null && crossSectionFreq >= fMin && crossSectionFreq <= fMax) {
+      return crossSectionFreq
+    }
+    if (dominantFreq > 0 && dominantFreq >= fMin && dominantFreq <= fMax) {
+      return dominantFreq
+    }
+    return Math.min(fMax, Math.max(fMin, 50))
+  }, [crossSectionFreq, dominantFreq, fMin, fMax])
+
+  // Compute Cross-Section Slice data points across all slices at targetCrossFreq (SciChart right chart)
+  const crossSectionData = useMemo(() => {
+    if (!allSlices || allSlices.length === 0) return []
+
+    return allSlices.map((s, idx) => {
+      const freqs = s.frequencies || []
+      const rawMags = s.magnitudes || []
+      let amp = 0
+
+      if (freqs.length > 0 && rawMags.length > 0) {
+        if (targetCrossFreq <= freqs[0]) {
+          amp = rawMags[0] ?? 0
+        } else if (targetCrossFreq >= freqs[freqs.length - 1]) {
+          amp = rawMags[rawMags.length - 1] ?? 0
+        } else {
+          for (let k = 0; k < freqs.length - 1; k++) {
+            if (targetCrossFreq >= freqs[k] && targetCrossFreq <= freqs[k + 1]) {
+              const f0 = freqs[k]
+              const f1 = freqs[k + 1]
+              const frac = (targetCrossFreq - f0) / (f1 - f0 || 1)
+              const m0 = rawMags[k] ?? 0
+              const m1 = rawMags[k + 1] ?? 0
+              amp = m0 + (m1 - m0) * frac
+              break
             }
-          }
-          setHoveredPoint(null)
-        },
-      },
-    }
-  }, [])
-
-  // Dominant Peak Cursor Annotation Hook
-  const annotationsPlugin = useCallback((): uPlot.Plugin => {
-    return {
-      hooks: {
-        draw: (u) => {
-          if (!dominantFreq || dominantFreq <= 0 || dominantFreq > maxFreqCutoff) return
-          const ctx = u.ctx
-          if (!ctx || !u.bbox) return
-          const plotTop = u.bbox.top
-          const plotHeight = u.bbox.height
-          const plotLeft = u.bbox.left
-          const plotWidth = u.bbox.width
-          if (
-            plotTop == null ||
-            plotHeight == null ||
-            plotLeft == null ||
-            plotWidth == null ||
-            !Number.isFinite(plotTop) ||
-            !Number.isFinite(plotHeight) ||
-            !Number.isFinite(plotLeft) ||
-            !Number.isFinite(plotWidth)
-          ) {
-            return
-          }
-          const xPos = u.valToPos(dominantFreq, "x", true)
-          if (!Number.isFinite(xPos) || xPos < plotLeft || xPos > plotLeft + plotWidth) return
-
-          ctx.save()
-          // Amber vertical dashed line for 1X Dominant frequency
-          ctx.beginPath()
-          ctx.setLineDash([4, 4])
-          ctx.strokeStyle = "#f59e0b"
-          ctx.lineWidth = 1.2
-          ctx.moveTo(xPos, plotTop)
-          ctx.lineTo(xPos, plotTop + plotHeight)
-          ctx.stroke()
-
-          // Draw small triangle marker on top axis
-          ctx.fillStyle = "#f59e0b"
-          ctx.beginPath()
-          ctx.moveTo(xPos - 4, plotTop)
-          ctx.lineTo(xPos + 4, plotTop)
-          ctx.lineTo(xPos, plotTop + 6)
-          ctx.closePath()
-          ctx.fill()
-
-          ctx.restore()
-        },
-      },
-    }
-  }, [dominantFreq, maxFreqCutoff])
-
-  // Reset Zoom
-  const handleResetZoom = () => {
-    if (uplotInstanceRef.current) {
-      uplotInstanceRef.current.setScale("x", { min: 0, max: maxFreqCutoff })
-      uplotInstanceRef.current.setScale("y", { min: 0, max: maxAmp > 0 ? maxAmp * 1.15 : 0.1 })
-    }
-  }
-
-  // Initialize and update uPlot chart
-  useEffect(() => {
-    if (!chartContainerRef.current) return
-
-    const container = chartContainerRef.current
-    const rect = container.getBoundingClientRect()
-    const containerW = Math.max(Math.floor(rect.width) || container.clientWidth || 600, 300)
-    const containerH = Math.max(Math.floor(rect.height) || container.clientHeight || 180, 120)
-
-    const yLabel =
-      unitSuffix === "mm/s"
-        ? "Velocity (mm/s RMS)"
-        : unitSuffix === "g"
-        ? "Acceleration (g pk)"
-        : `Amplitude (${unitSuffix})`
-
-    const opts: uPlot.Options = {
-      width: containerW,
-      height: containerH,
-      padding: [8, 28, 4, 0],
-      legend: { show: false, live: false },
-      cursor: {
-        drag: { x: false, y: false },
-        points: { show: false },
-      },
-      scales: {
-        x: {
-          time: false,
-          auto: false,
-          range: [0, maxFreqCutoff && Number.isFinite(maxFreqCutoff) && maxFreqCutoff > 0 ? maxFreqCutoff : 500],
-        },
-        y: {
-          auto: true,
-          range: (_u, _min, max) => {
-            const effMax = isFinite(max) && max > 0 ? max * 1.15 : 0.1
-            return [0, effMax]
-          },
-        },
-      },
-      plugins: [tooltipPlugin(), annotationsPlugin()],
-      series: [
-        {}, // X axis (frequencies)
-        {
-          label: yLabel,
-          stroke: isDark ? "#38bdf8" : "#0ea5e9", // Precision Ice-Cyan identical to Diagnostics
-          width: 1.25,
-          fill: (u: uPlot) => {
-            const ctx = u.ctx
-            const fallbackColor = isDark ? "rgba(56, 189, 248, 0.15)" : "rgba(14, 165, 233, 0.15)"
-            if (!ctx || !u.bbox) return fallbackColor
-            const plotTop = u.bbox.top
-            const plotHeight = u.bbox.height
-            if (
-              plotTop == null ||
-              plotHeight == null ||
-              !Number.isFinite(plotTop) ||
-              !Number.isFinite(plotHeight) ||
-              plotHeight <= 0
-            ) {
-              return fallbackColor
-            }
-            try {
-              const grad = ctx.createLinearGradient(0, plotTop, 0, plotTop + plotHeight)
-              grad.addColorStop(0, isDark ? "rgba(56, 189, 248, 0.22)" : "rgba(14, 165, 233, 0.20)")
-              grad.addColorStop(0.7, isDark ? "rgba(56, 189, 248, 0.05)" : "rgba(14, 165, 233, 0.04)")
-              grad.addColorStop(1, "rgba(56, 189, 248, 0.0)")
-              return grad
-            } catch {
-              return fallbackColor
-            }
-          },
-        },
-      ],
-      axes: [
-        {
-          label: "Frequency (Hz)",
-          labelSize: 16,
-          labelFont: "500 11px 'Noto Sans', system-ui, -apple-system, sans-serif",
-          font: "10px 'Noto Sans', system-ui, -apple-system, sans-serif",
-          stroke: isDark ? "#a1a1aa" : "#475569",
-          grid: {
-            stroke: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.08)",
-            width: 1,
-          },
-          ticks: {
-            stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.18)",
-            width: 1,
-            size: 4,
-          },
-          gap: 4,
-          size: 32,
-          values: (_u: uPlot, ticks: number[]) =>
-            ticks.map((t) => {
-              if (t == null || !isFinite(t)) return ""
-              return t >= 1000
-                ? `${(t / 1000).toFixed(t % 1000 === 0 ? 0 : 1)}k`
-                : `${t.toFixed(t < 10 && t % 1 !== 0 ? 1 : 0)}`
-            }),
-        },
-        {
-          label: yLabel,
-          labelSize: 20,
-          labelFont: "500 11px 'Noto Sans', system-ui, -apple-system, sans-serif",
-          font: "10px 'Noto Sans', system-ui, -apple-system, sans-serif",
-          stroke: isDark ? "#a1a1aa" : "#475569",
-          grid: {
-            stroke: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.08)",
-            width: 1,
-          },
-          ticks: {
-            stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.18)",
-            width: 1,
-            size: 4,
-          },
-          gap: 4,
-          size: 52,
-          values: (_u: uPlot, ticks: number[]) =>
-            ticks.map((t) =>
-              t == null || !isFinite(t)
-                ? ""
-                : t >= 10
-                ? t.toFixed(1)
-                : t >= 1
-                ? t.toFixed(2)
-                : t.toFixed(3)
-            ),
-        },
-      ],
-    }
-
-    // Chart initial data
-    const chartData: [number[], number[]] = [
-      frequencies.length > 0 ? frequencies : [0, maxFreqCutoff && Number.isFinite(maxFreqCutoff) && maxFreqCutoff > 0 ? maxFreqCutoff : 500],
-      amplitudes.length > 0 ? amplitudes : [0, 0],
-    ]
-
-    let plot: uPlot | null = null
-    let resizeObserver: ResizeObserver | null = null
-
-    try {
-      container.innerHTML = ""
-      plot = new uPlot(opts, chartData, container)
-      uplotInstanceRef.current = plot
-
-      // ResizeObserver
-      resizeObserver = new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          const { width, height } = entry.contentRect
-          if (width > 0 && height > 0 && plot) {
-            plot.setSize({
-              width: Math.floor(width),
-              height: Math.floor(height),
-            })
           }
         }
-      })
-      resizeObserver.observe(container)
-    } catch (err) {
-      console.warn("Failed to initialize WaterfallCrossSection2D uPlot chart:", err)
-    }
+      }
 
-    return () => {
-      if (resizeObserver) resizeObserver.disconnect()
-      if (plot) plot.destroy()
-      uplotInstanceRef.current = null
-    }
-  }, [
-    isDark,
-    unitSuffix,
-    maxFreqCutoff,
-    tooltipPlugin,
-    annotationsPlugin,
-  ])
+      if (hpCutoffFreq > 0 && targetCrossFreq < hpCutoffFreq) {
+        amp = 0
+      }
 
-  // Update chart data whenever slice data changes
-  useEffect(() => {
-    if (!uplotInstanceRef.current) return
-    const chartData: [number[], number[]] = [
-      frequencies.length > 0 ? frequencies : [0, maxFreqCutoff && Number.isFinite(maxFreqCutoff) && maxFreqCutoff > 0 ? maxFreqCutoff : 500],
-      amplitudes.length > 0 ? amplitudes : [0, 0],
+      return {
+        index: idx,
+        checkpointId: s.checkpointId,
+        label: s.label,
+        amplitude: amp,
+      }
+    })
+  }, [allSlices, targetCrossFreq, hpCutoffFreq])
+
+  // Prepare FFT spectrum series: active slice in WHITE + hovered slice in LIGHT BLUE
+  const fftSeries = useMemo(() => {
+    const selectedColor = isDark ? "#ffffff" : "#0284c7"
+    const hoveredColor = isDark ? "#38bdf8" : "#0ea5e9"
+
+    const list: SpectrumSeriesItem[] = [
+      {
+        id: "sliceSeries",
+        label: slice?.label || `#${slice?.checkpointId ?? "Selected"}`,
+        stroke: selectedColor,
+        fill: isDark ? undefined : "rgba(2, 132, 199, 0.08)",
+        width: isDark ? 0.9 : 1.0,
+        values: amplitudes,
+      },
     ]
-    try {
-      uplotInstanceRef.current.setData(chartData)
-    } catch (err) {
-      console.warn("Failed to update WaterfallCrossSection2D data:", err)
+
+    if (hoveredAmplitudes && hoveredSlice) {
+      list.push({
+        id: "hoveredSeries",
+        label: `Hovered #${hoveredSlice.checkpointId}`,
+        stroke: hoveredColor,
+        fill: isDark ? "rgba(56, 189, 248, 0.08)" : "rgba(14, 165, 233, 0.05)",
+        width: isDark ? 0.8 : 0.7,
+        values: hoveredAmplitudes,
+      })
     }
-  }, [frequencies, amplitudes, maxFreqCutoff])
+
+    return list
+  }, [slice, hoveredSlice, amplitudes, hoveredAmplitudes, isDark])
+
+  const handleResetZoom = () => {
+    setResetKey((prev) => prev + 1)
+  }
 
   return (
-    <div className="flex flex-col w-full h-full bg-card border-t border-border/70 overflow-hidden select-none shrink-0">
-      {/* 1. Header Toolbar: Clean, Minimal, Relevant Spectrum Telemetry */}
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-border/50 bg-muted/15 text-xs shrink-0 select-none">
-        {/* Left: Title, Axis badge, Unit & Capture details */}
+    <div className="flex flex-col w-full h-full bg-card border-t border-border/80 select-none overflow-hidden">
+      {/* 1. Header Toolbar: Slice Navigator & Metrics */}
+      <div className="flex items-center justify-between px-3 py-1.5 bg-muted/25 border-b border-border/60 shrink-0 text-xs gap-2">
+        {/* Left: Section Title & Active Slice Info */}
         <div className="flex items-center gap-2 min-w-0">
-          <div className="flex items-center gap-1.5 shrink-0">
-            <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
-            <span className="font-semibold text-xs text-foreground font-sans tracking-tight">
-              Cross-Section Spectrum
+          <div className="flex items-center gap-1 shrink-0">
+            <Layers className="h-3.5 w-3.5 text-sky-400" />
+            <span className="font-semibold text-foreground tracking-tight text-[11px] uppercase">
+              2D Spectral Analysis
             </span>
           </div>
 
-          {/* Axis Badge */}
-          <span
-            className="px-1.5 py-0.2 rounded font-mono font-bold text-[10px] uppercase border"
-            style={{
-              color: axisTheme.stroke,
-              backgroundColor: axisTheme.bg,
-              borderColor: axisTheme.border,
-            }}
-            title={`Vibration Axis: ${detectedAxis.toUpperCase()}`}
-          >
-            {detectedAxis.toUpperCase()}
-          </span>
-
-          {/* Unit Indicator */}
-          <span className="text-[11px] text-muted-foreground/80 font-sans">
-            {unitSuffix === "mm/s" ? "mm/s RMS" : "g pk"}
-          </span>
-
-          {/* Capture Details */}
+          {/* Active Slice Badge with detected Axis */}
           {slice && (
-            <div className="items-center gap-1.5 text-[11px] font-sans text-muted-foreground truncate hidden sm:flex ml-0.5">
-              <span className="text-muted-foreground/40">·</span>
-              <span className="text-muted-foreground">
-                Capture #{slice.checkpointId}
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className="px-1.5 py-0.2 rounded font-mono font-bold text-[10.5px] border shrink-0"
+                style={{
+                  color: axisTheme.stroke,
+                  backgroundColor: axisTheme.bg,
+                  borderColor: axisTheme.border,
+                }}
+              >
+                {slice.label}
               </span>
-              {slice.timestamp && (
-                <span className="text-muted-foreground/60 font-mono text-[10px]">
-                  ({new Date(slice.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })})
-                </span>
-              )}
+              <span className="text-muted-foreground text-[10px] font-sans truncate hidden sm:inline max-w-[120px]">
+                {slice.subLabel || slice.timestamp || ""}
+              </span>
             </div>
           )}
         </div>
 
-        {/* Right: Stepper, Play, Unified Peak Telemetry & Zoom Reset */}
+        {/* Right: Peak Readout & Reset */}
         <div className="flex items-center gap-2 shrink-0">
-          {/* Slice Stepper & Interactive Scrubber Slider */}
-          <div className="flex items-center bg-card/60 rounded border border-border/60 text-[10.5px]">
-            <button
-              type="button"
-              onClick={() => onSelectIndex(Math.max(0, currentIndex - 1))}
-              disabled={currentIndex <= 0}
-              className="p-1 rounded-l hover:bg-muted/50 disabled:opacity-30 cursor-pointer text-muted-foreground hover:text-foreground transition-colors"
-              title="Previous cross-section"
-            >
-              <ChevronLeft className="h-3 w-3" />
-            </button>
-            <span className="px-1.5 font-mono text-[10.5px] text-muted-foreground">
-              <strong className="text-sky-400 font-semibold">{allSlices.length > 0 ? currentIndex + 1 : 0}</strong>
-              <span className="opacity-50">/{allSlices.length}</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => onSelectIndex(Math.min(allSlices.length - 1, currentIndex + 1))}
-              disabled={currentIndex >= allSlices.length - 1}
-              className="p-1 rounded-r hover:bg-muted/50 disabled:opacity-30 cursor-pointer text-muted-foreground hover:text-foreground transition-colors"
-              title="Next cross-section"
-            >
-              <ChevronRight className="h-3 w-3" />
-            </button>
-          </div>
-
-          {/* Interactive Scrub Slider */}
-          {allSlices.length > 1 && (
-            <div className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded bg-muted/40 border border-border/50">
-              <input
-                type="range"
-                min={0}
-                max={allSlices.length - 1}
-                value={currentIndex}
-                onChange={(e) => onSelectIndex(Number(e.target.value))}
-                className="w-20 md:w-28 h-1.5 accent-sky-400 cursor-pointer bg-muted rounded"
-                title="Drag slider to scrub cross-section slices"
-              />
-            </div>
-          )}
-
-          {/* Auto-Play Toggle */}
-          <button
-            type="button"
-            onClick={() => setIsPlaying((p) => !p)}
-            className={`h-6 px-2 rounded text-[10.5px] font-medium border flex items-center gap-1 cursor-pointer transition-colors ${
-              isPlaying
-                ? "bg-amber-500/15 border-amber-500/30 text-amber-500"
-                : "border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/30"
-            }`}
-            title="Auto-step through timeline slices"
-          >
-            {isPlaying ? <Pause className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5" />}
-            <span className="hidden md:inline">{isPlaying ? "Pause" : "Play"}</span>
-          </button>
-
           {/* Unified Peak Readout Pill */}
           <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-muted/40 border border-border/50 text-[10.5px] font-mono">
             <span className="text-muted-foreground text-[10px] font-sans">Peak:</span>
@@ -532,9 +419,9 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
             )}
           </div>
 
-          {/* Live Cursor Readout (if hovering) */}
+          {/* Live Cursor Readout */}
           {hoveredPoint && (
-            <div className="hidden lg:flex items-center gap-1 px-2 py-0.5 rounded bg-card border border-sky-500/40 text-[10.5px] font-mono text-foreground shadow-2xs">
+            <div className="hidden 2xl:flex items-center gap-1 px-2 py-0.5 rounded bg-card border border-sky-500/40 text-[10.5px] font-mono text-foreground shadow-2xs">
               <span className="text-sky-400 font-semibold">{hoveredPoint.freq.toFixed(1)} Hz</span>
               <span className="text-muted-foreground/50">·</span>
               <span>{hoveredPoint.amp.toFixed(3)} {unitSuffix}</span>
@@ -554,22 +441,121 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
         </div>
       </div>
 
-      {/* 2. Main uPlot Spectrum Canvas Container */}
-      <div className="flex-1 min-h-0 relative w-full h-full overflow-hidden bg-card/60">
-        {frequencies.length === 0 ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-center p-4 text-muted-foreground select-none">
-            <Activity className="h-6 w-6 opacity-40 text-sky-500" />
-            <span className="text-xs font-semibold text-foreground">No Spectral Buffers</span>
-            <p className="text-[10px] max-w-sm">
-              Acquiring FFT data for Checkpoint #{slice?.checkpointId ?? "—"}...
-            </p>
+      {/* 2. Dual Pane Layout: Left FFT Spectrum + Resizable Divider + Right Cross Section Slice (SciChart-Style) */}
+      <div
+        ref={dualPaneContainerRef}
+        className="flex-1 min-h-0 w-full h-full flex flex-row p-1.5 overflow-hidden bg-card/60 gap-0"
+      >
+        {/* Left Pane: FFT Spectrum (Selected + Transparent Hovered Checkpoint) */}
+        <div
+          style={{ width: `${leftPanePercent}%`, minWidth: 260 }}
+          className="flex flex-col h-full min-h-0 bg-background/50 rounded-md border border-border/60 overflow-hidden relative shadow-2xs shrink-0"
+        >
+          <div className="flex items-center justify-between px-2.5 py-1 bg-muted/30 border-b border-border/50 text-[11px] shrink-0">
+            <span className="font-semibold text-foreground flex items-center gap-1.5">
+              <Activity className="h-3.5 w-3.5 text-sky-400" />
+              <span>Spectral Slice (FFT)</span>
+            </span>
+
+            {/* Legend: Selected Checkpoint (White) vs Hovered Checkpoint (Light Blue) */}
+            <div className="flex items-center gap-2.5 text-[10px]">
+              <span className="flex items-center gap-1 font-mono text-foreground font-semibold">
+                <span
+                  className="w-2 h-2 rounded-full inline-block border border-border/80"
+                  style={{ backgroundColor: isDark ? "#ffffff" : "#0f172a" }}
+                />
+                <span>#{slice?.checkpointId ?? "—"}</span>
+              </span>
+
+              {hoveredSlice && slice && hoveredSlice.checkpointId !== slice.checkpointId && (
+                <span className="flex items-center gap-1 font-mono text-sky-400 font-medium">
+                  <span className="w-2 h-2 rounded-full border border-sky-400 bg-sky-400 inline-block shadow-[0_0_4px_rgba(56,189,248,0.6)]" />
+                  <span>Hovered #{hoveredSlice.checkpointId}</span>
+                </span>
+              )}
+            </div>
           </div>
-        ) : (
-          <div
-            ref={chartContainerRef}
-            className="w-full h-full flex-1 min-h-0"
-          />
-        )}
+
+          <div className="flex-1 min-h-0 relative w-full h-full overflow-hidden">
+            {frequencies.length === 0 ? (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-center p-4 text-muted-foreground select-none">
+                <Activity className="h-6 w-6 opacity-40 text-sky-500" />
+                <span className="text-xs font-semibold text-foreground">No Spectral Buffers</span>
+                <p className="text-[10px] max-w-sm">
+                  Acquiring FFT data for Checkpoint #{slice?.checkpointId ?? "—"}...
+                </p>
+              </div>
+            ) : (
+              <FftSpectrumChart
+                key={resetKey}
+                frequencies={frequencies}
+                series={fftSeries}
+                freqMin={fMin}
+                freqMax={fMax}
+                unitSuffix={unitSuffix}
+                isDark={isDark}
+                dominantFreq={dominantFreq}
+                crossSectionFreq={targetCrossFreq}
+                onHoverPoint={setHoveredPoint}
+              />
+            )}
+          </div>
+        </div>
+
+        {/* Resizable Divider between Left FFT & Right Cross-Section Profile */}
+        <div
+          onMouseDown={handleHorizontalDragStart}
+          className="w-2 -mx-0.5 flex flex-col items-center justify-center cursor-col-resize select-none group z-20 hover:bg-sky-500/10 transition-colors rounded shrink-0"
+          title="Drag left/right to resize Spectral Slice and Cross-Section Profile (Min Left: 260px, Min Right: 260px)"
+        >
+          <div className="h-16 w-1 rounded-full bg-border/80 group-hover:bg-sky-500 transition-colors flex items-center justify-center">
+            <GripVertical className="h-2.5 w-2.5 text-muted-foreground group-hover:text-sky-500 opacity-60" />
+          </div>
+        </div>
+
+        {/* Right Pane: Cross Section Slice across All Checkpoints (SciChart-Style - Rose Theme) */}
+        <div
+          style={{ width: `calc(${100 - leftPanePercent}% - 6px)`, minWidth: 260 }}
+          className="flex flex-col h-full min-h-0 bg-background/50 rounded-md border border-border/60 overflow-hidden relative shadow-2xs flex-1"
+        >
+          <div className="flex items-center justify-between px-2.5 py-1 bg-muted/30 border-b border-border/50 text-[11px] shrink-0">
+            <span className="font-semibold text-foreground flex items-center gap-1.5">
+              <Layers className="h-3.5 w-3.5 text-rose-400" />
+              <span>Cross-Section Profile</span>
+            </span>
+
+            <div className="flex items-center gap-2 text-[10px]">
+              <span className="font-mono font-bold text-rose-400 bg-rose-500/10 px-1.5 py-0.2 rounded border border-rose-500/25">
+                f = {targetCrossFreq.toFixed(1)} Hz
+              </span>
+              <span className="text-muted-foreground/60 hidden sm:inline">
+                Click timeline to jump slice
+              </span>
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-0 relative w-full h-full overflow-hidden">
+            {crossSectionData.length === 0 ? (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-center p-4 text-muted-foreground select-none">
+                <Layers className="h-6 w-6 opacity-40 text-amber-500" />
+                <span className="text-xs font-semibold text-foreground">No Checkpoint Slices</span>
+                <p className="text-[10px] max-w-sm">
+                  Waiting for waterfall buffer data...
+                </p>
+              </div>
+            ) : (
+              <CrossSectionSliceChart
+                data={crossSectionData}
+                activeSliceIdx={currentIndex}
+                hoveredSliceIdx={hoveredIndex}
+                crossSectionFreq={targetCrossFreq}
+                unitSuffix={unitSuffix}
+                isDark={isDark}
+                onSelectIndex={onSelectIndex}
+              />
+            )}
+          </div>
+        </div>
       </div>
     </div>
   )
@@ -584,4 +570,3 @@ export const WaterfallCrossSection2D: React.FC<WaterfallCrossSection2DProps> = (
 }
 
 export default WaterfallCrossSection2D
-

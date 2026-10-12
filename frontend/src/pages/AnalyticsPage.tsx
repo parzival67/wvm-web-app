@@ -87,9 +87,11 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   // -------------------------------------------------------------
   const [waterfallAxis, setWaterfallAxis] = useState<"z" | "x" | "y" | "triaxial">("z")
   const [waterfallUnit, setWaterfallUnit] = useState<"vel" | "accel">("vel")
-  const [waterfallCutoff, setWaterfallCutoff] = useState<number>(500)
+  const [waterfallFreqMin, setWaterfallFreqMin] = useState<number>(0)
+  const [waterfallFreqMax, setWaterfallFreqMax] = useState<number>(1000)
+  const [waterfallCutoff, setWaterfallCutoff] = useState<number>(1000)
   const [waterfallStyle, setWaterfallStyle] = useState<WaterfallStyle>("ribbons")
-  const [waterfallColormap, setWaterfallColormap] = useState<ColormapTheme>("turbo")
+  const [waterfallColormap, setWaterfallColormap] = useState<ColormapTheme>("neon")
   const [waterfallHeightScale, setWaterfallHeightScale] = useState<number>(1.2)
   const [waterfallAmpScale, setWaterfallAmpScale] = useState<"linear" | "sqrt" | "log">("sqrt")
   const [waterfallCameraPreset, setWaterfallCameraPreset] = useState<CameraPreset>("iso")
@@ -100,6 +102,10 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   const [waterfallHorizon, setWaterfallHorizon] = useState<TimeHorizon>("30d")
   const [waterfallTriggerFilter, setWaterfallTriggerFilter] = useState<TriggerFilter>("all")
   const [waterfallSearchText, setWaterfallSearchText] = useState<string>("")
+  const [waterfallSpectrumType, setWaterfallSpectrumType] = useState<"fft" | "psd">("fft")
+  const [waterfallWindowFunction, setWaterfallWindowFunction] = useState<string>("hann")
+  const [waterfallFftLines, setWaterfallFftLines] = useState<number>(2000)
+  const [waterfallHpCutoffFreq, setWaterfallHpCutoffFreq] = useState<number>(2.0)
 
   // Collapsible Left Panel Section Toggles
   const [collapsedSections, setCollapsedSections] = useState<{
@@ -307,17 +313,16 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
     })
   }, [filteredWaterfallCheckpoints, waterfallTriggerFilter, waterfallSearchText])
 
-  // Auto-select latest 10 checkpoints
+  const hasInitializedSelectionRef = useRef<boolean>(false)
+
+  // Auto-select latest 10 checkpoints on initial load
   useEffect(() => {
     if (displayCheckpoints.length === 0) return
-    setSelectedCheckpointIds((prev) => {
-      const hasMatch = Array.from(prev).some((id) =>
-        displayCheckpoints.some((c) => c.id === id)
-      )
-      if (hasMatch && prev.size > 0) return prev
+    if (!hasInitializedSelectionRef.current) {
+      hasInitializedSelectionRef.current = true
       const latest = displayCheckpoints.slice(0, 10)
-      return new Set(latest.map((c) => c.id))
-    })
+      setSelectedCheckpointIds(new Set(latest.map((c) => c.id)))
+    }
   }, [displayCheckpoints])
 
   // Quick checkpoint selection actions
@@ -431,21 +436,21 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             const axisSlices: WaterfallSlice[] = []
 
             for (const ax of axes) {
-              const cacheKey = `${chkId}_${ax}_${unitParam}_${waterfallCutoff}`
+              const cacheKey = `${chkId}_${ax}_${unitParam}_${waterfallFreqMin}_${waterfallFreqMax}_${waterfallWindowFunction}_${waterfallFftLines}_${waterfallHpCutoffFreq}_${waterfallSpectrumType}`
               let fft = cache.get(cacheKey)
               if (!fft) {
                 fft = await api
                   .getFftPlot(
                     chkId,
                     ax,
-                    120, // maxPoints
-                    2.0, // freqMin (drop DC offset)
-                    waterfallCutoff,
+                    waterfallFftLines,
+                    waterfallFreqMin,
+                    waterfallFreqMax,
                     unitParam,
-                    "hann",
-                    2.0,
+                    waterfallWindowFunction,
+                    waterfallHpCutoffFreq,
                     "linear",
-                    "fft"
+                    waterfallSpectrumType
                   )
                   .catch(() => null as any)
                 if (fft) cache.set(cacheKey, fft)
@@ -469,21 +474,21 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             }
             return axisSlices
           } else {
-            const cacheKey = `${chkId}_${waterfallAxis}_${unitParam}_${waterfallCutoff}`
+            const cacheKey = `${chkId}_${waterfallAxis}_${unitParam}_${waterfallFreqMin}_${waterfallFreqMax}_${waterfallWindowFunction}_${waterfallFftLines}_${waterfallHpCutoffFreq}_${waterfallSpectrumType}`
             let fft = cache.get(cacheKey)
             if (!fft) {
               fft = await api
                 .getFftPlot(
                   chkId,
                   waterfallAxis,
-                  120, // maxPoints
-                  2.0, // freqMin (drop DC offset)
-                  waterfallCutoff,
+                  waterfallFftLines,
+                  waterfallFreqMin,
+                  waterfallFreqMax,
                   unitParam,
-                  "hann",
-                  2.0,
+                  waterfallWindowFunction,
+                  waterfallHpCutoffFreq,
                   "linear",
-                  "fft"
+                  waterfallSpectrumType
                 )
                 .catch(() => null as any)
               if (fft) cache.set(cacheKey, fft)
@@ -531,7 +536,12 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
     selectedCheckpointIds,
     waterfallAxis,
     waterfallUnit,
-    waterfallCutoff,
+    waterfallFreqMin,
+    waterfallFreqMax,
+    waterfallSpectrumType,
+    waterfallWindowFunction,
+    waterfallFftLines,
+    waterfallHpCutoffFreq,
     allAvailableCheckpoints,
   ])
 
@@ -992,7 +1002,15 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 waterfallSearchText={waterfallSearchText}
                 waterfallAxis={waterfallAxis}
                 waterfallUnit={waterfallUnit}
-                waterfallCutoff={waterfallCutoff}
+                waterfallFreqMin={waterfallFreqMin}
+                setWaterfallFreqMin={setWaterfallFreqMin}
+                waterfallFreqMax={waterfallFreqMax}
+                setWaterfallFreqMax={setWaterfallFreqMax}
+                waterfallCutoff={waterfallFreqMax}
+                setWaterfallCutoff={(c) => {
+                  setWaterfallFreqMax(c)
+                  setWaterfallCutoff(c)
+                }}
                 waterfallAmpScale={waterfallAmpScale}
                 waterfallStyle={waterfallStyle}
                 waterfallColormap={waterfallColormap}
@@ -1016,13 +1034,20 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 setHoveredSliceIdx={setHoveredSliceIdx}
                 setWaterfallAxis={setWaterfallAxis}
                 setWaterfallUnit={setWaterfallUnit}
-                setWaterfallCutoff={setWaterfallCutoff}
                 setWaterfallAmpScale={setWaterfallAmpScale}
                 setWaterfallStyle={setWaterfallStyle}
                 setWaterfallColormap={setWaterfallColormap}
                 setWaterfallHeightScale={setWaterfallHeightScale}
                 setWaterfallAutoRotate={setWaterfallAutoRotate}
                 setWaterfallCameraPreset={setWaterfallCameraPreset}
+                spectrumType={waterfallSpectrumType}
+                onToggleSpectrumType={setWaterfallSpectrumType}
+                windowFunction={waterfallWindowFunction}
+                onChangeWindowFunction={setWaterfallWindowFunction}
+                fftLines={waterfallFftLines}
+                onChangeFftLines={setWaterfallFftLines}
+                hpCutoffFreq={waterfallHpCutoffFreq}
+                onChangeHpCutoffFreq={setWaterfallHpCutoffFreq}
               />
             )}
           </aside>
@@ -1061,9 +1086,11 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                 style={waterfallStyle}
                 colormap={waterfallColormap}
                 heightScale={waterfallHeightScale}
-                maxFreqCutoff={waterfallCutoff}
+                freqMin={waterfallFreqMin}
+                freqMax={waterfallFreqMax}
                 ampScale={waterfallAmpScale}
                 unitSuffix={waterfallUnit === "vel" ? "mm/s" : "g"}
+                hpCutoffFreq={waterfallHpCutoffFreq}
                 isDark={isDark}
                 cameraPreset={waterfallCameraPreset}
                 autoRotate={waterfallAutoRotate}

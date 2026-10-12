@@ -130,6 +130,7 @@ import { SpectrumPlotViewport } from "./workstation/diagnostic/SpectrumPlotViewp
 import { TimeDomainWaveformCard } from "./workstation/diagnostic/TimeDomainWaveformCard"
 import { AnalyzerSettingsDrawer } from "./workstation/drawer/AnalyzerSettingsDrawer"
 import { WorkstationHeader } from "./workstation/header/WorkstationHeader"
+import { convertFftMagnitudes, findTopPeaks, formatFftUnitLabel } from "./fftDsp"
 
 
 
@@ -254,9 +255,11 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   // -------------------------------------------------------------
   const [waterfallAxis, setWaterfallAxis] = useState<"z" | "x" | "y" | "triaxial">("z")
   const [waterfallUnit, setWaterfallUnit] = useState<"vel" | "accel">("vel")
-  const [waterfallCutoff, setWaterfallCutoff] = useState<number>(500)
+  const [waterfallFreqMin, setWaterfallFreqMin] = useState<number>(0)
+  const [waterfallFreqMax, setWaterfallFreqMax] = useState<number>(1000)
+  const [waterfallCutoff, setWaterfallCutoff] = useState<number>(1000)
   const [waterfallStyle, setWaterfallStyle] = useState<WaterfallStyle>("ribbons")
-  const [waterfallColormap, setWaterfallColormap] = useState<ColormapTheme>("turbo")
+  const [waterfallColormap, setWaterfallColormap] = useState<ColormapTheme>("neon")
   const [waterfallHeightScale, setWaterfallHeightScale] = useState<number>(1.2)
   const [waterfallAmpScale, setWaterfallAmpScale] = useState<"linear" | "sqrt" | "log">("sqrt")
   const [waterfallCameraPreset, setWaterfallCameraPreset] = useState<CameraPreset>("iso")
@@ -264,6 +267,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const [waterfallViewMode, setWaterfallViewMode] = useState<ViewSplitMode>("split")
   const [waterfallSelectedSliceIdx, setWaterfallSelectedSliceIdx] = useState<number | null>(null)
   const [selectedWaterfallIds, setSelectedWaterfallIds] = useState<Set<number>>(new Set())
+  const [waterfallReloadTrigger, setWaterfallReloadTrigger] = useState<number>(0)
 
   const waterfallInitializedForMachineRef = useRef<number | null>(null)
 
@@ -934,14 +938,25 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     }
   }, [isManualFilter, sortField])
 
-  // Automatically keep activeCheckpointId synchronized with visible filtered checkpoints
+  // Automatically keep activeCheckpointId synchronized when currently selected checkpoint is filtered out
   useEffect(() => {
-    if (filteredCheckpoints.length > 0) {
-      if (!activeCheckpointId || !filteredCheckpoints.some((c) => c.id === activeCheckpointId)) {
+    if (filteredCheckpoints.length > 0 && activeCheckpointId !== null) {
+      if (!filteredCheckpoints.some((c) => c.id === activeCheckpointId)) {
         setActiveCheckpointId(filteredCheckpoints[0].id)
       }
     }
   }, [filteredCheckpoints, activeCheckpointId])
+
+  // Clear telemetry buffers when activeCheckpointId is deselected
+  useEffect(() => {
+    if (!isLive && activeCheckpointId === null) {
+      setFftData(null)
+      setFftDataX(null)
+      setFftDataY(null)
+      setFftDataZ(null)
+      setTimeData(null)
+    }
+  }, [isLive, activeCheckpointId])
 
   const resetFilters = useCallback(() => {
     setTimestampFilterPreset("all")
@@ -1827,9 +1842,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     setFftAutoscaleY(true)
     setFftManualYMax(null)
     setFftManualYMin(null)
-    if (uplotInstanceRef.current) {
-      uplotInstanceRef.current.setScale("y", { auto: true } as any)
-    }
+    fftAutoscaleYRef.current = true
+    fftManualYMaxRef.current = null
+    fftManualYMinRef.current = null
+    cachedBaseFftRef.current = null
   }, [])
 
   const handleTakeSnapshot = useCallback(() => {
@@ -2028,78 +2044,18 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         if (!sourceFft || !sourceFft.magnitudes || sourceFft.magnitudes.length === 0) {
           return new Array(indices.length).fill(null)
         }
-        const sourceUnit = (sourceFft.unit || "accel").toLowerCase()
-        const needsConversion = sourceUnit === "accel" && selectedUnit !== "accel"
-
-        const rawMags = indices.map((i) => {
-          const f = primaryFft.frequencies[i] || 0
-          const mag = sourceFft.magnitudes[i] ?? 0
-          let convertedMag = mag
-          let rmsVal = mag / Math.SQRT2
-
-          if (needsConversion) {
-            // 1 g = 9806.65 mm/s^2
-            const effectiveHp = selectedUnit === "disp"
-              ? (hpCutoffFreq === 0 ? 5.0 : Math.max(hpCutoffFreq, 5.0))
-              : (hpCutoffFreq === 0 ? 2.0 : Math.max(hpCutoffFreq, 1.5))
-            if (f < effectiveHp) {
-              convertedMag = 0
-              rmsVal = 0
-            } else {
-              const twoPiF = 2.0 * Math.PI * Math.max(f, 1.0)
-              if (selectedUnit === "vel") {
-                const vPeak = (mag * 9806.65) / twoPiF
-                const vRms = vPeak / Math.SQRT2
-                rmsVal = vRms
-                if (amplitudeScale === "peak") {
-                  convertedMag = vPeak
-                } else if (amplitudeScale === "pk-pk") {
-                  convertedMag = 2.0 * vPeak
-                } else {
-                  convertedMag = vRms
-                }
-              } else if (selectedUnit === "disp") {
-                const dPeak = (mag * 9806.65 * 1000.0) / (twoPiF * twoPiF)
-                const dRms = dPeak / Math.SQRT2
-                rmsVal = dRms
-                if (amplitudeScale === "peak") {
-                  convertedMag = dPeak
-                } else if (amplitudeScale === "rms") {
-                  convertedMag = dRms
-                } else {
-                  convertedMag = 2.0 * dPeak
-                }
-              }
-            }
-          } else if (selectedUnit === "accel") {
-            const effectiveHp = hpCutoffFreq > 0 ? hpCutoffFreq : 0
-            if (f < effectiveHp) {
-              convertedMag = 0
-              rmsVal = 0
-            } else {
-              rmsVal = mag / Math.SQRT2
-              if (amplitudeScale === "rms") {
-                convertedMag = rmsVal
-              } else if (amplitudeScale === "pk-pk") {
-                convertedMag = 2.0 * mag
-              } else {
-                convertedMag = mag
-              }
-            }
-          } else {
-            rmsVal = amplitudeScale === "peak" ? mag / Math.SQRT2 : (amplitudeScale === "pk-pk" ? mag / (2.0 * Math.SQRT2) : mag)
-            convertedMag = mag
-          }
-
-          if (spectrumType === "psd") {
-            return (rmsVal * rmsVal) / deltaF
-          }
-          return convertedMag
+        return convertFftMagnitudes({
+          frequencies: xVals,
+          magnitudes: indices.map((i) => sourceFft.magnitudes[i] ?? 0),
+          sourceUnit: sourceFft.unit || "accel",
+          targetUnit: selectedUnit,
+          amplitudeScale,
+          spectrumType,
+          hpCutoffFreq,
+          samplingRate: sr,
+          sampleCount: N,
+          yScaleType,
         })
-
-        return yScaleType === "log"
-          ? rawMags.map((v) => (v != null && isFinite(v) && v > 0 ? v : null))
-          : rawMags
       }
 
       // Extract triaxial source FFT datasets with direct inspection of multi-axis payloads
@@ -2192,70 +2148,18 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               : 8192)
           const baseDeltaF = Math.max(0.001, baseSr / Math.max(16, baseN))
           const baseSourceUnit = (baseFftData.unit || "accel").toLowerCase()
-          const baseNeedsConversion = baseSourceUnit === "accel" && selectedUnit !== "accel"
 
-          yBaseVals = rawBaseMags.map((bMag, i) => {
-            const f = xVals[i]
-            let bVal = bMag
-            let baseRmsVal = bMag / Math.SQRT2
-
-            if (baseNeedsConversion) {
-              const effectiveHp = selectedUnit === "disp"
-                ? (hpCutoffFreq === 0 ? 5.0 : Math.max(hpCutoffFreq, 5.0))
-                : (hpCutoffFreq === 0 ? 2.0 : Math.max(hpCutoffFreq, 1.5))
-              if (f < effectiveHp) {
-                bVal = 0
-                baseRmsVal = 0
-              } else {
-                const twoPiF = 2.0 * Math.PI * Math.max(f, 1.0)
-                if (selectedUnit === "vel") {
-                  const vPeak = (bMag * 9806.65) / twoPiF
-                  const vRms = vPeak / Math.SQRT2
-                  baseRmsVal = vRms
-                  if (amplitudeScale === "peak") {
-                    bVal = vPeak
-                  } else if (amplitudeScale === "pk-pk") {
-                    bVal = 2.0 * vPeak
-                  } else {
-                    bVal = vRms
-                  }
-                } else if (selectedUnit === "disp") {
-                  const dPeak = (bMag * 9806.65 * 1000.0) / (twoPiF * twoPiF)
-                  const dRms = dPeak / Math.SQRT2
-                  baseRmsVal = dRms
-                  if (amplitudeScale === "peak") {
-                    bVal = dPeak
-                  } else if (amplitudeScale === "rms") {
-                    bVal = dRms
-                  } else {
-                    bVal = 2.0 * dPeak
-                  }
-                }
-              }
-            } else if (selectedUnit === "accel") {
-              const effectiveHp = hpCutoffFreq > 0 ? hpCutoffFreq : 0
-              if (f < effectiveHp) {
-                bVal = 0
-                baseRmsVal = 0
-              } else {
-                baseRmsVal = bMag / Math.SQRT2
-                if (amplitudeScale === "rms") {
-                  bVal = baseRmsVal
-                } else if (amplitudeScale === "pk-pk") {
-                  bVal = 2.0 * bMag
-                } else {
-                  bVal = bMag
-                }
-              }
-            } else {
-              baseRmsVal = amplitudeScale === "peak" ? bMag / Math.SQRT2 : (amplitudeScale === "pk-pk" ? bMag / (2.0 * Math.SQRT2) : bMag)
-              bVal = bMag
-            }
-
-            if (spectrumType === "psd") {
-              bVal = (baseRmsVal * baseRmsVal) / baseDeltaF
-            }
-            return yScaleType === "log" ? (bVal != null && isFinite(bVal) && bVal > 0 ? bVal : null) : bVal
+          yBaseVals = convertFftMagnitudes({
+            frequencies: xVals,
+            magnitudes: rawBaseMags,
+            sourceUnit: baseFftData.unit || "accel",
+            targetUnit: selectedUnit,
+            amplitudeScale,
+            spectrumType,
+            hpCutoffFreq,
+            samplingRate: baseSr,
+            sampleCount: baseN,
+            yScaleType,
           })
 
           cachedBaseFftRef.current = { cacheKey: baseKey, yBaseVals }
@@ -2266,16 +2170,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         seriesArrays.push(new Array(xVals.length).fill(null))
       }
 
-      let unitSuffix = "g"
-      if (spectrumType === "psd") {
-        unitSuffix = selectedUnit === "vel" ? "(mm/s)²/Hz" : selectedUnit === "disp" ? "µm²/Hz" : "g²/Hz"
-      } else if (selectedUnit === "vel") {
-        unitSuffix = amplitudeScale === "peak" ? "mm/s pk" : amplitudeScale === "pk-pk" ? "mm/s pk-pk" : "mm/s RMS"
-      } else if (selectedUnit === "disp") {
-        unitSuffix = amplitudeScale === "peak" ? "µm pk" : amplitudeScale === "rms" ? "µm RMS" : "µm pk-pk"
-      } else {
-        unitSuffix = amplitudeScale === "rms" ? "g RMS" : amplitudeScale === "pk-pk" ? "g pk-pk" : "g pk"
-      }
+      const unitSuffix = formatFftUnitLabel(selectedUnit, spectrumType, amplitudeScale)
 
       const activeY = (selectedAxis === "x" ? yValsX : selectedAxis === "y" ? yValsY : yValsZ) || yValsZ || yValsX || yValsY
 
@@ -2325,85 +2220,19 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       return []
     }
 
-    const xs = chartSeriesData.x
-    const ys = chartSeriesData.y
-    const len = xs.length
-    if (len === 0) return []
-
-    // Low-frequency threshold to reject DC offsets and integration noise
-    // In displacement (disp), double integration causes high 1/f^2 noise below 5 Hz
-    const minFreq =
-      selectedUnit === "disp"
-        ? (hpCutoffFreq === 0 ? 0.5 : Math.max(hpCutoffFreq, 5.0))
-        : Math.max(hpCutoffFreq, 1.0)
-
-    // Current visible frequency range from range slider or zoom bounds
-    const fullMin = xs[0] ?? 0
-    const fullMax = xs[len - 1] ?? 10000
-    const viewMin = sliderMin > fullMin ? sliderMin : fullMin
-    const viewMax = sliderMax > viewMin && sliderMax <= fullMax ? sliderMax : fullMax
-
-    // Average frequency step between points
-    const avgDeltaF = len > 1 ? (fullMax - fullMin) / (len - 1) : 1.0
-    // Minimum frequency spacing between distinct peaks to prevent selecting adjacent shoulders of a single peak
-    const minPeakSeparation = Math.max(3.0 * avgDeltaF, 3.0)
-
-    // Calculate maximum amplitude in the visible frequency window to determine relative noise floor
-    let maxVisibleAmp = 0
-    for (let i = 0; i < len; i++) {
-      const f = xs[i]
-      if (f >= viewMin && f <= viewMax) {
-        const y = ys[i] ?? 0
-        if (y > maxVisibleAmp) maxVisibleAmp = y
-      }
-    }
-    // Ignore small baseline noise ripples below 2% of the visible peak
-    const noiseFloor = maxVisibleAmp * 0.02
-
-    const candidates: Array<{ freq: number; amp: number }> = []
-
-    for (let i = 1; i < len - 1; i++) {
-      const f = xs[i]
-      if (f < minFreq) continue
-      // Only detect peaks that fall within the user's active viewport/zoom
-      if (f < viewMin || f > viewMax) continue
-
-      const y = ys[i] ?? 0
-      if (y <= noiseFloor) continue
-
-      const yPrev = ys[i - 1] ?? 0
-      const yNext = ys[i + 1] ?? 0
-
-      // Local apex condition: higher than or equal to neighbors, and strictly higher than at least one
-      if (y >= yPrev && y >= yNext && (y > yPrev || y > yNext)) {
-        // Look 2 points out if available to ensure it's a prominent crest, not a single-point noise flutter
-        const yPrev2 = i >= 2 ? (ys[i - 2] ?? 0) : yPrev
-        const yNext2 = i < len - 2 ? (ys[i + 2] ?? 0) : yNext
-        if (y >= yPrev2 && y >= yNext2) {
-          candidates.push({ freq: f, amp: y })
-        }
-      }
-    }
-
-    // Sort candidate peaks by amplitude in descending order
-    candidates.sort((a, b) => b.amp - a.amp)
-
-    // Non-maximum suppression: select highest peaks with adaptive frequency separation
-    const selected: Array<{ freq: number; amp: number }> = []
-    for (const c of candidates) {
-      if (selected.length >= maxCount) break
-      const tooClose = selected.some((s) => Math.abs(s.freq - c.freq) < minPeakSeparation)
-      if (!tooClose) {
-        selected.push(c)
-      }
-    }
-
-    return selected
+    const minFreq = hpCutoffFreq > 0 ? hpCutoffFreq : 0.0
+    return findTopPeaks({
+      frequencies: chartSeriesData.x,
+      magnitudes: chartSeriesData.y,
+      minFreq,
+      viewMin: sliderMin,
+      viewMax: sliderMax,
+      maxCount,
+    })
   }, [
     chartSeriesData,
     sliderMin,
     sliderMax,
-    selectedUnit,
     hpCutoffFreq,
     dominantPeaksCount,
     isLive,
@@ -3605,8 +3434,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               return [yMin, yMax]
             }
 
-            let curYMax = max
-            let curYMin = min
+            let curYMax = -Infinity
+            let curYMin = Infinity
 
             const isFftMode = mode === "fft" || mode === "defects"
             const visibleSeriesIndices: number[] = []
@@ -3620,21 +3449,24 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               if (showBaseline) visibleSeriesIndices.push(2)
             }
 
-            if (!isFinite(curYMax) || !isFinite(curYMin) || curYMax <= 0 || (yScaleType === "log" && curYMin <= 0)) {
-              curYMax = -Infinity
-              curYMin = Infinity
-              for (const sIdx of visibleSeriesIndices) {
-                const sSeries = u.data[sIdx] as (number | null)[] | undefined
-                if (sSeries && sSeries.length > 0) {
-                  for (let i = 0; i < sSeries.length; i++) {
-                    const val = sSeries[i]
-                    if (val != null && isFinite(val) && val > 0) {
-                      if (val > curYMax) curYMax = val
-                      if (val < curYMin) curYMin = val
-                    }
+            for (const sIdx of visibleSeriesIndices) {
+              const sSeries = u.data[sIdx] as (number | null)[] | undefined
+              if (sSeries && sSeries.length > 0) {
+                for (let i = 0; i < sSeries.length; i++) {
+                  const val = sSeries[i]
+                  if (val != null && isFinite(val) && val > 0) {
+                    if (val > curYMax) curYMax = val
+                    if (val < curYMin) curYMin = val
                   }
                 }
               }
+            }
+
+            if (!isFinite(curYMax) || curYMax <= 0) {
+              curYMax = max > 0 && isFinite(max) ? max : 1.0
+            }
+            if (!isFinite(curYMin) || curYMin <= 0) {
+              curYMin = min > 0 && isFinite(min) ? min : 0
             }
 
             if (yScaleType === "log" && (mode === "fft" || mode === "defects")) {
@@ -3916,7 +3748,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       }
     }
 
-    u.setData(sData as any, false)
+    const resetScales = fftAutoscaleYRef.current || fftManualYMaxRef.current == null
+    u.setData(sData as any, resetScales)
     if (sliderMaxRef.current > sliderMinRef.current) {
       u.setScale("x", { min: sliderMinRef.current, max: sliderMaxRef.current })
     }
@@ -5178,7 +5011,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       return !prev
                     })
                   }}
-                  onClearActiveCheckpoint={() => setActiveCheckpointId(null)}
+                  onClearActiveCheckpoint={() => {
+                    setActiveCheckpointId(null)
+                    if (workstationMode === "waterfall") {
+                      setSelectedWaterfallIds(new Set())
+                    }
+                  }}
                   onRefreshCheckpoints={refreshCheckpoints}
                   onToggleSelectAll={handleToggleSelectAll}
                   onRequestOpenDeleteModal={() => setIsDeleteDialogOpen(true)}
@@ -5436,8 +5274,23 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           onChangeAxis={setWaterfallAxis}
           unit={waterfallUnit}
           onChangeUnit={setWaterfallUnit}
-          cutoff={waterfallCutoff}
-          onChangeCutoff={setWaterfallCutoff}
+          freqMin={waterfallFreqMin}
+          onChangeFreqMin={setWaterfallFreqMin}
+          freqMax={waterfallFreqMax}
+          onChangeFreqMax={setWaterfallFreqMax}
+          cutoff={waterfallFreqMax}
+          onChangeCutoff={(val) => {
+            setWaterfallFreqMax(val)
+            setWaterfallCutoff(val)
+          }}
+          windowFunction={windowFunction}
+          onChangeWindowFunction={setWindowFunction}
+          fftLines={fftLines}
+          onChangeFftLines={setFftLines}
+          hpCutoffFreq={hpCutoffFreq}
+          onChangeHpCutoffFreq={setHpCutoffFreq}
+          spectrumType={spectrumType}
+          onToggleSpectrumType={handleToggleSpectrumType}
           style={waterfallStyle}
           onChangeStyle={setWaterfallStyle}
           colormap={waterfallColormap}
@@ -5454,6 +5307,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           onChangeViewMode={setWaterfallViewMode}
           selectedSliceIdx={waterfallSelectedSliceIdx}
           onChangeSelectedSliceIdx={setWaterfallSelectedSliceIdx}
+          reloadTrigger={waterfallReloadTrigger}
         />
       )}
     </div>
@@ -5519,8 +5373,15 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           onChangeWaterfallAxis={setWaterfallAxis}
           waterfallUnit={waterfallUnit}
           onChangeWaterfallUnit={setWaterfallUnit}
-          waterfallCutoff={waterfallCutoff}
-          onChangeWaterfallCutoff={setWaterfallCutoff}
+          waterfallFreqMin={waterfallFreqMin}
+          onChangeWaterfallFreqMin={setWaterfallFreqMin}
+          waterfallFreqMax={waterfallFreqMax}
+          onChangeWaterfallFreqMax={setWaterfallFreqMax}
+          waterfallCutoff={waterfallFreqMax}
+          onChangeWaterfallCutoff={(val) => {
+            setWaterfallFreqMax(val)
+            setWaterfallCutoff(val)
+          }}
           waterfallStyle={waterfallStyle}
           onChangeWaterfallStyle={setWaterfallStyle}
           waterfallColormap={waterfallColormap}
@@ -5537,7 +5398,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           selectedWaterfallIds={selectedWaterfallIds}
           onSelectWaterfallIds={setSelectedWaterfallIds}
           onReloadFftCache={() => {
-            setSelectedWaterfallIds((prev) => new Set(prev))
+            setWaterfallReloadTrigger((prev) => prev + 1)
           }}
         />
 

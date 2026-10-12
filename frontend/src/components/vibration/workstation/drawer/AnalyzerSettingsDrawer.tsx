@@ -23,6 +23,7 @@ import {
 import {
   WorkstationWaterfallSettings,
 } from "@/components/vibration/WorkstationWaterfallView"
+import { FftSettingsSection } from "./FftSettingsSection"
 import type {
   TrendMetricMode,
   TrendScaleMode,
@@ -76,8 +77,12 @@ export interface AnalyzerSettingsDrawerProps {
   onChangeWaterfallAxis: (ax: "z" | "x" | "y" | "triaxial") => void
   waterfallUnit: "vel" | "accel"
   onChangeWaterfallUnit: (u: "vel" | "accel") => void
-  waterfallCutoff: number
-  onChangeWaterfallCutoff: (c: number) => void
+  waterfallFreqMin?: number
+  onChangeWaterfallFreqMin?: (f: number) => void
+  waterfallFreqMax?: number
+  onChangeWaterfallFreqMax?: (f: number) => void
+  waterfallCutoff?: number
+  onChangeWaterfallCutoff?: (c: number) => void
   waterfallStyle: WaterfallStyle
   onChangeWaterfallStyle: (s: WaterfallStyle) => void
   waterfallColormap: ColormapTheme
@@ -139,7 +144,11 @@ export const AnalyzerSettingsDrawer: React.FC<AnalyzerSettingsDrawerProps> = ({
   onChangeWaterfallAxis,
   waterfallUnit,
   onChangeWaterfallUnit,
-  waterfallCutoff,
+  waterfallFreqMin = 0,
+  onChangeWaterfallFreqMin,
+  waterfallFreqMax = 1000,
+  onChangeWaterfallFreqMax,
+  waterfallCutoff = 1000,
   onChangeWaterfallCutoff,
   waterfallStyle,
   onChangeWaterfallStyle,
@@ -161,7 +170,7 @@ export const AnalyzerSettingsDrawer: React.FC<AnalyzerSettingsDrawerProps> = ({
   if (!isOpen) return null
 
   return (
-    <div className="w-[325px] shrink-0 bg-card border border-border/80 rounded-lg flex flex-col overflow-hidden z-20 transition-all">
+    <div className="w-[330px] shrink-0 bg-card/95 backdrop-blur-md border border-border/80 rounded-lg flex flex-col overflow-hidden z-20 transition-all shadow-xl">
       {/* Panel Header */}
       <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-border/70 bg-muted/20 shrink-0">
         <div className="flex items-center gap-2">
@@ -223,126 +232,17 @@ export const AnalyzerSettingsDrawer: React.FC<AnalyzerSettingsDrawerProps> = ({
           </div>
 
           {/* DSP & FFT Parameters */}
-          <div className="space-y-2 pt-2 border-t border-border/60">
-            <span className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground block">
-              DSP & Transform
-            </span>
-
-            <div className="bg-muted/20 p-2.5 rounded-lg border border-border/60 space-y-2.5">
-              {/* Spectrum Analysis Mode: FFT vs PSD */}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-foreground/80">Spectrum Mode:</span>
-                <div className="flex items-center bg-background/90 p-0.5 rounded border border-border/80 text-xs w-[175px]">
-                  <button
-                    type="button"
-                    onClick={() => onToggleSpectrumType("fft")}
-                    className={`flex-1 py-1 rounded font-sans text-[11px] text-center transition-all cursor-pointer ${
-                      spectrumType === "fft"
-                        ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 font-semibold border border-sky-500/30"
-                        : "text-muted-foreground hover:text-foreground border border-transparent"
-                    }`}
-                    title="Fast Fourier Transform Amplitude Spectrum"
-                  >
-                    FFT
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onToggleSpectrumType("psd")}
-                    className={`flex-1 py-1 rounded font-sans text-[11px] text-center transition-all cursor-pointer ${
-                      spectrumType === "psd"
-                        ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 font-semibold border border-sky-500/30"
-                        : "text-muted-foreground hover:text-foreground border border-transparent"
-                    }`}
-                    title="Power Spectral Density (Energy per unit bandwidth)"
-                  >
-                    PSD
-                  </button>
-                </div>
-              </div>
-
-              {/* Window Function */}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-foreground/80">Window:</span>
-                <Select value={windowFunction} onValueChange={onChangeWindowFunction}>
-                  <SelectTrigger className="h-7 w-[175px] text-xs bg-background/90 border-border/80 font-medium font-sans">
-                    <SelectValue placeholder="Window Function" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="hann" className="text-xs font-sans">Hann (Standard)</SelectItem>
-                    <SelectItem value="hamming" className="text-xs font-sans">Hamming</SelectItem>
-                    <SelectItem value="flattop" className="text-xs font-sans">Flat Top (Peak Amp)</SelectItem>
-                    <SelectItem value="blackman" className="text-xs font-sans">Blackman</SelectItem>
-                    <SelectItem value="rectangular" className="text-xs font-sans">Uniform (Rectangular)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Spectral Lines */}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-foreground/80">FFT Lines:</span>
-                <Select value={String(fftLines)} onValueChange={(v) => onChangeFftLines(Number(v))}>
-                  <SelectTrigger className="h-7 w-[175px] text-xs bg-background/90 border-border/80 font-medium font-sans">
-                    <div className="grid grid-cols-[82px_1fr] items-center text-left w-full pr-1">
-                      <span className="text-foreground font-medium truncate">
-                        {fftLines.toLocaleString()} Lines
-                      </span>
-                      <span className="text-[11px] font-sans text-muted-foreground text-right tabular-nums">
-                        {[
-                          { lines: 400, df: "25.0 Hz" },
-                          { lines: 800, df: "12.5 Hz" },
-                          { lines: 1600, df: "6.25 Hz" },
-                          { lines: 2500, df: "4.00 Hz" },
-                          { lines: 3200, df: "3.13 Hz" },
-                          { lines: 6400, df: "1.56 Hz" },
-                          { lines: 12800, df: "0.78 Hz" },
-                          { lines: 20000, df: "0.50 Hz" },
-                        ].find((opt) => opt.lines === fftLines)?.df || `${(10000 / fftLines).toFixed(1)} Hz`}
-                      </span>
-                    </div>
-                  </SelectTrigger>
-                  <SelectContent className="w-[215px]" align="end">
-                    {[
-                      { lines: 400, df: "25.0 Hz" },
-                      { lines: 800, df: "12.5 Hz" },
-                      { lines: 1600, df: "6.25 Hz" },
-                      { lines: 2500, df: "4.00 Hz" },
-                      { lines: 3200, df: "3.13 Hz" },
-                      { lines: 6400, df: "1.56 Hz" },
-                      { lines: 12800, df: "0.78 Hz" },
-                      { lines: 20000, df: "0.50 Hz" },
-                    ].map((opt) => (
-                      <SelectItem key={opt.lines} value={String(opt.lines)} className="text-xs py-1.5 cursor-pointer">
-                        <div className="grid grid-cols-[88px_1fr] items-center gap-2 w-full">
-                          <span className="font-medium text-foreground font-sans">
-                            {opt.lines.toLocaleString()} Lines
-                          </span>
-                          <span className="text-[11px] font-sans text-muted-foreground text-right tabular-nums">
-                            {opt.df}
-                          </span>
-                        </div>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* HP Cutoff */}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-foreground/80">HP Cutoff:</span>
-                <Select value={String(hpCutoffFreq)} onValueChange={(v) => onChangeHpCutoffFreq(Number(v))}>
-                  <SelectTrigger className="h-7 w-[175px] text-xs bg-background/90 border-border/80 font-medium font-sans">
-                    <SelectValue placeholder="Cutoff" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="0" className="text-xs font-sans">DC (0.0 Hz)</SelectItem>
-                    <SelectItem value="1" className="text-xs font-sans">1.0 Hz</SelectItem>
-                    <SelectItem value="2" className="text-xs font-sans">2.0 Hz (Standard)</SelectItem>
-                    <SelectItem value="5" className="text-xs font-sans">5.0 Hz</SelectItem>
-                    <SelectItem value="10" className="text-xs font-sans">10.0 Hz</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
+          <div className="pt-2 border-t border-border/60">
+            <FftSettingsSection
+              spectrumType={spectrumType}
+              onToggleSpectrumType={onToggleSpectrumType}
+              windowFunction={windowFunction}
+              onChangeWindowFunction={onChangeWindowFunction}
+              fftLines={fftLines}
+              onChangeFftLines={onChangeFftLines}
+              hpCutoffFreq={hpCutoffFreq}
+              onChangeHpCutoffFreq={onChangeHpCutoffFreq}
+            />
           </div>
 
           {/* Axis Coordinate Scaling */}
@@ -565,8 +465,20 @@ export const AnalyzerSettingsDrawer: React.FC<AnalyzerSettingsDrawerProps> = ({
           onChangeAxis={onChangeWaterfallAxis}
           unit={waterfallUnit}
           onChangeUnit={onChangeWaterfallUnit}
+          freqMin={waterfallFreqMin}
+          onChangeFreqMin={onChangeWaterfallFreqMin}
+          freqMax={waterfallFreqMax}
+          onChangeFreqMax={onChangeWaterfallFreqMax}
           cutoff={waterfallCutoff}
           onChangeCutoff={onChangeWaterfallCutoff}
+          spectrumType={spectrumType}
+          onToggleSpectrumType={onToggleSpectrumType}
+          windowFunction={windowFunction}
+          onChangeWindowFunction={onChangeWindowFunction}
+          fftLines={fftLines}
+          onChangeFftLines={onChangeFftLines}
+          hpCutoffFreq={hpCutoffFreq}
+          onChangeHpCutoffFreq={onChangeHpCutoffFreq}
           style={waterfallStyle}
           onChangeStyle={onChangeWaterfallStyle}
           colormap={waterfallColormap}

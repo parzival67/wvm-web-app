@@ -132,9 +132,13 @@ export const TimeDomainWaveformCard: React.FC<TimeDomainWaveformCardProps> = ({
         {!loading && !timeZoomLoading && (!timeSeriesChartData || timeSeriesChartData.x.length === 0) && (
           <div className="absolute inset-0 bg-card z-10 flex flex-col items-center justify-center gap-2 py-8 text-muted-foreground text-center">
             <Activity className="h-6 w-6 opacity-30 text-sky-500" />
-            <span className="text-xs font-bold text-foreground">No Time Series Buffers</span>
+            <span className="text-xs font-bold text-foreground">
+              {activeCheckpointId ? "No Time Series Buffers" : "No Checkpoint Selected"}
+            </span>
             <p className="text-[10px] text-muted-foreground">
-              No waveform chunk recorded for Checkpoint #{activeCheckpointId} on {selectedTimeAxis.toUpperCase()} axis.
+              {activeCheckpointId
+                ? `No waveform chunk recorded for Checkpoint #${activeCheckpointId} on ${selectedTimeAxis.toUpperCase()} axis.`
+                : "Select a checkpoint from the table to view time-domain waveform."}
             </p>
           </div>
         )}
