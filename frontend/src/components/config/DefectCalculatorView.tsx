@@ -111,7 +111,7 @@ export const DefectCalculatorView: React.FC<DefectCalculatorViewProps> = ({
             </CardTitle>
             <span className="text-[10px] font-sans text-muted-foreground">Harris &amp; ISO 15243</span>
           </CardHeader>
-          
+
           <CardContent className="p-3 space-y-2.5">
             <div className="space-y-1">
               <div className="flex justify-between items-center">

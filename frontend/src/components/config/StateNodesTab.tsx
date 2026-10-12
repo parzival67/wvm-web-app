@@ -114,9 +114,8 @@ export const StateNodesTab: React.FC<StateNodesTabProps> = ({ searchQuery = "", 
             return (
               <div
                 key={node.device_id}
-                className={`w-full rounded-lg border border-border bg-card shadow-xs hover:shadow-sm hover:border-border/80 transition-all overflow-hidden border-l-4 flex flex-col justify-between ${
-                  node.is_online ? "border-l-emerald-500" : "border-l-muted-foreground/30"
-                }`}
+                className={`w-full rounded-lg border border-border bg-card shadow-xs hover:shadow-sm hover:border-border/80 transition-all overflow-hidden border-l-4 flex flex-col justify-between ${node.is_online ? "border-l-emerald-500" : "border-l-muted-foreground/30"
+                  }`}
               >
                 <div>
                   {/* Compact Card Header */}
@@ -151,25 +150,22 @@ export const StateNodesTab: React.FC<StateNodesTabProps> = ({ searchQuery = "", 
                       return (
                         <div
                           key={chKey}
-                          className={`py-1.5 px-2.5 flex items-center justify-between gap-1.5 transition-colors text-xs ${
-                            isEnabled
+                          className={`py-1.5 px-2.5 flex items-center justify-between gap-1.5 transition-colors text-xs ${isEnabled
                               ? "hover:bg-muted/15"
                               : "opacity-40 bg-muted/5 select-none"
-                          }`}
+                            }`}
                         >
                           {/* Channel indicator & CT name */}
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span
-                              className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                                isEnabled && node.is_online
+                              className={`h-1.5 w-1.5 rounded-full shrink-0 ${isEnabled && node.is_online
                                   ? "bg-emerald-500"
                                   : "bg-muted-foreground/30"
-                              }`}
+                                }`}
                             />
                             <span
-                              className={`font-semibold text-xs ${
-                                isEnabled ? "text-foreground" : "text-muted-foreground"
-                              }`}
+                              className={`font-semibold text-xs ${isEnabled ? "text-foreground" : "text-muted-foreground"
+                                }`}
                             >
                               CH{idx}
                             </span>

@@ -4,7 +4,6 @@ import { Sidebar } from "@/components/layout/Sidebar"
 import { ConfigurationPage } from "@/pages/ConfigurationPage"
 import { FleetOverviewPage } from "@/pages/FleetOverviewPage"
 import { VibrationWorkstation } from "@/components/vibration/VibrationWorkstation"
-import { AnalyticsPage } from "@/pages/AnalyticsPage"
 import { MachineModal } from "@/components/config/MachineModal"
 import { SensorModal } from "@/components/config/SensorModal"
 import { EngineeringHelpModal } from "@/components/vibration/EngineeringHelpModal"
@@ -22,6 +21,7 @@ interface NavState {
   section: NavSection
   machineId?: number
   checkpointId?: number
+  mode?: "diagnostic" | "trending" | "waterfall"
 }
 
 function parseUrlRoute(): NavState {
@@ -37,14 +37,16 @@ function parseUrlRoute(): NavState {
   const searchParams = new URLSearchParams(searchStr)
   const machineIdParam = searchParams.get("machineId")
   const checkpointIdParam = searchParams.get("checkpointId")
+  const modeParam = searchParams.get("mode") as "diagnostic" | "trending" | "waterfall" | null
+  const validMode = modeParam === "diagnostic" || modeParam === "trending" || modeParam === "waterfall" ? modeParam : undefined
   const machineId = machineIdParam && !isNaN(Number(machineIdParam)) ? Number(machineIdParam) : undefined
   const checkpointId = checkpointIdParam && !isNaN(Number(checkpointIdParam)) ? Number(checkpointIdParam) : undefined
 
   if (pathPart === "analytics" || hashPart === "analytics") {
-    return { section: "analytics", machineId, checkpointId }
+    return { section: "vibration" as NavSection, mode: "diagnostic" as const, machineId, checkpointId }
   }
   if (pathPart === "vibration" || hashPart === "vibration") {
-    return { section: "vibration", machineId, checkpointId }
+    return { section: "vibration" as NavSection, mode: validMode || "diagnostic", machineId, checkpointId }
   }
   if (pathPart === "fleet" || hashPart === "fleet") {
     return { section: "fleet", machineId, checkpointId }
@@ -55,8 +57,11 @@ function parseUrlRoute(): NavState {
 
   // 4. LocalStorage memory fallback
   const saved = localStorage.getItem("wvm-active-nav") as NavSection
-  if (saved === "vibration" || saved === "fleet" || saved === "config" || saved === "analytics") {
-    return { section: saved, machineId, checkpointId }
+  if (saved === "analytics") {
+    return { section: "vibration" as NavSection, mode: "diagnostic" as const, machineId, checkpointId }
+  }
+  if (saved === "vibration" || saved === "fleet" || saved === "config") {
+    return { section: saved, mode: validMode || "diagnostic", machineId, checkpointId }
   }
 
   return { section: "config", machineId, checkpointId }
@@ -73,6 +78,7 @@ export const AppContent: React.FC = () => {
   const [activeNav, setActiveNav] = useState<NavSection>(initialNav.section)
   const [diagMachineId, setDiagMachineId] = useState<number | undefined>(initialNav.machineId)
   const [diagCheckpointId, setDiagCheckpointId] = useState<number | undefined>(initialNav.checkpointId)
+  const [diagMode, setDiagMode] = useState<"diagnostic" | "trending" | "waterfall" | undefined>(initialNav.mode)
   const [searchQuery, setSearchQuery] = useState<string>("")
   const [, setBackendOnline] = useState<boolean>(false)
 
@@ -90,30 +96,44 @@ export const AppContent: React.FC = () => {
 
   // Synchronized route navigation handler
   const navigate = useCallback(
-    (section: NavSection, params?: { machineId?: number; checkpointId?: number }) => {
-      setActiveNav(section)
-      localStorage.setItem("wvm-active-nav", section)
+    (
+      section: NavSection,
+      params?: {
+        machineId?: number
+        checkpointId?: number
+        mode?: "diagnostic" | "trending" | "waterfall"
+      }
+    ) => {
+      const targetSection: NavSection = section === "analytics" ? "vibration" : section
+      const targetMode = params?.mode || "diagnostic"
+      setActiveNav(targetSection)
+      localStorage.setItem("wvm-active-nav", targetSection)
+      setDiagMode(targetMode)
 
       const searchParams = new URLSearchParams()
       if (params?.machineId != null) {
         searchParams.set("machineId", String(params.machineId))
         setDiagMachineId(params.machineId)
-      } else if (section !== "vibration") {
+      } else if (targetSection !== "vibration") {
         setDiagMachineId(undefined)
       }
 
       if (params?.checkpointId != null) {
         searchParams.set("checkpointId", String(params.checkpointId))
         setDiagCheckpointId(params.checkpointId)
-      } else if (section !== "vibration") {
+      } else if (targetSection !== "vibration") {
         setDiagCheckpointId(undefined)
       }
 
+      if (targetMode) {
+        searchParams.set("mode", targetMode)
+      }
+
       const queryStr = searchParams.toString() ? `?${searchParams.toString()}` : ""
-      const targetUrl = `/${section}${queryStr}`
+      const targetUrl = `/${targetSection}${queryStr}`
 
       if (window.location.pathname + window.location.search !== targetUrl) {
-        window.history.pushState({ section, ...params }, "", targetUrl)
+        window.history.pushState({ section: targetSection, ...params }, "", targetUrl)
       }
     },
     []
@@ -124,12 +144,13 @@ export const AppContent: React.FC = () => {
     const searchParams = new URLSearchParams()
     if (diagMachineId != null) searchParams.set("machineId", String(diagMachineId))
     if (diagCheckpointId != null) searchParams.set("checkpointId", String(diagCheckpointId))
+    if (diagMode != null && activeNav === "vibration") searchParams.set("mode", diagMode)
     const queryStr = searchParams.toString() ? `?${searchParams.toString()}` : ""
     const targetUrl = `/${activeNav}${queryStr}`
     if (window.location.pathname + window.location.search !== targetUrl) {
       window.history.replaceState({ section: activeNav }, "", targetUrl)
     }
-  }, [activeNav, diagMachineId, diagCheckpointId])
+  }, [activeNav, diagMachineId, diagCheckpointId, diagMode])
 
   // Listen to browser Back and Forward button events
   useEffect(() => {
@@ -138,6 +159,7 @@ export const AppContent: React.FC = () => {
       setActiveNav(parsed.section)
       setDiagMachineId(parsed.machineId)
       setDiagCheckpointId(parsed.checkpointId)
+      if (parsed.mode) setDiagMode(parsed.mode)
     }
 
     window.addEventListener("popstate", handlePopState)
@@ -249,9 +271,7 @@ export const AppContent: React.FC = () => {
         {/* Main Content */}
         <main className={`flex-1 ${activeNav === "vibration"
             ? "overflow-hidden p-2"
-            : activeNav === "analytics"
-              ? "overflow-y-auto px-4 py-2.5 bg-white dark:bg-background"
-              : "overflow-y-auto px-4 py-3 bg-white dark:bg-background"
+            : "overflow-y-auto px-4 py-3 bg-white dark:bg-background"
           }`}>
           {activeNav === "config" && (
             <ConfigurationPage
@@ -293,18 +313,8 @@ export const AppContent: React.FC = () => {
               masterTables={masterTables}
               initialMachineId={diagMachineId}
               initialCheckpointId={diagCheckpointId}
+              initialMode={diagMode || "diagnostic"}
               onNavigateToFleet={() => navigate("fleet")}
-            />
-          )}
-
-          {activeNav === "analytics" && (
-            <AnalyticsPage
-              machines={machines}
-              masterTables={masterTables}
-              initialMachineId={diagMachineId}
-              onNavigateToDiagnostics={(machineId, checkpointId) => {
-                navigate("vibration", { machineId, checkpointId })
-              }}
             />
           )}
         </main>

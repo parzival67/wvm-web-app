@@ -35,6 +35,7 @@ import {
   Trash2,
   Zap,
   Cpu,
+  TrendingUp,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -60,14 +61,38 @@ import {
   FftPlotResponse,
   TimeDomainPlotResponse,
   BearingDefectResults,
+  TrendPoint,
+  TrendAnalyticsSummary,
 } from "@/services/api"
 import { useTheme } from "@/context/ThemeContext"
+import {
+  TrendMetricMode,
+  TrendScaleMode,
+} from "@/components/vibration/TrendingChart"
+import {
+  WaterfallStyle,
+  ColormapTheme,
+  CameraPreset,
+  ViewSplitMode,
+} from "@/components/vibration/Waterfall3DPlot"
+import {
+  WorkstationTrendingView,
+  WorkstationTrendingSettings,
+  TimeHorizon,
+} from "@/components/vibration/WorkstationTrendingView"
+import {
+  WorkstationWaterfallView,
+  WorkstationWaterfallSettings,
+} from "@/components/vibration/WorkstationWaterfallView"
+
+export type WorkstationMode = "diagnostic" | "trending" | "waterfall"
 
 interface VibrationWorkstationProps {
   machines: Machine[]
   masterTables: MasterTable[]
   initialMachineId?: number
   initialCheckpointId?: number
+  initialMode?: WorkstationMode
   onNavigateToFleet?: () => void
 }
 
@@ -375,10 +400,40 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   masterTables,
   initialMachineId,
   initialCheckpointId,
+  initialMode,
   onNavigateToFleet,
 }) => {
   const { theme } = useTheme()
   const isDark = theme === "dark" || (theme === "system" && typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches)
+
+  // Workstation Mode: Diagnostic | Trending | 3D Waterfall
+  const [workstationMode, setWorkstationMode] = useState<WorkstationMode>(() => {
+    if (initialMode) return initialMode
+    if (typeof window !== "undefined") {
+      const urlParams = new URLSearchParams(window.location.search)
+      const modeParam = urlParams.get("mode")
+      if (modeParam === "trending" || modeParam === "waterfall" || modeParam === "diagnostic") {
+        return modeParam as WorkstationMode
+      }
+    }
+    return "diagnostic"
+  })
+
+  // Synchronize initialMode prop if passed
+  useEffect(() => {
+    if (initialMode) setWorkstationMode(initialMode)
+  }, [initialMode])
+
+  // Sync mode to URL search query for bookmarkability
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href)
+      if (url.searchParams.get("mode") !== workstationMode) {
+        url.searchParams.set("mode", workstationMode)
+        window.history.replaceState({}, "", url.toString())
+      }
+    }
+  }, [workstationMode])
 
   // Cascading Selection State
   const [selectedMachineId, setSelectedMachineId] = useState<number | null>(
@@ -388,6 +443,110 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const [briefCheckpoints, setBriefCheckpoints] = useState<CheckpointBrief[]>([])
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([])
   const [activeCheckpointId, setActiveCheckpointId] = useState<number | null>(initialCheckpointId ?? null)
+
+  // Auto-select first machine if not already selected when machines list loads
+  useEffect(() => {
+    if (selectedMachineId == null && machines.length > 0) {
+      setSelectedMachineId(initialMachineId ?? machines[0].id)
+    }
+  }, [machines, selectedMachineId, initialMachineId])
+
+  // -------------------------------------------------------------
+  // Trending Mode States
+  // -------------------------------------------------------------
+  const [trendHorizon, setTrendHorizon] = useState<TimeHorizon>("30d")
+  const [trendMetricMode, setTrendMetricMode] = useState<TrendMetricMode>("velocity")
+  const [trendScaleMode, setTrendScaleMode] = useState<TrendScaleMode>("iso")
+  const [trendShowThresholds, setTrendShowThresholds] = useState<boolean>(true)
+  const [trendShowForecast, setTrendShowForecast] = useState<boolean>(true)
+  const [trendPoints, setTrendPoints] = useState<TrendPoint[]>([])
+  const [trendSummary, setTrendSummary] = useState<TrendAnalyticsSummary | null>(null)
+  const [trendLoading, setTrendLoading] = useState<boolean>(false)
+
+  const fetchTrendData = useCallback(async () => {
+    if (!selectedMachineId) {
+      setTrendPoints([])
+      setTrendSummary(null)
+      return
+    }
+
+    try {
+      setTrendLoading(true)
+      const days =
+        trendHorizon === "24h"
+          ? 1
+          : trendHorizon === "7d"
+          ? 7
+          : trendHorizon === "30d"
+          ? 30
+          : trendHorizon === "90d"
+          ? 90
+          : 365
+
+      if (selectedMasterId != null) {
+        const [pts, sum] = await Promise.all([
+          api.getMasterTrends(selectedMasterId, { days }),
+          api.getMachineTrendsSummary(selectedMachineId, { masterId: selectedMasterId, days }),
+        ])
+        setTrendPoints(pts || [])
+        setTrendSummary(sum)
+      } else {
+        const [pts, sum] = await Promise.all([
+          api.getMachineTrends(selectedMachineId, { days }),
+          api.getMachineTrendsSummary(selectedMachineId, { days }),
+        ])
+        setTrendPoints(pts || [])
+        setTrendSummary(sum)
+      }
+    } catch (err) {
+      console.error("Failed to fetch workstation trends:", err)
+    } finally {
+      setTrendLoading(false)
+    }
+  }, [selectedMachineId, selectedMasterId, trendHorizon])
+
+  useEffect(() => {
+    if (workstationMode === "trending") {
+      fetchTrendData()
+    }
+  }, [fetchTrendData, workstationMode])
+
+  // -------------------------------------------------------------
+  // 3D Waterfall Mode States
+  // -------------------------------------------------------------
+  const [waterfallAxis, setWaterfallAxis] = useState<"z" | "x" | "y" | "triaxial">("z")
+  const [waterfallUnit, setWaterfallUnit] = useState<"vel" | "accel">("vel")
+  const [waterfallCutoff, setWaterfallCutoff] = useState<number>(500)
+  const [waterfallStyle, setWaterfallStyle] = useState<WaterfallStyle>("ribbons")
+  const [waterfallColormap, setWaterfallColormap] = useState<ColormapTheme>("turbo")
+  const [waterfallHeightScale, setWaterfallHeightScale] = useState<number>(1.2)
+  const [waterfallAmpScale, setWaterfallAmpScale] = useState<"linear" | "sqrt" | "log">("sqrt")
+  const [waterfallCameraPreset, setWaterfallCameraPreset] = useState<CameraPreset>("iso")
+  const [waterfallAutoRotate, setWaterfallAutoRotate] = useState<boolean>(false)
+  const [waterfallViewMode, setWaterfallViewMode] = useState<ViewSplitMode>("split")
+  const [waterfallSelectedSliceIdx, setWaterfallSelectedSliceIdx] = useState<number | null>(null)
+  const [selectedWaterfallIds, setSelectedWaterfallIds] = useState<Set<number>>(new Set())
+
+  const waterfallInitializedForMachineRef = useRef<number | null>(null)
+
+  // Auto-select latest 10 checkpoints once when entering waterfall for a machine
+  useEffect(() => {
+    if (workstationMode === "waterfall" && briefCheckpoints.length > 0) {
+      if (waterfallInitializedForMachineRef.current !== selectedMachineId) {
+        waterfallInitializedForMachineRef.current = selectedMachineId
+        setSelectedWaterfallIds(new Set(briefCheckpoints.slice(0, 10).map((b) => b.id)))
+      }
+    }
+  }, [workstationMode, briefCheckpoints, selectedMachineId])
+
+  const handleToggleWaterfallId = useCallback((id: number) => {
+    setSelectedWaterfallIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
 
   // Live Streaming States (Zero-DB in-memory real-time stream)
   const [isLive, setIsLive] = useState<boolean>(false)
@@ -1352,8 +1511,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   }, [isLive, activeCheckpointId, selectedAxis, selectedUnit, mode, selectedMasterId, fftLines, windowFunction, hpCutoffFreq])
 
   useEffect(() => {
-    fetchData()
-  }, [fetchData])
+    if (workstationMode === "diagnostic") {
+      fetchData()
+    }
+  }, [fetchData, workstationMode])
 
   // Dedicated Baseline Data Fetcher (Operates in BOTH Offline and Live Stream modes)
   useEffect(() => {
@@ -3052,7 +3213,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   }
   // uPlot Render & Lifecycle Effect (Only re-instantiates on core configuration change)
   useEffect(() => {
-    if (!chartContainerRef.current) return
+    if (workstationMode !== "diagnostic" || !chartContainerRef.current) return
 
     // Destroy existing instance before recreating
     if (uplotInstanceRef.current) {
@@ -3968,6 +4129,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       const h = Math.floor(rect.height)
       if (w > 0 && h > 0) {
         uplotInstanceRef.current.setSize({ width: w, height: h })
+        if (chartSeriesData?.series && chartSeriesData.series.length > 0) {
+          uplotInstanceRef.current.setData(chartSeriesData.series as any, true)
+        }
         uplotInstanceRef.current.redraw()
         syncPlotBounds(uplotInstanceRef.current)
       }
@@ -3986,7 +4150,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         uplotInstanceRef.current = null
       }
     }
-  }, [showBaseline, mode, selectedUnit, yScaleType, xScaleType, showTimeSeries, isDark, spectrumType, amplitudeScale])
+  }, [showBaseline, mode, selectedUnit, yScaleType, xScaleType, showTimeSeries, isDark, spectrumType, amplitudeScale, workstationMode])
 
   // In-Place Data Update Effect for Main Spectrum (Zero Canvas Rebuilding / Zero Flashing)
   useEffect(() => {
@@ -4415,7 +4579,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
   // Time Series uPlot Render & Lifecycle Effect (Only recreates on structure change)
   useEffect(() => {
-    if (!showTimeSeries || !timeChartContainerRef.current) return
+    if (workstationMode !== "diagnostic" || !showTimeSeries || !timeChartContainerRef.current) return
 
     if (timeUplotInstanceRef.current) {
       timeUplotInstanceRef.current.destroy()
@@ -4760,7 +4924,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         timeUplotInstanceRef.current = null
       }
     }
-  }, [showTimeSeries, showBaseline, handleApplyTimeZoom, handleResetTimeZoom, isDark])
+  }, [showTimeSeries, showBaseline, handleApplyTimeZoom, handleResetTimeZoom, isDark, workstationMode])
 
   // Instant Resize Effect when Left Panel is Collapsed / Expanded
   useEffect(() => {
@@ -5135,8 +5299,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     <div className="flex flex-col gap-1.5 h-full w-full overflow-hidden select-none animate-in fade-in duration-200">
       {/* Top Workstation Bar (Clean Context & Actions) */}
       <div className="bg-card border border-border/70 rounded-md px-2.5 py-1.5 shadow-none flex flex-wrap items-center justify-between gap-2 shrink-0">
-        {/* Left: Active Machine & Point Breadcrumb / Context */}
-        <div className="flex items-center gap-1.5">
+        {/* Left: Active Machine & Point Breadcrumb / Context + Mode Switcher */}
+        <div className="flex items-center gap-2">
           {/* Toggle Left Panel Button */}
           <Button
             variant="ghost"
@@ -5152,6 +5316,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             )}
           </Button>
 
+          {/* Target Breadcrumb */}
           <div className="flex items-center gap-1.5 px-2 py-1 bg-muted/30 border border-border/50 rounded text-xs font-sans">
             <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground font-sans">Target:</span>
             <span className="font-bold text-foreground font-sans">
@@ -5164,102 +5329,191 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               {availableSensors.find((s) => s.id === selectedMasterId)?.measurement_point ||
                 `Point #${selectedMasterId ?? "—"}`}
             </span>
-            {isLive ? (
-              <>
-                <span className="text-muted-foreground font-sans">/</span>
-                <span className="text-emerald-600 dark:text-emerald-400 font-semibold font-sans">Live Stream</span>
-              </>
-            ) : activeCheckpointId ? (
-              <>
-                <span className="text-muted-foreground font-sans">/</span>
-                <span className="text-foreground font-semibold font-sans">Capture #{activeCheckpointId}</span>
-              </>
-            ) : null}
+            {workstationMode === "diagnostic" && (
+              isLive ? (
+                <>
+                  <span className="text-muted-foreground font-sans">/</span>
+                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold font-sans">Live Stream</span>
+                </>
+              ) : activeCheckpointId ? (
+                <>
+                  <span className="text-muted-foreground font-sans">/</span>
+                  <span className="text-foreground font-semibold font-sans">Capture #{activeCheckpointId}</span>
+                </>
+              ) : null
+            )}
+          </div>
+
+          {/* Mode Switcher Pill */}
+          <div className="flex items-center bg-muted/40 p-0.5 rounded-md border border-border/70 select-none">
+            <button
+              type="button"
+              onClick={() => setWorkstationMode("diagnostic")}
+              className={`px-2.5 py-1 text-xs font-medium rounded flex items-center gap-1.5 transition-all cursor-pointer ${
+                workstationMode === "diagnostic"
+                  ? "bg-sky-500 text-white font-semibold shadow-xs"
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              <span>Diagnostics</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkstationMode("trending")}
+              className={`px-2.5 py-1 text-xs font-medium rounded flex items-center gap-1.5 transition-all cursor-pointer ${
+                workstationMode === "trending"
+                  ? "bg-sky-500 text-white font-semibold shadow-xs"
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+              }`}
+            >
+              <TrendingUp className="h-3.5 w-3.5" />
+              <span>Trending</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkstationMode("waterfall")}
+              className={`px-2.5 py-1 text-xs font-medium rounded flex items-center gap-1.5 transition-all cursor-pointer ${
+                workstationMode === "waterfall"
+                  ? "bg-sky-500 text-white font-semibold shadow-xs"
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>3D Waterfall</span>
+            </button>
           </div>
         </div>
 
-        {/* Action Controls Right */}
+        {/* Action Controls Right (Mode-Dependent) */}
         <div className="flex items-center gap-1.5">
-          {/* Live Streaming Toggle Button (Minimal, Clean UI) */}
-          {isLive ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleToggleLive}
-              className="h-7 px-2.5 text-xs font-sans font-medium gap-2 rounded transition-all cursor-pointer bg-card/60 border-border/70 hover:bg-rose-500/10 hover:border-rose-500/35 hover:text-rose-400 text-foreground shrink-0 group"
-              title="Streaming active. Click to Stop Live Mode"
-            >
-              <span className="relative flex h-2 w-2 items-center justify-center shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 group-hover:opacity-0" />
-                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500 group-hover:bg-rose-500 transition-colors" />
-              </span>
-              <span className="font-semibold text-emerald-600 dark:text-emerald-400 group-hover:text-rose-500 transition-colors">
-                Live
-              </span>
-              <span className="text-muted-foreground text-xs tabular-nums group-hover:text-rose-400/80 transition-colors">
-                {formatLiveElapsed(liveElapsedSec)}
-              </span>
-              <span className="h-3 w-px bg-border/60 group-hover:bg-rose-500/30 transition-colors" />
-              <span className="flex items-center gap-1 text-[11px] text-muted-foreground group-hover:text-rose-500 transition-colors font-medium">
-                <Square className="h-2 w-2 fill-current" />
-                <span>Stop</span>
-              </span>
-            </Button>
-          ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleToggleLive}
-              disabled={!selectedMasterId}
-              className="h-7 px-2.5 text-xs font-sans font-medium gap-1.5 rounded transition-all cursor-pointer bg-card/60 text-muted-foreground hover:text-emerald-500 hover:bg-emerald-500/10 border-border/70 hover:border-emerald-500/30 shrink-0"
-              title="Switch to Real-Time Live Streaming (No DB storage)"
-            >
-              <Radio className="h-3 w-3 text-emerald-500" />
-              <span>Go Live</span>
-            </Button>
+          {/* Mode: Diagnostic Controls */}
+          {workstationMode === "diagnostic" && (
+            <>
+              {/* Live Streaming Toggle Button */}
+              {isLive ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleToggleLive}
+                  className="h-7 px-2.5 text-xs font-sans font-medium gap-2 rounded transition-all cursor-pointer bg-card/60 border-border/70 hover:bg-rose-500/10 hover:border-rose-500/35 hover:text-rose-400 text-foreground shrink-0 group"
+                  title="Streaming active. Click to Stop Live Mode"
+                >
+                  <span className="relative flex h-2 w-2 items-center justify-center shrink-0">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 group-hover:opacity-0" />
+                    <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500 group-hover:bg-rose-500 transition-colors" />
+                  </span>
+                  <span className="font-semibold text-emerald-600 dark:text-emerald-400 group-hover:text-rose-500 transition-colors">
+                    Live
+                  </span>
+                  <span className="text-muted-foreground text-xs tabular-nums group-hover:text-rose-400/80 transition-colors">
+                    {formatLiveElapsed(liveElapsedSec)}
+                  </span>
+                  <span className="h-3 w-px bg-border/60 group-hover:bg-rose-500/30 transition-colors" />
+                  <span className="flex items-center gap-1 text-[11px] text-muted-foreground group-hover:text-rose-500 transition-colors font-medium">
+                    <Square className="h-2 w-2 fill-current" />
+                    <span>Stop</span>
+                  </span>
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleToggleLive}
+                  disabled={!selectedMasterId}
+                  className="h-7 px-2.5 text-xs font-sans font-medium gap-1.5 rounded transition-all cursor-pointer bg-card/60 text-muted-foreground hover:text-emerald-500 hover:bg-emerald-500/10 border-border/70 hover:border-emerald-500/30 shrink-0"
+                  title="Switch to Real-Time Live Streaming (No DB storage)"
+                >
+                  <Radio className="h-3 w-3 text-emerald-500" />
+                  <span>Go Live</span>
+                </Button>
+              )}
+
+              {/* Time Series Toggle Button */}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowTimeSeries((prev) => !prev)}
+                className={`h-7 px-2 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${
+                  showTimeSeries
+                    ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/25"
+                    : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
+                }`}
+                title={`Toggle Time Series Waveform (${showTimeSeries ? "Visible" : "Hidden"})`}
+              >
+                <Activity className={`h-3 w-3 ${showTimeSeries ? "text-sky-500" : "text-muted-foreground"}`} />
+                <span>Time Series</span>
+              </Button>
+
+              {/* Top KPI Telemetry Banner Toggle Button */}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowKpiBanner((prev) => !prev)}
+                className={`h-7 px-2 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${
+                  showKpiBanner
+                    ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/25"
+                    : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
+                }`}
+                title={`Toggle Vibration KPIs Card (${showKpiBanner ? "Visible" : "Hidden"})`}
+              >
+                <Gauge className={`h-3 w-3 ${showKpiBanner ? "text-sky-500" : "text-muted-foreground"}`} />
+                <span>KPIs</span>
+              </Button>
+            </>
           )}
 
+          {/* Mode: Trending Controls */}
+          {workstationMode === "trending" && (
+            <div className="flex items-center gap-1.5">
+              <div className="flex items-center bg-muted/30 border border-border/60 rounded p-0.5">
+                {(["24h", "7d", "30d", "90d", "all"] as TimeHorizon[]).map((h) => (
+                  <button
+                    key={h}
+                    type="button"
+                    onClick={() => setTrendHorizon(h)}
+                    className={`px-2 py-0.5 text-[11px] font-medium rounded transition-all cursor-pointer ${
+                      trendHorizon === h
+                        ? "bg-sky-500 text-white font-bold shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                    }`}
+                  >
+                    {h.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={fetchTrendData}
+                disabled={trendLoading}
+                className="h-7 px-2 text-xs gap-1 rounded border-border/70 bg-card/60 hover:bg-muted/40 text-muted-foreground hover:text-foreground cursor-pointer"
+                title="Refresh Trend Telemetry"
+              >
+                <RefreshCw className={`h-3 w-3 ${trendLoading ? "animate-spin" : ""}`} />
+                <span>Refresh</span>
+              </Button>
+            </div>
+          )}
 
-          {/* Time Series Toggle Button (Minimal) */}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setShowTimeSeries((prev) => !prev)}
-            className={`h-7 px-2 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${showTimeSeries
-              ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/25"
-              : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
-              }`}
-            title={`Toggle Time Series Waveform (${showTimeSeries ? "Visible" : "Hidden"})`}
-          >
-            <Activity className={`h-3 w-3 ${showTimeSeries ? "text-sky-500" : "text-muted-foreground"}`} />
-            <span>Time Series</span>
-          </Button>
-
-          {/* Top KPI Telemetry Banner Toggle Button (Minimal) */}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setShowKpiBanner((prev) => !prev)}
-            className={`h-7 px-2 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${showKpiBanner
-              ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/25"
-              : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
-              }`}
-            title={`Toggle Vibration KPIs Card (${showKpiBanner ? "Visible" : "Hidden"})`}
-          >
-            <Gauge className={`h-3 w-3 ${showKpiBanner ? "text-sky-500" : "text-muted-foreground"}`} />
-            <span>KPIs</span>
-          </Button>
-
+          {/* Mode: Waterfall Controls */}
           {/* Professional Analyzer Settings Toggle */}
           <Button
             variant="outline"
             size="sm"
             onClick={() => setIsSettingsOpen((prev) => !prev)}
-            className={`h-7 px-2.5 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${isSettingsOpen
-              ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/25"
-              : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
-              }`}
-            title="Toggle Professional Analyzer DSP Configuration Panel"
+            className={`h-7 px-2.5 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${
+              isSettingsOpen
+                ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/25"
+                : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
+            }`}
+            title={`Toggle ${
+              workstationMode === "diagnostic"
+                ? "Analyzer DSP Configuration Panel"
+                : workstationMode === "trending"
+                ? "Trending Parameters Panel"
+                : "3D Waterfall & DSP Parameters Panel"
+            }`}
           >
             <SlidersHorizontal className={`h-3 w-3 ${isSettingsOpen ? "text-sky-500" : "text-muted-foreground"}`} />
             <span>Settings</span>
@@ -5829,6 +6083,37 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                                 : "Select all visible"
                             }
                           />
+                        ) : workstationMode === "waterfall" ? (
+                          <input
+                            type="checkbox"
+                            aria-label="Select all visible captures for waterfall"
+                            checked={
+                              filteredCheckpoints.length > 0 &&
+                              filteredCheckpoints.every((cp) => selectedWaterfallIds.has(cp.id))
+                            }
+                            ref={(el) => {
+                              if (el) {
+                                const some =
+                                  filteredCheckpoints.some((cp) => selectedWaterfallIds.has(cp.id)) &&
+                                  !filteredCheckpoints.every((cp) => selectedWaterfallIds.has(cp.id))
+                                el.indeterminate = some
+                              }
+                            }}
+                            onChange={() => {
+                              const all = filteredCheckpoints.every((cp) => selectedWaterfallIds.has(cp.id))
+                              if (all) {
+                                setSelectedWaterfallIds(new Set())
+                              } else {
+                                setSelectedWaterfallIds(new Set(filteredCheckpoints.map((cp) => cp.id)))
+                              }
+                            }}
+                            className="h-3 w-3 rounded border-border accent-sky-500 cursor-pointer"
+                            title={
+                              filteredCheckpoints.every((cp) => selectedWaterfallIds.has(cp.id))
+                                ? "Deselect all visible from 3D Waterfall"
+                                : "Select all visible for 3D Waterfall"
+                            }
+                          />
                         ) : (
                           <div className="w-3" />
                         )}
@@ -5991,6 +6276,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                           return (
                             <div
                               key={cp.id}
+                              id={`checkpoint-row-${cp.id}`}
                               style={{
                                 position: "absolute",
                                 top: `${top}px`,
@@ -6020,12 +6306,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                                   {/* Selection Indicator or Multi-select Checkbox */}
                                   <div
                                     className="flex items-center justify-start"
-                                    onClick={(e) => {
-                                      if (isDeleteMode) {
-                                        e.stopPropagation()
-                                        handleToggleRowSelect(cp.id, e.shiftKey)
-                                      }
-                                    }}
+                                    onClick={(e) => e.stopPropagation()}
                                   >
                                     {isDeleteMode ? (
                                       <input
@@ -6033,11 +6314,21 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                                         aria-label={`Select capture ${cp.id}`}
                                         checked={selectedDeleteIds.has(cp.id)}
                                         onChange={(e) => {
-                                          e.stopPropagation()
                                           handleToggleRowSelect(cp.id, (e.nativeEvent as MouseEvent).shiftKey)
                                         }}
                                         className="h-3.5 w-3.5 rounded border-border accent-rose-600 cursor-pointer"
                                         title="Select for deletion (Shift+Click to select range)"
+                                      />
+                                    ) : workstationMode === "waterfall" ? (
+                                      <input
+                                        type="checkbox"
+                                        aria-label={`Select capture ${cp.id} for 3D waterfall`}
+                                        checked={selectedWaterfallIds.has(cp.id)}
+                                        onChange={() => {
+                                          handleToggleWaterfallId(cp.id)
+                                        }}
+                                        className="h-3.5 w-3.5 rounded border-border accent-sky-500 cursor-pointer"
+                                        title={selectedWaterfallIds.has(cp.id) ? "Included in 3D Waterfall" : "Click to include in 3D Waterfall"}
                                       />
                                     ) : isSelected ? (
                                       <span
@@ -6114,12 +6405,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                                   {/* Selection Indicator or Multi-select Checkbox */}
                                   <div
                                     className="flex items-center justify-start"
-                                    onClick={(e) => {
-                                      if (isDeleteMode) {
-                                        e.stopPropagation()
-                                        handleToggleRowSelect(cp.id, e.shiftKey)
-                                      }
-                                    }}
+                                    onClick={(e) => e.stopPropagation()}
                                   >
                                     {isDeleteMode ? (
                                       <input
@@ -6127,11 +6413,21 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                                         aria-label={`Select capture ${cp.id}`}
                                         checked={selectedDeleteIds.has(cp.id)}
                                         onChange={(e) => {
-                                          e.stopPropagation()
                                           handleToggleRowSelect(cp.id, (e.nativeEvent as MouseEvent).shiftKey)
                                         }}
                                         className="h-3.5 w-3.5 rounded border-border accent-rose-600 cursor-pointer"
                                         title="Select for deletion (Shift+Click to select range)"
+                                      />
+                                    ) : workstationMode === "waterfall" ? (
+                                      <input
+                                        type="checkbox"
+                                        aria-label={`Select capture ${cp.id} for 3D waterfall`}
+                                        checked={selectedWaterfallIds.has(cp.id)}
+                                        onChange={() => {
+                                          handleToggleWaterfallId(cp.id)
+                                        }}
+                                        className="h-3.5 w-3.5 rounded border-border accent-sky-500 cursor-pointer"
+                                        title={selectedWaterfallIds.has(cp.id) ? "Included in 3D Waterfall" : "Click to include in 3D Waterfall"}
                                       />
                                     ) : isSelected ? (
                                       <span
@@ -6625,8 +6921,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
         {/* Center Column: Telemetry Strip + Spectrum & Time Series Stack */}
         <div className="flex-1 min-w-0 flex flex-col gap-1.5 overflow-hidden">
-          {/* Top Telemetry & Diagnostics Banner: Unified, Dense & Minimal (Subdued, Precision Instrumentation Design) */}
-          {showKpiBanner && (
+          {workstationMode === "diagnostic" && (
+            <>
+              {/* Top Telemetry & Diagnostics Banner: Unified, Dense & Minimal (Subdued, Precision Instrumentation Design) */}
+              {showKpiBanner && (
             <div className="bg-card border border-border/70 rounded-md p-2 shadow-none shrink-0 select-none">
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-2 xl:gap-3 items-stretch">
                 {/* Section 1: Vibration & Signal Metrics (7 Columns on XL) */}
@@ -7390,7 +7688,67 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               </div>
             )}
           </div>
-        </div>
+        </>
+      )}
+
+      {workstationMode === "trending" && (
+        <WorkstationTrendingView
+          selectedMachineId={selectedMachineId}
+          selectedMasterId={selectedMasterId}
+          activeCheckpointId={activeCheckpointId}
+          onSelectCheckpoint={(id) => setActiveCheckpointId(id)}
+          horizon={trendHorizon}
+          onChangeHorizon={setTrendHorizon}
+          metricMode={trendMetricMode}
+          onChangeMetricMode={setTrendMetricMode}
+          scaleMode={trendScaleMode}
+          onChangeScaleMode={setTrendScaleMode}
+          showThresholds={trendShowThresholds}
+          onToggleThresholds={() => setTrendShowThresholds((p) => !p)}
+          showForecast={trendShowForecast}
+          onToggleForecast={() => setTrendShowForecast((p) => !p)}
+          trendPoints={trendPoints}
+          trendSummary={trendSummary}
+          loading={trendLoading}
+          onRefresh={fetchTrendData}
+        />
+      )}
+
+      {workstationMode === "waterfall" && (
+        <WorkstationWaterfallView
+          selectedMachineId={selectedMachineId}
+          selectedMasterId={selectedMasterId}
+          activeCheckpointId={activeCheckpointId}
+          onSelectCheckpoint={(id) => setActiveCheckpointId(id)}
+          availableCheckpoints={briefCheckpoints}
+          selectedWaterfallIds={selectedWaterfallIds}
+          onToggleWaterfallId={handleToggleWaterfallId}
+          onSelectWaterfallIds={setSelectedWaterfallIds}
+          axis={waterfallAxis}
+          onChangeAxis={setWaterfallAxis}
+          unit={waterfallUnit}
+          onChangeUnit={setWaterfallUnit}
+          cutoff={waterfallCutoff}
+          onChangeCutoff={setWaterfallCutoff}
+          style={waterfallStyle}
+          onChangeStyle={setWaterfallStyle}
+          colormap={waterfallColormap}
+          onChangeColormap={setWaterfallColormap}
+          heightScale={waterfallHeightScale}
+          onChangeHeightScale={setWaterfallHeightScale}
+          ampScale={waterfallAmpScale}
+          onChangeAmpScale={setWaterfallAmpScale}
+          cameraPreset={waterfallCameraPreset}
+          onChangeCameraPreset={setWaterfallCameraPreset}
+          autoRotate={waterfallAutoRotate}
+          onToggleAutoRotate={() => setWaterfallAutoRotate((p) => !p)}
+          viewMode={waterfallViewMode}
+          onChangeViewMode={setWaterfallViewMode}
+          selectedSliceIdx={waterfallSelectedSliceIdx}
+          onChangeSelectedSliceIdx={setWaterfallSelectedSliceIdx}
+        />
+      )}
+    </div>
 
         {/* Right Column: Professional High-Clarity Analyzer Settings Drawer */}
         {isSettingsOpen && (
@@ -7403,7 +7761,11 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="font-bold text-xs text-foreground uppercase tracking-wider block">
-                    Analyzer Config
+                    {workstationMode === "diagnostic"
+                      ? "Analyzer Config"
+                      : workstationMode === "trending"
+                      ? "Trending Config"
+                      : "Waterfall Config"}
                   </span>
                   <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" title="DSP Engine Active" />
                 </div>
@@ -7418,8 +7780,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               </button>
             </div>
 
-            {/* Scrollable Settings Content */}
-            <div className="flex-1 overflow-y-auto p-3 space-y-3.5 text-xs select-none">
+            {/* Scrollable Settings Content (Mode-Dependent) */}
+            {workstationMode === "diagnostic" && (
+              <div className="flex-1 overflow-y-auto p-3 space-y-3.5 text-xs select-none custom-scrollbar">
               {/* Diagnostic Presets */}
               <div className="space-y-1.5">
                 <span className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground block">
@@ -7781,8 +8144,54 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
+
+          {workstationMode === "trending" && (
+            <WorkstationTrendingSettings
+              horizon={trendHorizon}
+              onChangeHorizon={setTrendHorizon}
+              metricMode={trendMetricMode}
+              onChangeMetricMode={setTrendMetricMode}
+              scaleMode={trendScaleMode}
+              onChangeScaleMode={setTrendScaleMode}
+              showThresholds={trendShowThresholds}
+              onToggleThresholds={() => setTrendShowThresholds((p) => !p)}
+              showForecast={trendShowForecast}
+              onToggleForecast={() => setTrendShowForecast((p) => !p)}
+              trendPoints={trendPoints}
+            />
+          )}
+
+          {workstationMode === "waterfall" && (
+            <WorkstationWaterfallSettings
+              axis={waterfallAxis}
+              onChangeAxis={setWaterfallAxis}
+              unit={waterfallUnit}
+              onChangeUnit={setWaterfallUnit}
+              cutoff={waterfallCutoff}
+              onChangeCutoff={setWaterfallCutoff}
+              style={waterfallStyle}
+              onChangeStyle={setWaterfallStyle}
+              colormap={waterfallColormap}
+              onChangeColormap={setWaterfallColormap}
+              heightScale={waterfallHeightScale}
+              onChangeHeightScale={setWaterfallHeightScale}
+              ampScale={waterfallAmpScale}
+              onChangeAmpScale={setWaterfallAmpScale}
+              cameraPreset={waterfallCameraPreset}
+              onChangeCameraPreset={setWaterfallCameraPreset}
+              autoRotate={waterfallAutoRotate}
+              onToggleAutoRotate={() => setWaterfallAutoRotate((p) => !p)}
+              availableCheckpoints={briefCheckpoints}
+              selectedWaterfallIds={selectedWaterfallIds}
+              onSelectWaterfallIds={setSelectedWaterfallIds}
+              onReloadFftCache={() => {
+                setSelectedWaterfallIds((prev) => new Set(prev))
+              }}
+            />
+          )}
+        </div>
+      )}
 
         {/* Modal Prompt: Session Name on Recording Stop (Tag MAN) */}
         {showNameModal && (
