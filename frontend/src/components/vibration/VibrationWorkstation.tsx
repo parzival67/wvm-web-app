@@ -85,315 +85,53 @@ import {
   WorkstationWaterfallSettings,
 } from "@/components/vibration/WorkstationWaterfallView"
 
-export type WorkstationMode = "diagnostic" | "trending" | "waterfall"
+export {
+  type WorkstationMode,
+  type VibrationWorkstationProps,
+  type AnalysisMode,
+  type SpectrumType,
+  type VibrationUnit,
+  type AmplitudeScale,
+  type AxisType,
+  BEARING_DEFECT_THEMES,
+  THEME,
+  AXIS_THEME,
+  computeTimeDomainYRange,
+  getCheckpointTag,
+  formatLiveElapsed,
+} from "./workstation/types"
 
-interface VibrationWorkstationProps {
-  machines: Machine[]
-  masterTables: MasterTable[]
-  initialMachineId?: number
-  initialCheckpointId?: number
-  initialMode?: WorkstationMode
-  onNavigateToFleet?: () => void
-}
-
-type AnalysisMode = "fft" | "timedomain" | "defects"
-type SpectrumType = "fft" | "psd"
-type VibrationUnit = "accel" | "vel" | "disp"
-type AmplitudeScale = "standard" | "peak" | "rms" | "pk-pk"
-type AxisType = "x" | "y" | "z"
-
-
-// Industrial Vibration Diagnostic Defect Themes (ISO 15243 Standards)
-const BEARING_DEFECT_THEMES = {
-  BPFO: {
-    key: "BPFO",
-    label: "BPFO",
-    subLabel: "Outer Race",
-    color: "#f43f5e", // Rose-500 (Outer race impact defect)
-    colorMuted: "rgba(244, 63, 94, 0.45)",
-    bg: "rgba(244, 63, 94, 0.12)",
-    border: "rgba(244, 63, 94, 0.4)",
-    textClass: "text-rose-400",
-    bgClass: "bg-rose-500/10",
-    borderClass: "border-rose-500/30",
-    dotClass: "bg-rose-500",
-  },
-  BPFI: {
-    key: "BPFI",
-    label: "BPFI",
-    subLabel: "Inner Race",
-    color: "#f97316", // Orange-500 (Inner race high-energy defect)
-    colorMuted: "rgba(249, 115, 22, 0.45)",
-    bg: "rgba(249, 115, 22, 0.12)",
-    border: "rgba(249, 115, 22, 0.4)",
-    textClass: "text-orange-400",
-    bgClass: "bg-orange-500/10",
-    borderClass: "border-orange-500/30",
-    dotClass: "bg-orange-500",
-  },
-  BSF: {
-    key: "BSF",
-    label: "BSF",
-    subLabel: "Ball Spin",
-    color: "#06b6d4", // Cyan-500 (Rolling element spin defect)
-    colorMuted: "rgba(6, 182, 212, 0.45)",
-    bg: "rgba(6, 182, 212, 0.12)",
-    border: "rgba(6, 182, 212, 0.4)",
-    textClass: "text-cyan-400",
-    bgClass: "bg-cyan-500/10",
-    borderClass: "border-cyan-500/30",
-    dotClass: "bg-cyan-500",
-  },
-  FTF: {
-    key: "FTF",
-    label: "FTF",
-    subLabel: "Cage / Train",
-    color: "#10b981", // Emerald-500 (Fundamental train cage defect)
-    colorMuted: "rgba(16, 185, 129, 0.45)",
-    bg: "rgba(16, 185, 129, 0.12)",
-    border: "rgba(16, 185, 129, 0.4)",
-    textClass: "text-emerald-400",
-    bgClass: "bg-emerald-500/10",
-    borderClass: "border-emerald-500/30",
-    dotClass: "bg-emerald-500",
-  },
-} as const
-
-// Flat, Minimalist Palette for Industrial Diagnostics
-const THEME = {
-  accent: "#38bdf8", // Refined Ice Cyan (Luminous, crisp, eliminates dark-mode blue clutter)
-  accentLight: "#0ea5e9", // Precision Sky-500 for light mode (airy, clean)
-  baseline: "rgba(239, 68, 68, 0.45)", // Light-red, semi-transparent baseline (dark mode)
-  baselineLight: "rgba(239, 68, 68, 0.25)", // Soft delicate baseline for light mode
-  dominant: "#f59e0b", // Amber-500 for Dominant Frequency / Harmonic Cursors (1X..10X)
-}
-
-// Premium, harmonious color palette for Tri-Axial (X, Y, Z) simultaneous spectrum overlay
-const AXIS_THEME = {
-  x: {
-    dark: "#fb7185",    // Rose-400 (Vivid, luminous coral-rose)
-    light: "#f43f5e",   // Rose-500 (Soft, bright coral-rose, never harsh or bold)
-    label: "X-Axis",
-    bgDark: "rgba(251, 113, 133, 0.12)",
-    bgLight: "rgba(244, 63, 94, 0.08)",
-    borderDark: "rgba(251, 113, 133, 0.35)",
-    borderLight: "rgba(244, 63, 94, 0.25)",
-  },
-  y: {
-    dark: "#34d399",    // Emerald-400 (Mint-emerald)
-    light: "#10b981",   // Emerald-500 (Fresh mint-emerald, avoids dark forest tone)
-    label: "Y-Axis",
-    bgDark: "rgba(52, 211, 153, 0.12)",
-    bgLight: "rgba(16, 185, 129, 0.08)",
-    borderDark: "rgba(52, 211, 153, 0.35)",
-    borderLight: "rgba(16, 185, 129, 0.25)",
-  },
-  z: {
-    dark: "#38bdf8",    // Sky-400 (Crisp, vibrant azure)
-    light: "#0ea5e9",   // Sky-500 (Clean, luminous cyan-sky, avoids dark navy)
-    label: "Z-Axis",
-    bgDark: "rgba(56, 189, 248, 0.12)",
-    bgLight: "rgba(14, 165, 233, 0.08)",
-    borderDark: "rgba(56, 189, 248, 0.35)",
-    borderLight: "rgba(14, 165, 233, 0.25)",
-  },
-} as const
+import {
+  type WorkstationMode,
+  type VibrationWorkstationProps,
+  type AnalysisMode,
+  type SpectrumType,
+  type VibrationUnit,
+  type AmplitudeScale,
+  type AxisType,
+  BEARING_DEFECT_THEMES,
+  THEME,
+  AXIS_THEME,
+  computeTimeDomainYRange,
+  getCheckpointTag,
+  formatLiveElapsed,
+} from "./workstation/types"
 
 
-/**
- * Calculates default Y-axis bounds for time-domain waveform:
- * Ensures a minimum scale of [-1.0, +1.0] g if signal values are within this range.
- * If peak values exceed this range, scales dynamically to fit the data with padding.
- */
-function computeTimeDomainYRange(
-  data?: (number[] | null | undefined)[] | number[] | null,
-  fallbackMin?: number | null,
-  fallbackMax?: number | null
-): [number, number] {
-  let minY = Infinity
-  let maxY = -Infinity
+import { CurrentSparklineView } from "./workstation/CurrentSparklineView"
+import { SaveRecordingModal } from "./workstation/modals/SaveRecordingModal"
+import { DeleteCheckpointsModal } from "./workstation/modals/DeleteCheckpointsModal"
+import { LiveCurrentMonitorPanel } from "./workstation/sidebar/LiveCurrentMonitorPanel"
+import { CheckpointVirtualTable } from "./workstation/sidebar/CheckpointVirtualTable"
+import { CheckpointFilterBar } from "./workstation/sidebar/CheckpointFilterBar"
+import { DiagnosticKpiBanner } from "./workstation/diagnostic/DiagnosticKpiBanner"
+import { DiagnosticToolbar } from "./workstation/diagnostic/DiagnosticToolbar"
+import { SpectrumPlotViewport } from "./workstation/diagnostic/SpectrumPlotViewport"
+import { TimeDomainWaveformCard } from "./workstation/diagnostic/TimeDomainWaveformCard"
+import { AnalyzerSettingsDrawer } from "./workstation/drawer/AnalyzerSettingsDrawer"
+import { WorkstationHeader } from "./workstation/header/WorkstationHeader"
 
-  if (Array.isArray(data) && data.length > 0) {
-    if (typeof data[0] === "number") {
-      const numArr = data as number[]
-      for (let i = 0; i < numArr.length; i++) {
-        const v = numArr[i]
-        if (v < minY) minY = v
-        if (v > maxY) maxY = v
-      }
-    } else {
-      const multiArr = data as (number[] | null | undefined)[]
-      for (let s = 1; s < multiArr.length; s++) {
-        const arr = multiArr[s]
-        if (arr && arr.length > 0) {
-          for (let i = 0; i < arr.length; i++) {
-            const v = arr[i]
-            if (v < minY) minY = v
-            if (v > maxY) maxY = v
-          }
-        }
-      }
-    }
-  }
 
-  if (!isFinite(minY) || !isFinite(maxY)) {
-    if (
-      fallbackMin != null &&
-      fallbackMax != null &&
-      isFinite(fallbackMin) &&
-      isFinite(fallbackMax)
-    ) {
-      minY = fallbackMin
-      maxY = fallbackMax
-    }
-  }
-
-  if (isFinite(minY) && isFinite(maxY)) {
-    const pad = Math.max(0.01, (maxY - minY) * 0.1)
-    const paddedMin = minY - pad
-    const paddedMax = maxY + pad
-    // Minimum span of [-1.0, +1.0] g; expand if data exceeds
-    return [Math.min(-1.0, paddedMin), Math.max(1.0, paddedMax)]
-  }
-
-  return [-1.0, 1.0]
-}
-
-export const getCheckpointTag = (cp: { trigger_type?: string | null; is_base?: boolean }) => {
-  if (cp.is_base) {
-    return {
-      tag: "BAS",
-      className: "bg-rose-50 text-rose-700 border-rose-200/90 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/80",
-      title: "Baseline Reference",
-    }
-  }
-  const raw = (cp.trigger_type || "interval").toLowerCase().trim()
-  if (raw === "idle" || raw === "threshold") {
-    return {
-      tag: "IDL",
-      className: "bg-emerald-50 text-emerald-700 border-emerald-200/90 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/80",
-      title: "Idle State CT Threshold Trigger",
-    }
-  }
-  if (raw === "manual") {
-    return {
-      tag: "MAN",
-      className: "bg-purple-50 text-purple-700 border-purple-200/90 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/80",
-      title: "Manual On-Demand Trigger",
-    }
-  }
-  if (raw === "machining" || raw === "production" || raw === "cut") {
-    return {
-      tag: "CUT",
-      className: "bg-amber-50 text-amber-700 border-amber-200/90 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/80",
-      title: "Machining / Production Trigger",
-    }
-  }
-  return {
-    tag: "INT",
-    className: "bg-sky-50 text-sky-700 border-sky-200/90 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/80",
-    title: "Periodic Interval Capture",
-  }
-}
-
-export const formatLiveElapsed = (sec: number): string => {
-  const m = Math.floor(sec / 60)
-  const s = sec % 60
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
-}
-
-/**
- * Real-time SVG sparkline component for live current node value stream.
- * Displays True-RMS current over time, target idle thresholds, and pulse cursor.
- */
-const CurrentSparklineView: React.FC<{
-  history: Array<{ time: number; value: number }>
-  idleMin?: number | null
-  idleMax?: number | null
-  target?: number | null
-  channel?: string
-}> = ({ history, idleMin, idleMax, target }) => {
-  const width = 280
-  const height = 54
-  const padTop = 4
-  const padBottom = 4
-  const usableH = height - padTop - padBottom
-
-  const values = history.length > 0 ? history.map((h) => h.value) : [0]
-  const minVal = Math.max(0, Math.min(...values, idleMin ?? 0) * 0.9)
-  const maxVal = Math.max(...values, idleMax ?? 4.0, (target ?? 3.0) * 1.2, 0.5) * 1.15
-  const range = maxVal - minVal || 1.0
-
-  const points = history.length > 0 ? history : [{ time: 0, value: 0 }, { time: 1, value: 0 }]
-  const coords = points.map((p, idx) => {
-    const x = (idx / (points.length - 1 || 1)) * width
-    const y = height - padBottom - ((p.value - minVal) / range) * usableH
-    return { x, y }
-  })
-
-  const pathD = coords.reduce((acc, c, i) => `${acc} ${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`, "")
-  const areaD = `${pathD} L ${width} ${height} L 0 ${height} Z`
-  const lastPoint = coords[coords.length - 1] || { x: width, y: height / 2 }
-
-  const yIdleMin = idleMin != null ? height - padBottom - ((idleMin - minVal) / range) * usableH : null
-  const yIdleMax = idleMax != null ? height - padBottom - ((idleMax - minVal) / range) * usableH : null
-  const yTarget = target != null ? height - padBottom - ((target - minVal) / range) * usableH : null
-
-  return (
-    <div className="relative w-full rounded-md bg-slate-100/80 dark:bg-zinc-950/70 border border-slate-200/80 dark:border-zinc-800/80 overflow-hidden">
-      <div className="relative h-[54px] w-full">
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-full overflow-hidden"
-          preserveAspectRatio="none"
-        >
-          <defs>
-            <linearGradient id="currentSparkGradient" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#f59e0b" stopOpacity="0.25" />
-              <stop offset="100%" stopColor="#f59e0b" stopOpacity="0.0" />
-            </linearGradient>
-          </defs>
-
-          {yIdleMin != null && yIdleMax != null && yIdleMin - yIdleMax >= 3 && (
-            <rect
-              x="0"
-              y={Math.max(0, yIdleMax)}
-              width={width}
-              height={Math.min(height, yIdleMin - yIdleMax)}
-              fill="rgba(16, 185, 129, 0.08)"
-            />
-          )}
-
-          {yTarget != null && yTarget >= 0 && yTarget <= height && (
-            <line
-              x1="0"
-              y1={yTarget}
-              x2={width}
-              y2={yTarget}
-              stroke="rgba(16, 185, 129, 0.55)"
-              strokeDasharray="3 3"
-              strokeWidth="0.9"
-            />
-          )}
-
-          <path d={areaD} fill="url(#currentSparkGradient)" />
-
-          <path
-            d={pathD}
-            fill="none"
-            stroke="#d97706"
-            className="stroke-amber-600 dark:stroke-amber-400"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-
-          <circle cx={lastPoint.x} cy={lastPoint.y} r="2.5" className="fill-amber-600 dark:fill-amber-400" fill="#d97706" />
-        </svg>
-      </div>
-    </div>
-  )
-}
 
 export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   machines,
@@ -5298,240 +5036,32 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   return (
     <div className="flex flex-col gap-1.5 h-full w-full overflow-hidden select-none animate-in fade-in duration-200">
       {/* Top Workstation Bar (Clean Context & Actions) */}
-      <div className="bg-card border border-border/70 rounded-md px-2.5 py-1.5 shadow-none flex flex-wrap items-center justify-between gap-2 shrink-0">
-        {/* Left: Active Machine & Point Breadcrumb / Context + Mode Switcher */}
-        <div className="flex items-center gap-2">
-          {/* Toggle Left Panel Button */}
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setLeftPanelCollapsed((prev) => !prev)}
-            className="h-7 w-7 rounded text-muted-foreground hover:text-foreground hover:bg-muted/40 cursor-pointer"
-            title={leftPanelCollapsed ? "Expand Left Panel" : "Collapse Left Panel"}
-          >
-            {leftPanelCollapsed ? (
-              <PanelLeftOpen className="h-4 w-4 text-sky-500" />
-            ) : (
-              <PanelLeftClose className="h-4 w-4" />
-            )}
-          </Button>
+      <WorkstationHeader
+        leftPanelCollapsed={leftPanelCollapsed}
+        onToggleLeftPanel={() => setLeftPanelCollapsed((prev) => !prev)}
+        machines={machines}
+        selectedMachineId={selectedMachineId}
+        availableSensors={availableSensors}
+        selectedMasterId={selectedMasterId}
+        workstationMode={workstationMode}
+        onSelectWorkstationMode={(mode) => setWorkstationMode(mode)}
+        isLive={isLive}
+        activeCheckpointId={activeCheckpointId}
+        liveElapsedSec={liveElapsedSec}
+        onToggleLive={handleToggleLive}
+        showTimeSeries={showTimeSeries}
+        onToggleTimeSeries={() => setShowTimeSeries((prev) => !prev)}
+        showKpiBanner={showKpiBanner}
+        onToggleKpiBanner={() => setShowKpiBanner((prev) => !prev)}
+        trendHorizon={trendHorizon}
+        onSelectTrendHorizon={setTrendHorizon}
+        onRefreshTrendData={fetchTrendData}
+        trendLoading={trendLoading}
+        isSettingsOpen={isSettingsOpen}
+        onToggleSettings={() => setIsSettingsOpen((prev) => !prev)}
+        onNavigateToFleet={onNavigateToFleet}
+      />
 
-          {/* Target Breadcrumb */}
-          <div className="flex items-center gap-1.5 px-2 py-1 bg-muted/30 border border-border/50 rounded text-xs font-sans">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground font-sans">Target:</span>
-            <span className="font-bold text-foreground font-sans">
-              {machines.find((m) => m.id === selectedMachineId)?.model ||
-                machines.find((m) => m.id === selectedMachineId)?.type ||
-                `Machine #${selectedMachineId ?? "—"}`}
-            </span>
-            <span className="text-muted-foreground font-sans">/</span>
-            <span className="text-sky-500 font-semibold font-sans">
-              {availableSensors.find((s) => s.id === selectedMasterId)?.measurement_point ||
-                `Point #${selectedMasterId ?? "—"}`}
-            </span>
-            {workstationMode === "diagnostic" && (
-              isLive ? (
-                <>
-                  <span className="text-muted-foreground font-sans">/</span>
-                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold font-sans">Live Stream</span>
-                </>
-              ) : activeCheckpointId ? (
-                <>
-                  <span className="text-muted-foreground font-sans">/</span>
-                  <span className="text-foreground font-semibold font-sans">Capture #{activeCheckpointId}</span>
-                </>
-              ) : null
-            )}
-          </div>
-
-          {/* Mode Switcher Pill */}
-          <div className="flex items-center bg-muted/40 p-0.5 rounded-md border border-border/70 select-none">
-            <button
-              type="button"
-              onClick={() => setWorkstationMode("diagnostic")}
-              className={`px-2.5 py-1 text-xs font-medium rounded flex items-center gap-1.5 transition-all cursor-pointer ${
-                workstationMode === "diagnostic"
-                  ? "bg-sky-500 text-white font-semibold shadow-xs"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-              }`}
-            >
-              <Activity className="h-3.5 w-3.5" />
-              <span>Diagnostics</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setWorkstationMode("trending")}
-              className={`px-2.5 py-1 text-xs font-medium rounded flex items-center gap-1.5 transition-all cursor-pointer ${
-                workstationMode === "trending"
-                  ? "bg-sky-500 text-white font-semibold shadow-xs"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-              }`}
-            >
-              <TrendingUp className="h-3.5 w-3.5" />
-              <span>Trending</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setWorkstationMode("waterfall")}
-              className={`px-2.5 py-1 text-xs font-medium rounded flex items-center gap-1.5 transition-all cursor-pointer ${
-                workstationMode === "waterfall"
-                  ? "bg-sky-500 text-white font-semibold shadow-xs"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5" />
-              <span>3D Waterfall</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Action Controls Right (Mode-Dependent) */}
-        <div className="flex items-center gap-1.5">
-          {/* Mode: Diagnostic Controls */}
-          {workstationMode === "diagnostic" && (
-            <>
-              {/* Live Streaming Toggle Button */}
-              {isLive ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleToggleLive}
-                  className="h-7 px-2.5 text-xs font-sans font-medium gap-2 rounded transition-all cursor-pointer bg-card/60 border-border/70 hover:bg-rose-500/10 hover:border-rose-500/35 hover:text-rose-400 text-foreground shrink-0 group"
-                  title="Streaming active. Click to Stop Live Mode"
-                >
-                  <span className="relative flex h-2 w-2 items-center justify-center shrink-0">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 group-hover:opacity-0" />
-                    <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500 group-hover:bg-rose-500 transition-colors" />
-                  </span>
-                  <span className="font-semibold text-emerald-600 dark:text-emerald-400 group-hover:text-rose-500 transition-colors">
-                    Live
-                  </span>
-                  <span className="text-muted-foreground text-xs tabular-nums group-hover:text-rose-400/80 transition-colors">
-                    {formatLiveElapsed(liveElapsedSec)}
-                  </span>
-                  <span className="h-3 w-px bg-border/60 group-hover:bg-rose-500/30 transition-colors" />
-                  <span className="flex items-center gap-1 text-[11px] text-muted-foreground group-hover:text-rose-500 transition-colors font-medium">
-                    <Square className="h-2 w-2 fill-current" />
-                    <span>Stop</span>
-                  </span>
-                </Button>
-              ) : (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleToggleLive}
-                  disabled={!selectedMasterId}
-                  className="h-7 px-2.5 text-xs font-sans font-medium gap-1.5 rounded transition-all cursor-pointer bg-card/60 text-muted-foreground hover:text-emerald-500 hover:bg-emerald-500/10 border-border/70 hover:border-emerald-500/30 shrink-0"
-                  title="Switch to Real-Time Live Streaming (No DB storage)"
-                >
-                  <Radio className="h-3 w-3 text-emerald-500" />
-                  <span>Go Live</span>
-                </Button>
-              )}
-
-              {/* Time Series Toggle Button */}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShowTimeSeries((prev) => !prev)}
-                className={`h-7 px-2 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${
-                  showTimeSeries
-                    ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/25"
-                    : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
-                }`}
-                title={`Toggle Time Series Waveform (${showTimeSeries ? "Visible" : "Hidden"})`}
-              >
-                <Activity className={`h-3 w-3 ${showTimeSeries ? "text-sky-500" : "text-muted-foreground"}`} />
-                <span>Time Series</span>
-              </Button>
-
-              {/* Top KPI Telemetry Banner Toggle Button */}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShowKpiBanner((prev) => !prev)}
-                className={`h-7 px-2 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${
-                  showKpiBanner
-                    ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/25"
-                    : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
-                }`}
-                title={`Toggle Vibration KPIs Card (${showKpiBanner ? "Visible" : "Hidden"})`}
-              >
-                <Gauge className={`h-3 w-3 ${showKpiBanner ? "text-sky-500" : "text-muted-foreground"}`} />
-                <span>KPIs</span>
-              </Button>
-            </>
-          )}
-
-          {/* Mode: Trending Controls */}
-          {workstationMode === "trending" && (
-            <div className="flex items-center gap-1.5">
-              <div className="flex items-center bg-muted/30 border border-border/60 rounded p-0.5">
-                {(["24h", "7d", "30d", "90d", "all"] as TimeHorizon[]).map((h) => (
-                  <button
-                    key={h}
-                    type="button"
-                    onClick={() => setTrendHorizon(h)}
-                    className={`px-2 py-0.5 text-[11px] font-medium rounded transition-all cursor-pointer ${
-                      trendHorizon === h
-                        ? "bg-sky-500 text-white font-bold shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-                    }`}
-                  >
-                    {h.toUpperCase()}
-                  </button>
-                ))}
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={fetchTrendData}
-                disabled={trendLoading}
-                className="h-7 px-2 text-xs gap-1 rounded border-border/70 bg-card/60 hover:bg-muted/40 text-muted-foreground hover:text-foreground cursor-pointer"
-                title="Refresh Trend Telemetry"
-              >
-                <RefreshCw className={`h-3 w-3 ${trendLoading ? "animate-spin" : ""}`} />
-                <span>Refresh</span>
-              </Button>
-            </div>
-          )}
-
-          {/* Mode: Waterfall Controls */}
-          {/* Professional Analyzer Settings Toggle */}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setIsSettingsOpen((prev) => !prev)}
-            className={`h-7 px-2.5 text-xs font-medium gap-1.5 rounded transition-all cursor-pointer ${
-              isSettingsOpen
-                ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/25"
-                : "bg-muted/20 text-muted-foreground hover:text-foreground border-border/70 hover:bg-muted/40"
-            }`}
-            title={`Toggle ${
-              workstationMode === "diagnostic"
-                ? "Analyzer DSP Configuration Panel"
-                : workstationMode === "trending"
-                ? "Trending Parameters Panel"
-                : "3D Waterfall & DSP Parameters Panel"
-            }`}
-          >
-            <SlidersHorizontal className={`h-3 w-3 ${isSettingsOpen ? "text-sky-500" : "text-muted-foreground"}`} />
-            <span>Settings</span>
-          </Button>
-
-          {onNavigateToFleet ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onNavigateToFleet}
-              className="h-7 px-2.5 text-xs gap-1 rounded border-border/70 bg-muted/20 hover:bg-muted/40 text-muted-foreground hover:text-foreground cursor-pointer"
-            >
-              Fleet
-              <ArrowRight className="h-3 w-3" />
-            </Button>
-          ) : null}
-        </div>
-      </div>
 
       {/* Main Workspace Row: Left Panel (Selection & Timestamps) + Central Workspace (Telemetry + Charts) + Right Panel (Settings Drawer) */}
       <div className="flex-1 min-h-0 flex flex-row overflow-hidden gap-1.5">
@@ -5578,1032 +5108,102 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               </div>
             </div>
 
-            {/* Top Section: Machine & Point Selector */}
-            <div className="space-y-1.5 shrink-0">
-              {/* Machine Selector */}
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground font-sans shrink-0">
-                  Machine:
-                </span>
-                <Select
-                  value={selectedMachineId != null ? String(selectedMachineId) : ""}
-                  onValueChange={(val) => setSelectedMachineId(Number(val) || null)}
-                >
-                  <SelectTrigger className="h-7 px-2 py-0.5 text-xs font-medium font-sans rounded border border-border/60 bg-muted/20 hover:bg-muted/40 text-foreground focus:ring-1 focus:ring-sky-500 cursor-pointer w-[235px] xl:w-[260px] gap-1.5 shadow-none truncate">
-                    <SelectValue placeholder="Select Machine" />
-                  </SelectTrigger>
-                  <SelectContent className="bg-popover border-border text-foreground shadow-xl z-50 max-h-64">
-                    {machines.map((m) => (
-                      <SelectItem key={m.id} value={String(m.id)} className="text-xs font-medium font-sans cursor-pointer">
-                        {m.model || m.type || `Machine #${m.id}`} {m.make ? `(${m.make})` : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Point / Sensor Selector */}
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground font-sans shrink-0">
-                  Point:
-                </span>
-                <Select
-                  value={selectedMasterId != null ? String(selectedMasterId) : ""}
-                  onValueChange={(val) => setSelectedMasterId(Number(val) || null)}
-                  disabled={availableSensors.length === 0}
-                >
-                  <SelectTrigger className="h-7 px-2 py-0.5 text-xs font-medium font-sans rounded border border-border/60 bg-muted/20 hover:bg-muted/40 text-foreground focus:ring-1 focus:ring-sky-500 cursor-pointer w-[235px] xl:w-[260px] gap-1.5 disabled:opacity-50 shadow-none truncate">
-                    <SelectValue placeholder="Select Point" />
-                  </SelectTrigger>
-                  <SelectContent className="bg-popover border-border text-foreground shadow-xl z-50 max-h-64">
-                    {availableSensors.map((s) => (
-                      <SelectItem key={s.id} value={String(s.id)} className="text-xs font-medium font-sans cursor-pointer">
-                        {s.measurement_point || `Point #${s.id}`}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
+            {!isLive && (
+              <CheckpointFilterBar
+                machines={machines}
+                selectedMachineId={selectedMachineId}
+                onSelectMachineId={(val) => setSelectedMachineId(val)}
+                availableSensors={availableSensors}
+                selectedMasterId={selectedMasterId}
+                onSelectMasterId={(val) => setSelectedMasterId(val)}
+                currentBaseCheckpoint={currentBaseCheckpoint}
+                currentCp={currentCp}
+                activeCheckpointId={activeCheckpointId}
+                isSettingBase={isSettingBase}
+                onSetSelectedAsBase={handleSetSelectedAsBase}
+                onClearBase={handleClearBase}
+                isFilterOpen={isFilterOpen}
+                onToggleFilterOpen={() => setIsFilterOpen((p) => !p)}
+                isDateOrPresetFilterActive={isDateOrPresetFilterActive}
+                timestampFilterPreset={timestampFilterPreset}
+                selectedDateFilter={selectedDateFilter}
+                onSelectFilterPreset={(key) => {
+                  setTimestampFilterPreset(key)
+                  setSelectedDateFilter("all")
+                }}
+                onSelectDateFilter={(val) => {
+                  setSelectedDateFilter(val)
+                  if (val !== "all") setTimestampFilterPreset("all")
+                }}
+                onResetDateAndPresetFilter={() => {
+                  setTimestampFilterPreset("all")
+                  setSelectedDateFilter("all")
+                }}
+                checkpointsCount={checkpoints.length}
+                availableDatesWithCounts={availableDatesWithCounts}
+                formatTimestamp={formatTimestamp}
+              />
+            )}
 
             {!isLive ? (
               <>
-                {/* Compact Minimal Baseline Option */}
-                <div className="flex items-center justify-between gap-1.5 px-2 py-1 bg-muted/20 border border-border/60 rounded text-xs font-sans shrink-0">
-                  <div className="flex items-center gap-1.5 truncate">
-                    <span className="px-1 py-0.2 text-[8.5px] font-bold uppercase tracking-wider bg-rose-500/15 text-rose-500 border border-rose-500/30 rounded shrink-0">
-                      BASE
-                    </span>
-                    <span className="truncate text-foreground font-medium text-[10.5px]">
-                      {currentBaseCheckpoint ? formatTimestamp(currentBaseCheckpoint.start).full : "None"}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={handleSetSelectedAsBase}
-                      disabled={isSettingBase || !activeCheckpointId || currentCp?.is_base}
-                      className={`h-5 px-1.5 text-[9.5px] font-semibold rounded gap-1 ${currentCp?.is_base
-                        ? "bg-rose-500/15 text-rose-400 border-rose-500/40"
-                        : "hover:bg-sky-500/10 hover:text-sky-400 border-border/70 text-foreground"
-                        }`}
-                      title={currentCp?.is_base ? "Selected capture is baseline" : "Set selected capture as baseline"}
-                    >
-                      <Target className="h-2.5 w-2.5 text-rose-500" />
-                      {currentCp?.is_base ? "Active" : "Set Base"}
-                    </Button>
-                    {currentBaseCheckpoint && (
-                      <button
-                        type="button"
-                        onClick={handleClearBase}
-                        disabled={isSettingBase}
-                        className="h-5 px-1 text-[9.5px] text-muted-foreground hover:text-rose-400 transition-colors"
-                        title="Clear baseline"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Temporal & Condition Filter Strip */}
-                <div className="border border-border/70 rounded-md bg-card overflow-hidden shrink-0">
-                  {/* Header — always visible, acts as toggle */}
-                  <button
-                    type="button"
-                    onClick={() => setIsFilterOpen((p) => !p)}
-                    className="w-full px-2.5 py-1.5 flex items-center justify-between hover:bg-muted/20 transition-colors"
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <Filter className={`h-3 w-3 ${isDateOrPresetFilterActive ? "text-sky-500" : "text-muted-foreground"}`} />
-                      <span className="text-[10.5px] font-bold font-sans uppercase tracking-wider text-muted-foreground">Filter</span>
-                      {isDateOrPresetFilterActive && (
-                        <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-sky-500/15 text-sky-500 font-sans">
-                          {selectedDateFilter !== "all"
-                            ? selectedDateFilter
-                            : timestampFilterPreset === "high_rms"
-                              ? "HIGH RMS"
-                              : timestampFilterPreset === "latest10"
-                                ? "LATEST 10"
-                                : "TODAY"}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {isDateOrPresetFilterActive && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setTimestampFilterPreset("all")
-                            setSelectedDateFilter("all")
-                          }}
-                          className="flex items-center gap-0.5 px-1 py-0.5 rounded text-[9px] font-semibold text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                        >
-                          <X className="h-2.5 w-2.5" />
-                          Reset
-                        </button>
-                      )}
-                      {isFilterOpen
-                        ? <ChevronUp className="h-3 w-3 text-muted-foreground" />
-                        : <ChevronDown className="h-3 w-3 text-muted-foreground" />
-                      }
-                    </div>
-                  </button>
-
-                  {/* Collapsible body */}
-                  {isFilterOpen && (
-                    <div className="border-t border-border/50">
-                      {/* Preset Pill Buttons */}
-                      <div className="p-1.5 grid grid-cols-4 gap-1">
-                        {([
-                          { key: "all", label: "All" },
-                          { key: "today", label: "Today" },
-                          { key: "latest10", label: "Latest 10" },
-                          { key: "high_rms", label: "High RMS" },
-                        ] as const).map(({ key, label }) => (
-                          <button
-                            key={key}
-                            type="button"
-                            onClick={() => {
-                              setTimestampFilterPreset(key)
-                              setSelectedDateFilter("all")
-                            }}
-                            className={`h-6 px-1 rounded text-[9.5px] font-semibold transition-all cursor-pointer ${timestampFilterPreset === key && selectedDateFilter === "all"
-                              ? key === "high_rms"
-                                ? "bg-amber-500/20 text-amber-500 border border-amber-500/40"
-                                : "bg-sky-500/20 text-sky-500 border border-sky-500/40"
-                              : "bg-muted/40 text-muted-foreground border border-transparent hover:bg-muted/70 hover:text-foreground"
-                              }`}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-
-                      {/* Date Selector Row with Available Dates dropdown and calendar picker */}
-                      <div className="px-1.5 pb-1.5 flex items-center gap-1">
-                        <Select
-                          value={selectedDateFilter}
-                          onValueChange={(val) => {
-                            setSelectedDateFilter(val)
-                            if (val !== "all") setTimestampFilterPreset("all")
-                          }}
-                        >
-                          <SelectTrigger className="h-6 text-[10px] bg-background/80 border-border/80 font-sans tabular-nums flex-1 px-2">
-                            <SelectValue placeholder="All Dates" />
-                          </SelectTrigger>
-                          <SelectContent className="max-h-[220px]">
-                            <SelectItem value="all" className="text-[10px] font-sans">
-                              All Dates ({checkpoints.length})
-                            </SelectItem>
-                            {availableDatesWithCounts.map(([d, count]) => (
-                              <SelectItem key={d} value={d} className="text-[10px] font-sans tabular-nums">
-                                {d} ({count})
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-
-                        {/* Native Calendar Picker Input */}
-                        <div className="relative shrink-0" title="Custom calendar date">
-                          <input
-                            type="date"
-                            value={selectedDateFilter !== "all" ? selectedDateFilter : ""}
-                            onChange={(e) => {
-                              const v = e.target.value
-                              if (v) {
-                                setSelectedDateFilter(v)
-                                setTimestampFilterPreset("all")
-                              } else {
-                                setSelectedDateFilter("all")
-                              }
-                            }}
-                            className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-                          />
-                          <button
-                            type="button"
-                            className={`h-6 w-6 flex items-center justify-center rounded border transition-colors pointer-events-none ${selectedDateFilter !== "all"
-                              ? "border-sky-500/50 bg-sky-500/20 text-sky-400"
-                              : "border-border/70 bg-muted/40 text-muted-foreground"
-                              }`}
-                            title="Pick calendar date"
-                          >
-                            <Calendar className="h-3 w-3" />
-                          </button>
-                        </div>
-
-                        {selectedDateFilter !== "all" && (
-                          <button
-                            type="button"
-                            onClick={() => setSelectedDateFilter("all")}
-                            className="h-6 w-6 flex items-center justify-center rounded border border-border/60 hover:bg-muted/50 text-muted-foreground hover:text-foreground cursor-pointer"
-                            title="Clear date filter"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
 
                 {/* Timestamps List Section */}
-                <div className="flex-1 min-h-0 flex flex-col border border-border/70 rounded-md bg-card overflow-hidden">
-                  {/* Table Header Row */}
-                  <div className="px-2 py-1 bg-muted/30 border-b border-border/70 flex items-center justify-between shrink-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10.5px] font-bold font-sans uppercase tracking-wider text-foreground">
-                        Captures
-                      </span>
-                      <span className="text-[10px] font-semibold text-sky-500 font-sans tabular-nums">
-                        {isFilterActive
-                          ? `${filteredCheckpoints.length}/${checkpoints.length}`
-                          : `${filteredCheckpoints.length}`
-                        }
-                      </span>
-                      {isFilterActive && (
-                        <span className="text-[9px] text-muted-foreground font-sans">filtered</span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {/* Delete Mode Option Toggle Button */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsDeleteMode((prev) => {
-                            if (prev) {
-                              setSelectedDeleteIds(new Set())
-                              setLastSelectedId(null)
-                            }
-                            return !prev
-                          })
-                        }}
-                        disabled={checkpoints.length === 0}
-                        className={`h-5 px-1.5 flex items-center gap-1 rounded text-[9.5px] font-sans font-medium transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${isDeleteMode
-                          ? "bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/40 font-bold"
-                          : "text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 border border-transparent"
-                          }`}
-                        title={isDeleteMode ? "Exit delete mode" : "Enable multi-select delete mode"}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        <span>{isDeleteMode ? "Cancel" : "Delete"}</span>
-                      </button>
-
-                      {!isDeleteMode && activeCheckpointId && (
-                        <button
-                          type="button"
-                          onClick={() => setActiveCheckpointId(null)}
-                          className="px-1.5 py-0.5 rounded text-[9.5px] font-sans font-medium text-sky-600 dark:text-sky-400 hover:text-sky-500 hover:bg-sky-500/10 border border-sky-500/30 transition-colors cursor-pointer"
-                          title="Deselect active capture"
-                        >
-                          Clear
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={refreshCheckpoints}
-                        disabled={isRefreshingEntries}
-                        className="h-5 w-5 flex items-center justify-center rounded text-muted-foreground hover:text-sky-500 hover:bg-muted/50 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                        title="Refresh entries"
-                      >
-                        <RefreshCw className={`h-3 w-3 ${isRefreshingEntries ? "animate-spin" : ""}`} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Delete Mode Active Toolbar */}
-                  {isDeleteMode && (
-                    <div className="px-2 py-1 bg-rose-500/10 dark:bg-rose-950/40 border-b border-rose-500/30 flex items-center justify-between gap-1.5 shrink-0 animate-in fade-in duration-150">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <div className="flex items-center gap-1 text-[10px] font-sans">
-                          <span className="font-bold text-rose-600 dark:text-rose-400 tabular-nums">
-                            {selectedDeleteIds.size}
-                          </span>
-                          <span className="text-muted-foreground">of</span>
-                          <span className="font-medium text-foreground tabular-nums">
-                            {filteredCheckpoints.length}
-                          </span>
-                          <span className="text-muted-foreground">selected</span>
-                        </div>
-
-                        {filteredCheckpoints.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={handleToggleSelectAll}
-                            className="text-[9px] font-sans font-medium text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
-                          >
-                            {filteredCheckpoints.length > 0 &&
-                              filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
-                              ? "Deselect All"
-                              : "Select All"}
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={selectedDeleteIds.size === 0}
-                          onClick={() => setIsDeleteDialogOpen(true)}
-                          className="h-5 px-2 text-[9.5px] font-sans font-semibold bg-rose-600 hover:bg-rose-500 text-white rounded gap-1 shadow-xs disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                          title={
-                            selectedDeleteIds.size === 0
-                              ? "Select captures to delete"
-                              : `Delete ${selectedDeleteIds.size} selected capture(s)`
-                          }
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          <span>Delete ({selectedDeleteIds.size})</span>
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Trigger Filter Tabs */}
-                  <div className="flex items-center gap-1 px-1.5 py-1 bg-muted/15 border-b border-border/50 text-[10px] overflow-x-auto custom-scrollbar">
-                    {[
-                      { id: "all", label: "ALL", title: "All trigger types" },
-                      { id: "interval", label: "INT", title: "Periodic interval captures" },
-                      { id: "idle", label: "IDL", title: "Idle state CT threshold captures" },
-                      { id: "manual", label: "MAN", title: "Manual on-demand captures" },
-                      { id: "machining", label: "CUT", title: "Machining / Production captures" },
-                    ].map((tab) => {
-                      const active =
-                        triggerTypeFilter === tab.id ||
-                        (tab.id === "idle" && triggerTypeFilter === "threshold") ||
-                        (tab.id === "machining" && triggerTypeFilter === "production")
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setTriggerTypeFilter(tab.id as any)}
-                          className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold tracking-wide transition-colors cursor-pointer ${active
-                            ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border border-sky-500/30 font-bold"
-                            : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                            }`}
-                          title={tab.title}
-                        >
-                          {tab.label}
-                        </button>
-                      )
-                    })}
-                  </div>
-
-                  {/* Column Headers */}
-                  {isManualFilter ? (
-                    <div className="grid grid-cols-[20px_68px_52px_1fr_38px_18px] items-center pl-1.5 pr-1.5 py-1 bg-muted/20 border-b border-border/60 text-[9px] font-semibold font-sans uppercase tracking-wider text-muted-foreground select-none shrink-0">
-                      <div className="flex items-center justify-center">
-                        {isDeleteMode ? (
-                          <input
-                            type="checkbox"
-                            aria-label="Select all visible captures"
-                            checked={
-                              filteredCheckpoints.length > 0 &&
-                              filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
-                            }
-                            ref={(el) => {
-                              if (el) {
-                                const some =
-                                  filteredCheckpoints.some((cp) => selectedDeleteIds.has(cp.id)) &&
-                                  !filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
-                                el.indeterminate = some
-                              }
-                            }}
-                            onChange={handleToggleSelectAll}
-                            className="h-3 w-3 rounded border-border accent-rose-600 cursor-pointer"
-                            title={
-                              filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
-                                ? "Deselect all visible"
-                                : "Select all visible"
-                            }
-                          />
-                        ) : (
-                          <div className="w-3" />
-                        )}
-                      </div>
-                      <div
-                        onClick={() => {
-                          if (sortField === "date") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                          else {
-                            setSortField("date")
-                            setSortDirection("desc")
-                          }
-                        }}
-                        className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 text-sky-600 dark:text-sky-400 truncate"
-                      >
-                        <span>DATE</span>
-                        {sortField === "date" ? (
-                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
-                        ) : (
-                          <ArrowUpDown className="h-2 w-2 opacity-30" />
-                        )}
-                      </div>
-                      <div
-                        onClick={() => {
-                          if (sortField === "time") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                          else {
-                            setSortField("time")
-                            setSortDirection("desc")
-                          }
-                        }}
-                        className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 truncate"
-                      >
-                        <span>TIME</span>
-                        {sortField === "time" ? (
-                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
-                        ) : (
-                          <ArrowUpDown className="h-2 w-2 opacity-30" />
-                        )}
-                      </div>
-                      <div
-                        onClick={() => {
-                          if (sortField === "name") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                          else {
-                            setSortField("name")
-                            setSortDirection("asc")
-                          }
-                        }}
-                        className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 truncate pl-0.5"
-                        title="Session name"
-                      >
-                        <span>NAME</span>
-                        {sortField === "name" ? (
-                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
-                        ) : (
-                          <ArrowUpDown className="h-2 w-2 opacity-30" />
-                        )}
-                      </div>
-                      <div
-                        onClick={() => {
-                          if (sortField === "tag") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                          else {
-                            setSortField("tag")
-                            setSortDirection("asc")
-                          }
-                        }}
-                        className="flex items-center justify-center gap-0.5 cursor-pointer hover:text-sky-500 text-center"
-                        title="Filter / trigger tag (3 letters)"
-                      >
-                        <span>TAG</span>
-                        {sortField === "tag" ? (
-                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
-                        ) : (
-                          <ArrowUpDown className="h-2 w-2 opacity-30" />
-                        )}
-                      </div>
-                      <div></div>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-[20px_68px_52px_38px_48px_1fr_18px] items-center pl-1.5 pr-1.5 py-1 bg-muted/20 border-b border-border/60 text-[9px] font-semibold font-sans uppercase tracking-wider text-muted-foreground select-none shrink-0">
-                      <div className="flex items-center justify-center">
-                        {isDeleteMode ? (
-                          <input
-                            type="checkbox"
-                            aria-label="Select all visible captures"
-                            checked={
-                              filteredCheckpoints.length > 0 &&
-                              filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
-                            }
-                            ref={(el) => {
-                              if (el) {
-                                const some =
-                                  filteredCheckpoints.some((cp) => selectedDeleteIds.has(cp.id)) &&
-                                  !filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
-                                el.indeterminate = some
-                              }
-                            }}
-                            onChange={handleToggleSelectAll}
-                            className="h-3 w-3 rounded border-border accent-rose-600 cursor-pointer"
-                            title={
-                              filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
-                                ? "Deselect all visible"
-                                : "Select all visible"
-                            }
-                          />
-                        ) : workstationMode === "waterfall" ? (
-                          <input
-                            type="checkbox"
-                            aria-label="Select all visible captures for waterfall"
-                            checked={
-                              filteredCheckpoints.length > 0 &&
-                              filteredCheckpoints.every((cp) => selectedWaterfallIds.has(cp.id))
-                            }
-                            ref={(el) => {
-                              if (el) {
-                                const some =
-                                  filteredCheckpoints.some((cp) => selectedWaterfallIds.has(cp.id)) &&
-                                  !filteredCheckpoints.every((cp) => selectedWaterfallIds.has(cp.id))
-                                el.indeterminate = some
-                              }
-                            }}
-                            onChange={() => {
-                              const all = filteredCheckpoints.every((cp) => selectedWaterfallIds.has(cp.id))
-                              if (all) {
-                                setSelectedWaterfallIds(new Set())
-                              } else {
-                                setSelectedWaterfallIds(new Set(filteredCheckpoints.map((cp) => cp.id)))
-                              }
-                            }}
-                            className="h-3 w-3 rounded border-border accent-sky-500 cursor-pointer"
-                            title={
-                              filteredCheckpoints.every((cp) => selectedWaterfallIds.has(cp.id))
-                                ? "Deselect all visible from 3D Waterfall"
-                                : "Select all visible for 3D Waterfall"
-                            }
-                          />
-                        ) : (
-                          <div className="w-3" />
-                        )}
-                      </div>
-                      <div
-                        onClick={() => {
-                          if (sortField === "date") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                          else {
-                            setSortField("date")
-                            setSortDirection("desc")
-                          }
-                        }}
-                        className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 text-sky-600 dark:text-sky-400 truncate"
-                      >
-                        <span>DATE</span>
-                        {sortField === "date" ? (
-                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
-                        ) : (
-                          <ArrowUpDown className="h-2 w-2 opacity-30" />
-                        )}
-                      </div>
-                      <div
-                        onClick={() => {
-                          if (sortField === "time") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                          else {
-                            setSortField("time")
-                            setSortDirection("desc")
-                          }
-                        }}
-                        className="flex items-center gap-0.5 cursor-pointer hover:text-sky-500 truncate"
-                      >
-                        <span>TIME</span>
-                        {sortField === "time" ? (
-                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
-                        ) : (
-                          <ArrowUpDown className="h-2 w-2 opacity-30" />
-                        )}
-                      </div>
-                      <div
-                        onClick={() => {
-                          if (sortField === "tag") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                          else {
-                            setSortField("tag")
-                            setSortDirection("asc")
-                          }
-                        }}
-                        className="flex items-center justify-center gap-0.5 cursor-pointer hover:text-sky-500 text-center"
-                        title="Filter / trigger tag (3 letters)"
-                      >
-                        <span>TAG</span>
-                        {sortField === "tag" ? (
-                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5" /> : <ChevronDown className="h-2.5 w-2.5" />
-                        ) : (
-                          <ArrowUpDown className="h-2 w-2 opacity-30" />
-                        )}
-                      </div>
-                      <div
-                        onClick={() => {
-                          if (sortField === "peak") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                          else {
-                            setSortField("peak")
-                            setSortDirection("desc")
-                          }
-                        }}
-                        className="text-right cursor-pointer hover:text-sky-500 pr-1 truncate"
-                        title="Peak acceleration (g)"
-                      >
-                        <span>PEAK</span>
-                        {sortField === "peak" ? (
-                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5 inline ml-0.5" /> : <ChevronDown className="h-2.5 w-2.5 inline ml-0.5" />
-                        ) : (
-                          <ArrowUpDown className="h-2 w-2 opacity-30 inline ml-0.5" />
-                        )}
-                      </div>
-                      <div
-                        onClick={() => {
-                          if (sortField === "rms") setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-                          else {
-                            setSortField("rms")
-                            setSortDirection("desc")
-                          }
-                        }}
-                        className="text-right cursor-pointer hover:text-sky-500 pr-1 truncate"
-                        title="RMS vibration severity"
-                      >
-                        <span>RMS</span>
-                        {sortField === "rms" ? (
-                          sortDirection === "asc" ? <ChevronUp className="h-2.5 w-2.5 inline ml-0.5" /> : <ChevronDown className="h-2.5 w-2.5 inline ml-0.5" />
-                        ) : (
-                          <ArrowUpDown className="h-2 w-2 opacity-30 inline ml-0.5" />
-                        )}
-                      </div>
-                      <div></div>
-                    </div>
-                  )}
-
-                  {/* Virtualized Checkpoints Scroll Area */}
-                  <div
-                    ref={tableScrollContainerRef}
-                    onScroll={handleTableScroll}
-                    className="flex-1 overflow-y-auto custom-scrollbar min-h-0 relative select-none"
-                  >
-                    {filteredCheckpoints.length === 0 ? (
-                      <div className="p-3 text-center text-xs text-muted-foreground font-sans">
-                        {selectedMasterId ? "No checkpoints found." : "Select a machine and point."}
-                      </div>
-                    ) : (
-                      <div style={{ height: `${virtualTotalHeight}px`, position: "relative", width: "100%" }}>
-                        {virtualVisibleItems.map(({ cp, top, height }) => {
-                          const isSelected = cp.id === activeCheckpointId
-                          const isExpanded = !!expandedRows[cp.id]
-                          const dt = formatTimestamp(cp.start)
-                          const rmsVal = cp.accel_rms ?? cp.velocity_rms ?? null
-                          const tagInfo = getCheckpointTag(cp)
-
-                          // Determine severity for RMS status indicator (ISO 10816 / ISO 20816 vibration standards)
-                          const zone = cp.iso_zone?.toUpperCase()
-                          const isCritical =
-                            zone === "D" ||
-                            (cp.velocity_rms != null && cp.velocity_rms > 4.5) ||
-                            (cp.accel_rms != null && cp.accel_rms > 10.0) ||
-                            (rmsVal != null && rmsVal > 15.0)
-                          const isWarning =
-                            !isCritical &&
-                            (zone === "C" ||
-                              (cp.velocity_rms != null && cp.velocity_rms > 2.8) ||
-                              (cp.accel_rms != null && cp.accel_rms > 5.0) ||
-                              (rmsVal != null && rmsVal > 5.0))
-                          const isGood = !isCritical && !isWarning && (zone === "A" || zone === "B" || rmsVal != null)
-
-                          let statusDot = null
-                          let rmsTooltip = ""
-                          if (isCritical) {
-                            rmsTooltip = `Critical State${zone ? ` (ISO Zone ${zone})` : ""}: Immediate inspection recommended`
-                            statusDot = (
-                              <span className="relative flex h-2 w-2 items-center justify-center shrink-0" title={rmsTooltip}>
-                                <span className="animate-subtle-pulse absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-40" />
-                                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-rose-500 shadow-[0_0_4px_rgba(244,63,94,0.6)]" />
-                              </span>
-                            )
-                          } else if (isWarning) {
-                            rmsTooltip = `Warning State${zone ? ` (ISO Zone ${zone})` : ""}: Elevated vibrations detected`
-                            statusDot = (
-                              <span className="relative flex h-2 w-2 items-center justify-center shrink-0" title={rmsTooltip}>
-                                <span className="animate-subtle-pulse absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-40" />
-                                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-400 shadow-[0_0_4px_rgba(251,191,36,0.6)]" />
-                              </span>
-                            )
-                          } else if (isGood && rmsVal != null) {
-                            rmsTooltip = `Normal Operating State${zone ? ` (ISO Zone ${zone})` : ""}`
-                            statusDot = (
-                              <span className="relative flex h-1.5 w-1.5 items-center justify-center shrink-0" title={rmsTooltip}>
-                                <span className="inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500/80 dark:bg-emerald-400/80" />
-                              </span>
-                            )
-                          }
-
-                          const isMarkedForDelete = isDeleteMode && selectedDeleteIds.has(cp.id)
-
-                          return (
-                            <div
-                              key={cp.id}
-                              id={`checkpoint-row-${cp.id}`}
-                              style={{
-                                position: "absolute",
-                                top: `${top}px`,
-                                left: 0,
-                                right: 0,
-                                height: `${height}px`,
-                              }}
-                              className={`group transition-all border-b border-border/40 overflow-hidden ${isMarkedForDelete
-                                ? "bg-rose-500/15 dark:bg-rose-950/60 border-l-2 border-l-rose-500"
-                                : isSelected
-                                  ? "bg-sky-100 dark:bg-sky-950/70"
-                                  : "hover:bg-muted/40"
-                                }`}
-                            >
-                              {/* Table Row Main */}
-                              {isManualFilter ? (
-                                <div
-                                  onClick={(e) => {
-                                    if (isDeleteMode) {
-                                      handleToggleRowSelect(cp.id, e.shiftKey)
-                                    } else {
-                                      setActiveCheckpointId(cp.id)
-                                    }
-                                  }}
-                                  className="grid grid-cols-[20px_68px_52px_1fr_38px_18px] items-center pl-1.5 pr-1.5 py-1 cursor-pointer text-[10px] font-sans h-[30px]"
-                                >
-                                  {/* Selection Indicator or Multi-select Checkbox */}
-                                  <div
-                                    className="flex items-center justify-start"
-                                    onClick={(e) => e.stopPropagation()}
-                                  >
-                                    {isDeleteMode ? (
-                                      <input
-                                        type="checkbox"
-                                        aria-label={`Select capture ${cp.id}`}
-                                        checked={selectedDeleteIds.has(cp.id)}
-                                        onChange={(e) => {
-                                          handleToggleRowSelect(cp.id, (e.nativeEvent as MouseEvent).shiftKey)
-                                        }}
-                                        className="h-3.5 w-3.5 rounded border-border accent-rose-600 cursor-pointer"
-                                        title="Select for deletion (Shift+Click to select range)"
-                                      />
-                                    ) : workstationMode === "waterfall" ? (
-                                      <input
-                                        type="checkbox"
-                                        aria-label={`Select capture ${cp.id} for 3D waterfall`}
-                                        checked={selectedWaterfallIds.has(cp.id)}
-                                        onChange={() => {
-                                          handleToggleWaterfallId(cp.id)
-                                        }}
-                                        className="h-3.5 w-3.5 rounded border-border accent-sky-500 cursor-pointer"
-                                        title={selectedWaterfallIds.has(cp.id) ? "Included in 3D Waterfall" : "Click to include in 3D Waterfall"}
-                                      />
-                                    ) : isSelected ? (
-                                      <span
-                                        className="flex h-3 w-3 items-center justify-center rounded-full border-2 border-sky-600 bg-sky-500/30 text-sky-600"
-                                        title="Active capture"
-                                      >
-                                        <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />
-                                      </span>
-                                    ) : (
-                                      <span
-                                        className="flex h-3 w-3 items-center justify-center rounded-full border border-border/80 group-hover:border-sky-500 group-hover:bg-sky-500/10 transition-all opacity-40 group-hover:opacity-100"
-                                        title="Click to select capture"
-                                      />
-                                    )}
-                                  </div>
-
-                                  {/* Date */}
-                                  <div className="truncate">
-                                    <span className={`truncate text-[10px] font-sans tabular-nums tracking-tight ${isSelected ? "font-semibold text-sky-950 dark:text-sky-100" : "font-normal text-foreground"}`}>
-                                      {dt.date}
-                                    </span>
-                                  </div>
-
-                                  {/* Time */}
-                                  <div className={`truncate text-[10px] font-sans tabular-nums tracking-tight ${isSelected ? "text-sky-800/90 dark:text-sky-200/90 font-medium" : "text-muted-foreground"}`}>
-                                    {dt.time}
-                                  </div>
-
-                                  {/* Name (Dedicated Column - taking up 1fr) */}
-                                  <div className="truncate text-[10.5px] font-sans font-medium px-0.5" title={cp.name || "—"}>
-                                    {cp.name ? (
-                                      <span className="text-sky-600 dark:text-sky-400 font-semibold truncate block">{cp.name}</span>
-                                    ) : (
-                                      <span className="text-muted-foreground/35 italic font-normal">—</span>
-                                    )}
-                                  </div>
-
-                                  {/* Tag Chip */}
-                                  <div className="flex items-center justify-center">
-                                    <span
-                                      className={`inline-flex items-center justify-center w-[26px] h-[14px] rounded-[3px] text-[8px] font-bold font-sans border leading-none shrink-0 ${tagInfo.className}`}
-                                      title={tagInfo.title}
-                                    >
-                                      {tagInfo.tag}
-                                    </span>
-                                  </div>
-
-                                  {/* Expand Accordion Button */}
-                                  <div className="flex items-center justify-center">
-                                    <button
-                                      type="button"
-                                      onClick={(e) => toggleRowExpand(cp.id, e)}
-                                      className={`p-0.5 rounded text-muted-foreground/60 hover:text-foreground hover:bg-muted/60 transition-all cursor-pointer ${isExpanded ? "text-sky-600 dark:text-sky-400" : ""
-                                        }`}
-                                      title={isExpanded ? "Collapse KPI details" : "Expand KPI details"}
-                                    >
-                                      <ChevronDown
-                                        className={`h-3 w-3 transition-transform duration-200 ${isExpanded ? "rotate-180 text-sky-500" : ""}`}
-                                      />
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div
-                                  onClick={(e) => {
-                                    if (isDeleteMode) {
-                                      handleToggleRowSelect(cp.id, e.shiftKey)
-                                    } else {
-                                      setActiveCheckpointId(cp.id)
-                                    }
-                                  }}
-                                  className="grid grid-cols-[20px_68px_52px_38px_48px_1fr_18px] items-center pl-1.5 pr-1.5 py-1 cursor-pointer text-[10px] font-sans h-[30px]"
-                                >
-                                  {/* Selection Indicator or Multi-select Checkbox */}
-                                  <div
-                                    className="flex items-center justify-start"
-                                    onClick={(e) => e.stopPropagation()}
-                                  >
-                                    {isDeleteMode ? (
-                                      <input
-                                        type="checkbox"
-                                        aria-label={`Select capture ${cp.id}`}
-                                        checked={selectedDeleteIds.has(cp.id)}
-                                        onChange={(e) => {
-                                          handleToggleRowSelect(cp.id, (e.nativeEvent as MouseEvent).shiftKey)
-                                        }}
-                                        className="h-3.5 w-3.5 rounded border-border accent-rose-600 cursor-pointer"
-                                        title="Select for deletion (Shift+Click to select range)"
-                                      />
-                                    ) : workstationMode === "waterfall" ? (
-                                      <input
-                                        type="checkbox"
-                                        aria-label={`Select capture ${cp.id} for 3D waterfall`}
-                                        checked={selectedWaterfallIds.has(cp.id)}
-                                        onChange={() => {
-                                          handleToggleWaterfallId(cp.id)
-                                        }}
-                                        className="h-3.5 w-3.5 rounded border-border accent-sky-500 cursor-pointer"
-                                        title={selectedWaterfallIds.has(cp.id) ? "Included in 3D Waterfall" : "Click to include in 3D Waterfall"}
-                                      />
-                                    ) : isSelected ? (
-                                      <span
-                                        className="flex h-3 w-3 items-center justify-center rounded-full border-2 border-sky-600 bg-sky-500/30 text-sky-600"
-                                        title="Active capture"
-                                      >
-                                        <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />
-                                      </span>
-                                    ) : (
-                                      <span
-                                        className="flex h-3 w-3 items-center justify-center rounded-full border border-border/80 group-hover:border-sky-500 group-hover:bg-sky-500/10 transition-all opacity-40 group-hover:opacity-100"
-                                        title="Click to select capture"
-                                      />
-                                    )}
-                                  </div>
-
-                                  {/* Date */}
-                                  <div className="truncate">
-                                    <span className={`truncate text-[10px] font-sans tabular-nums tracking-tight ${isSelected ? "font-semibold text-sky-950 dark:text-sky-100" : "font-normal text-foreground"}`}>
-                                      {dt.date}
-                                    </span>
-                                  </div>
-
-                                  {/* Time */}
-                                  <div className={`truncate text-[10px] font-sans tabular-nums tracking-tight ${isSelected ? "text-sky-800/90 dark:text-sky-200/90 font-medium" : "text-muted-foreground"}`}>
-                                    {dt.time}
-                                  </div>
-
-                                  {/* Tag Chip */}
-                                  <div className="flex items-center justify-center">
-                                    <span
-                                      className={`inline-flex items-center justify-center w-[26px] h-[14px] rounded-[3px] text-[8px] font-bold font-sans border leading-none shrink-0 ${tagInfo.className}`}
-                                      title={tagInfo.title}
-                                    >
-                                      {tagInfo.tag}
-                                    </span>
-                                  </div>
-
-                                  {/* PEAK Value */}
-                                  <div
-                                    className="flex items-center justify-end pr-1 truncate"
-                                    title={cp.accel_peak != null ? `Peak Acceleration: ${cp.accel_peak.toFixed(2)} g` : "Peak not available"}
-                                  >
-                                    <span className={`tabular-nums text-[10px] font-sans ${isSelected ? "text-sky-950 dark:text-sky-100 font-medium" : cp.accel_peak != null ? "text-foreground font-medium" : "text-muted-foreground/60"}`}>
-                                      {cp.accel_peak != null ? `${cp.accel_peak.toFixed(1)}g` : "—"}
-                                    </span>
-                                  </div>
-
-                                  {/* RMS with Status Indicator */}
-                                  <div
-                                    className="flex items-center justify-end gap-1.5 pr-0.5 truncate"
-                                    title={rmsTooltip}
-                                  >
-                                    {statusDot}
-                                    <span
-                                      className={`font-semibold tabular-nums text-[10px] font-sans ${isCritical
-                                        ? "text-rose-600 font-bold"
-                                        : isWarning
-                                          ? "text-amber-600 dark:text-amber-400"
-                                          : isSelected
-                                            ? "text-sky-950 dark:text-sky-100"
-                                            : rmsVal != null
-                                              ? "text-foreground"
-                                              : "text-muted-foreground"
-                                        }`}
-                                    >
-                                      {rmsVal != null ? rmsVal.toFixed(1) : "—"}
-                                    </span>
-                                  </div>
-
-                                  {/* Expand Accordion Button */}
-                                  <div className="flex items-center justify-center">
-                                    <button
-                                      type="button"
-                                      onClick={(e) => toggleRowExpand(cp.id, e)}
-                                      className={`p-0.5 rounded text-muted-foreground/60 hover:text-foreground hover:bg-muted/60 transition-all cursor-pointer ${isExpanded ? "text-sky-600 dark:text-sky-400" : ""
-                                        }`}
-                                      title={isExpanded ? "Collapse KPI details" : "Expand KPI details"}
-                                    >
-                                      <ChevronDown
-                                        className={`h-3 w-3 transition-transform duration-200 ${isExpanded ? "rotate-180 text-sky-500" : ""}`}
-                                      />
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-
-                              {/* Expandable Accordion KPI Details */}
-                              {isExpanded && (
-                                <div className="bg-muted/40 dark:bg-muted/20 border-t border-border/50 px-2.5 py-1.5 space-y-1.5 text-[10.5px] font-sans tabular-nums select-text">
-                                  <div className="grid grid-cols-3 gap-1">
-                                    <div>
-                                      <div className="text-[8px] uppercase tracking-wider text-muted-foreground font-sans font-bold truncate">
-                                        RMS
-                                      </div>
-                                      <div className="font-semibold text-foreground truncate">
-                                        {cp.accel_rms != null
-                                          ? `${cp.accel_rms.toFixed(2)} g`
-                                          : cp.velocity_rms != null
-                                            ? `${cp.velocity_rms.toFixed(2)} mm/s`
-                                            : "—"}
-                                      </div>
-                                    </div>
-                                    <div>
-                                      <div className="text-[8px] uppercase tracking-wider text-muted-foreground font-sans font-bold truncate">
-                                        PEAK
-                                      </div>
-                                      <div className="font-semibold text-foreground truncate">
-                                        {cp.accel_peak != null
-                                          ? `${cp.accel_peak.toFixed(2)} g`
-                                          : "—"}
-                                      </div>
-                                    </div>
-                                    <div>
-                                      <div className="text-[8px] uppercase tracking-wider text-muted-foreground font-sans font-bold truncate">
-                                        P2P
-                                      </div>
-                                      <div className="font-semibold text-foreground truncate">
-                                        {cp.accel_p2p != null
-                                          ? `${cp.accel_p2p.toFixed(2)} g`
-                                          : "—"}
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  <div className="border-t border-dashed border-border/60 pt-1 text-[9.5px] font-sans tabular-nums text-muted-foreground whitespace-nowrap overflow-hidden flex items-center justify-between">
-                                    <div className="truncate">
-                                      <span className="text-muted-foreground">Window: </span>
-                                      <span className="text-foreground font-medium">
-                                        {formatTimestamp(cp.start).time} → {formatTimestamp(cp.end).time}
-                                      </span>
-                                    </div>
-                                    {cp.duration != null ? (
-                                      <span className="text-sky-500 font-semibold shrink-0 ml-1">
-                                        ({cp.duration.toFixed(1)}s)
-                                      </span>
-                                    ) : null}
-                                  </div>
-
-                                  {/* Session Name (For MAN tag and named captures) */}
-                                  {(tagInfo.tag === "MAN" || cp.trigger_type === "manual" || cp.name) && (
-                                    <div className="border-t border-dashed border-border/60 pt-1 text-[9.5px] text-muted-foreground flex items-center justify-between gap-1.5">
-                                      <span className="shrink-0 font-sans font-semibold text-foreground/85 flex items-center gap-1">
-                                        <span className="inline-flex items-center justify-center w-[26px] h-[14px] rounded-[3px] text-[8px] font-bold font-sans border leading-none bg-purple-50 text-purple-700 border-purple-200/90 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/80 shrink-0">
-                                          MAN
-                                        </span>
-                                        <span>Session Name:</span>
-                                      </span>
-                                      <span
-                                        className="text-sky-600 dark:text-sky-400 font-semibold font-sans text-[10.5px] truncate"
-                                        title={cp.name || "—"}
-                                      >
-                                        {cp.name ? cp.name : <span className="text-muted-foreground/40 italic font-normal">—</span>}
-                                      </span>
-                                    </div>
-                                  )}
-
-                                  {cp.trigger_type && (
-                                    <div className="border-t border-dashed border-border/60 pt-1 text-[9.5px] text-muted-foreground flex items-center justify-between">
-                                      <span>Trigger: <strong className="text-foreground uppercase">{cp.trigger_type}</strong></span>
-                                      {cp.trigger_details?.current_rms != null && (
-                                        <span className="text-emerald-500 font-medium">
-                                          I_rms: {cp.trigger_details.current_rms.toFixed(2)}A
-                                        </span>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
+                <CheckpointVirtualTable
+                  checkpoints={checkpoints}
+                  filteredCheckpoints={filteredCheckpoints}
+                  isFilterActive={isFilterActive}
+                  isDeleteMode={isDeleteMode}
+                  selectedDeleteIds={selectedDeleteIds}
+                  isManualFilter={isManualFilter}
+                  activeCheckpointId={activeCheckpointId}
+                  workstationMode={workstationMode}
+                  selectedWaterfallIds={selectedWaterfallIds}
+                  sortField={sortField}
+                  sortDirection={sortDirection}
+                  virtualTotalHeight={virtualTotalHeight}
+                  virtualVisibleItems={virtualVisibleItems}
+                  expandedRows={expandedRows}
+                  isRefreshingEntries={isRefreshingEntries}
+                  selectedMasterId={selectedMasterId}
+                  triggerTypeFilter={triggerTypeFilter}
+                  tableScrollContainerRef={tableScrollContainerRef}
+                  onTableScroll={handleTableScroll}
+                  onToggleDeleteMode={() => {
+                    setIsDeleteMode((prev) => {
+                      if (prev) {
+                        setSelectedDeleteIds(new Set())
+                        setLastSelectedId(null)
+                      }
+                      return !prev
+                    })
+                  }}
+                  onClearActiveCheckpoint={() => setActiveCheckpointId(null)}
+                  onRefreshCheckpoints={refreshCheckpoints}
+                  onToggleSelectAll={handleToggleSelectAll}
+                  onRequestOpenDeleteModal={() => setIsDeleteDialogOpen(true)}
+                  onChangeTriggerTypeFilter={(tabId) => setTriggerTypeFilter(tabId)}
+                  onSortChange={(field) => {
+                    if (sortField === field) {
+                      setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+                    } else {
+                      setSortField(field)
+                      setSortDirection(field === "name" || field === "tag" ? "asc" : "desc")
+                    }
+                  }}
+                  onToggleRowSelect={(id, shiftKey) => handleToggleRowSelect(id, shiftKey)}
+                  onSetActiveCheckpointId={(id) => setActiveCheckpointId(id)}
+                  onToggleWaterfallId={(id) => handleToggleWaterfallId(id)}
+                  onToggleRowExpand={(id, e) => toggleRowExpand(id, e)}
+                  formatTimestamp={formatTimestamp}
+                  onSelectAllWaterfall={(select) => {
+                    if (select) {
+                      setSelectedWaterfallIds(new Set(filteredCheckpoints.map((cp) => cp.id)))
+                    } else {
+                      setSelectedWaterfallIds(new Set())
+                    }
+                  }}
+                />
               </>
             ) : (
               /* Live Stream Telemetry & Controls Panel */
@@ -6657,262 +5257,20 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     </div>
                   </div>
 
-                  <div className="bg-muted/20 border border-border/40 rounded px-2 py-0.5 flex items-center justify-between">
-                    <span className="text-[9px] text-muted-foreground font-medium uppercase font-sans flex items-center gap-1.5">
-                      Node ID
-                    </span>
-                    <span
-                      className="text-foreground font-semibold font-mono text-[11px] truncate max-w-[170px]"
-                      title={liveStats.deviceId || currentSensor?.device_id || "Hardware Node"}
-                    >
-                      {liveStats.deviceId || currentSensor?.device_id || "Hardware Node"}
-                    </span>
-                  </div>
-
-                  {liveStatusMsg ? (
-                    <div className="px-2 py-1 rounded bg-sky-500/10 border border-sky-500/30 text-sky-400 text-[10px] font-sans flex items-center gap-1.5">
-                      <div className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-ping shrink-0" />
-                      <span className="truncate">{liveStatusMsg}</span>
-                    </div>
-                  ) : null}
-                </div>
-
-                {/* Current Sensing Card (Separate Independent Card) */}
-                {isCurrentNodeConnected && mappedStateNodeConfig && liveCurrentTelemetry && (
-                  <div className="p-2.5 rounded-md border border-border/70 bg-card/60 flex flex-col gap-2 shrink-0">
-                    {/* Header: Device & Channel Tag on Left, Live Value on Right */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0 font-mono text-[11.5px]">
-                        <span
-                          className="font-medium text-foreground tracking-tight truncate max-w-[130px]"
-                          title={liveCurrentTelemetry.name || liveCurrentTelemetry.deviceId}
-                        >
-                          {liveCurrentTelemetry.deviceId}
-                        </span>
-                        <span className="text-muted-foreground/40 text-[9px] select-none">•</span>
-                        <span className="font-bold text-amber-600 dark:text-amber-400 tracking-wider uppercase">
-                          {mappedStateNodeConfig.channel.toUpperCase()}
-                        </span>
-                      </div>
-
-                      <div className="flex items-baseline gap-1 shrink-0 pr-0.5">
-                        <span className="text-base font-bold font-mono tracking-tight text-amber-600 dark:text-amber-400 tabular-nums leading-none">
-                          {(() => {
-                            const raw = liveCurrentTelemetry.channels[mappedStateNodeConfig.channel] ?? liveCurrentTelemetry.channels[mappedStateNodeConfig.channel.toUpperCase()] ?? 0
-                            return typeof raw === "number" ? raw.toFixed(2) : Number(raw).toFixed(2)
-                          })()}
-                        </span>
-                        <span className="text-[9.5px] font-semibold text-muted-foreground font-sans uppercase">
-                          A RMS
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Live Waveform Stream Sparkline */}
-                    <CurrentSparklineView
-                      history={liveCurrentTelemetry.history}
-                      idleMin={mappedStateNodeConfig.idleMin}
-                      idleMax={mappedStateNodeConfig.idleMax}
-                      target={mappedStateNodeConfig.idleCurrent}
-                      channel={mappedStateNodeConfig.channel.toUpperCase()}
-                    />
-
-                    {/* Other Active Channels (if any) */}
-                    {Object.keys(liveCurrentTelemetry.channels).filter(
-                      (ch) => ch.toLowerCase() !== mappedStateNodeConfig.channel
-                    ).length > 0 && (
-                        <div className="pt-1 border-t border-border/30 flex items-center justify-between text-[8px] font-mono text-muted-foreground">
-                          <span className="uppercase text-muted-foreground/70">Other:</span>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {Object.entries(liveCurrentTelemetry.channels)
-                              .filter(([ch]) => ch.toLowerCase() !== mappedStateNodeConfig.channel)
-                              .map(([ch, val]) => (
-                                <span key={ch} className="px-1 py-0.5 rounded bg-muted/40 text-foreground text-[8px]">
-                                  {ch.toUpperCase()}: <span className="tabular-nums font-semibold">{typeof val === "number" ? val.toFixed(2) : val}A</span>
-                                </span>
-                              ))}
-                          </div>
-                        </div>
-                      )}
-                  </div>
-                )}
-
-                {/* Fallback indicator: If mapped to machine but currently offline */}
-                {!isCurrentNodeConnected && mappedStateNodeConfig && (
-                  <div className="p-2 rounded-md border border-border/70 bg-card/60 text-muted-foreground text-[10px] font-sans flex items-center justify-between shrink-0">
-                    <span className="flex items-center gap-1.5">
-                      <Zap className="h-3 w-3 text-muted-foreground/60" />
-                      <span className="font-mono text-xs">{mappedStateNodeConfig.deviceId}</span>
-                      <span className="text-[9px] uppercase">({mappedStateNodeConfig.channel.toUpperCase()})</span>
-                    </span>
-                    <span className="text-[9px] text-amber-500/80 font-medium">Offline / Waiting</span>
-                  </div>
-                )}
-
-                {/* Manual Recording Card (Data Aggregator DB Storage, max 10 mins) */}
-                <div className="p-2.5 rounded-md border border-border/70 bg-card/60 flex flex-col gap-2 shrink-0">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold font-sans uppercase tracking-wider text-muted-foreground">
-                      Measurement Recording
-                    </span>
-                    <span className="inline-flex items-center justify-center w-[26px] h-[14px] rounded-[3px] text-[8px] font-bold font-sans border leading-none bg-purple-50 text-purple-700 border-purple-200/90 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/80 shrink-0">
-                      MAN
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex flex-col">
-                      <div className="flex items-center gap-1.5 text-xs font-sans tabular-nums font-semibold">
-                        {isRecording ? (
-                          <>
-                            <span className="relative flex h-2 w-2 items-center justify-center shrink-0">
-                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-75" />
-                              <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-rose-500" />
-                            </span>
-                            <span className="text-rose-500 tabular-nums font-bold">
-                              {formatLiveElapsed(recordingElapsedSec)}
-                            </span>
-                            <span className="text-[10px] text-muted-foreground font-sans tabular-nums">/ 10:00</span>
-                          </>
-                        ) : (
-                          <span className="text-muted-foreground text-[11px] font-sans">Ready to record</span>
-                        )}
-                      </div>
-                      <span className="text-[9.5px] text-muted-foreground/80 font-sans">
-                        Aggregator DB store &bull; Max 10 mins
-                      </span>
-                    </div>
-
-                    {isRecording ? (
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        onClick={handleStopRecording}
-                        className="h-7 px-2.5 text-xs font-sans font-semibold gap-1.5 rounded cursor-pointer shadow-xs"
-                      >
-                        <Square className="h-2.5 w-2.5 fill-current" />
-                        <span>Stop</span>
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={handleStartRecording}
-                        className="h-7 px-2.5 text-xs font-sans font-semibold gap-1.5 rounded cursor-pointer bg-card/60 text-rose-500 hover:text-rose-400 hover:bg-rose-500/10 border-rose-500/35 hover:border-rose-500/60 shadow-xs"
-                      >
-                        <Circle className="h-2.5 w-2.5 fill-rose-500 text-rose-500" />
-                        <span>Record</span>
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Instantaneous Vibration Metrics Card */}
-                <div className="p-2 rounded-md border border-border/70 bg-card/60 flex flex-col gap-1.5 shrink-0">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-foreground/90 font-sans">
-                      Instantaneous Metrics
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-1.5 text-xs">
-                    <div className="bg-muted/20 border border-border/40 rounded p-1.5 flex flex-col">
-                      <span className="text-[9px] text-muted-foreground font-medium uppercase font-sans">Accel RMS</span>
-                      <span className="text-foreground font-bold font-sans text-[13px] tabular-nums">
-                        {liveStats.accel_rms.toFixed(3)}{" "}
-                        <span className="text-[9.5px] text-muted-foreground font-normal">g</span>
-                      </span>
-                    </div>
-                    <div className="bg-muted/20 border border-border/40 rounded p-1.5 flex flex-col">
-                      <span className="text-[9px] text-muted-foreground font-medium uppercase font-sans">Velocity RMS</span>
-                      <span className="text-foreground font-bold font-sans text-[13px] tabular-nums">
-                        {liveStats.velocity_rms.toFixed(2)}{" "}
-                        <span className="text-[9.5px] text-muted-foreground font-normal">mm/s</span>
-                      </span>
-                    </div>
-                    <div className="bg-muted/20 border border-border/40 rounded p-1.5 flex flex-col">
-                      <span className="text-[9px] text-muted-foreground font-medium uppercase font-sans">Peak Acceleration</span>
-                      <span className="text-foreground font-bold font-sans text-[12.5px] tabular-nums">
-                        {liveStats.accel_peak.toFixed(3)}{" "}
-                        <span className="text-[9.5px] text-muted-foreground font-normal">g</span>
-                      </span>
-                    </div>
-                    <div className="bg-muted/20 border border-border/40 rounded p-1.5 flex flex-col">
-                      <span className="text-[9px] text-muted-foreground font-medium uppercase font-sans">Peak-to-Peak (P2P)</span>
-                      <span className="text-foreground font-bold font-sans text-[12.5px] tabular-nums">
-                        {liveStats.accel_p2p.toFixed(3)}{" "}
-                        <span className="text-[9.5px] text-muted-foreground font-normal">g</span>
-                      </span>
-                    </div>
-                    <div className="bg-muted/20 border border-border/40 rounded p-1.5 flex flex-col">
-                      <span className="text-[9px] text-muted-foreground font-medium uppercase font-sans">Crest Factor</span>
-                      <span className="text-foreground font-bold font-sans text-[12.5px] tabular-nums">
-                        {liveStats.crest_factor.toFixed(2)}
-                      </span>
-                    </div>
-                    <div className="bg-muted/20 border border-border/40 rounded p-1.5 flex flex-col">
-                      <span className="text-[9px] text-muted-foreground font-medium uppercase font-sans">Kurtosis</span>
-                      <span className="text-foreground font-bold font-sans text-[12.5px] tabular-nums">
-                        {liveStats.kurtosis.toFixed(2)}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Dominant Frequencies Clean Table */}
-                <div className="p-2 rounded-md border border-border/70 bg-card/60 flex flex-col gap-1.5 shrink-0">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-foreground/90 font-sans">
-                      Dominant Frequencies
-                    </span>
-                    <div className="flex items-center gap-1.5 text-xs">
-                      <span className="text-[10px] text-muted-foreground font-medium font-sans">Show:</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={10}
-                        value={dominantPeaksCount}
-                        onChange={(e) => {
-                          const val = Math.max(1, Math.min(10, parseInt(e.target.value) || 1))
-                          setDominantPeaksCount(val)
-                        }}
-                        className="w-10 h-5 px-1 text-center text-[11px] font-sans rounded border border-border/80 bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-sky-500 font-semibold"
-                        title="Enter number of peaks required (1 to 10 max)"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="rounded border border-border/60 overflow-hidden bg-background/50">
-                    <table className="w-full text-xs font-sans">
-                      <thead>
-                        <tr className="border-b border-border/50 bg-muted/40 text-[9.5px] uppercase tracking-wider text-muted-foreground font-sans">
-                          <th className="py-1 px-2 text-left font-medium w-7">#</th>
-                          <th className="py-1 px-2 text-left font-medium">Frequency</th>
-                          <th className="py-1 px-2 text-right font-medium">Amplitude</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border/30">
-                        {((liveStats.top_peaks && liveStats.top_peaks.length > 0)
-                          ? liveStats.top_peaks
-                          : [{ freq: liveStats.dominant_frequency_hz, amp: 0 }]
-                        )
-                          .slice(0, Math.min(10, Math.max(1, dominantPeaksCount)))
-                          .map((p, idx) => (
-                            <tr key={idx} className="hover:bg-muted/30 transition-colors">
-                              <td className="py-1 px-2 text-muted-foreground text-[11px] font-medium tabular-nums">
-                                {idx + 1}
-                              </td>
-                              <td className="py-1 px-2 font-semibold text-foreground tabular-nums">
-                                {p.freq.toFixed(1)} <span className="text-[9.5px] text-muted-foreground font-normal">Hz</span>
-                              </td>
-                              <td className="py-1 px-2 text-right font-semibold text-sky-600 dark:text-sky-400 tabular-nums">
-                                {p.amp ? p.amp.toFixed(4) : "--"} <span className="text-[9.5px] text-muted-foreground font-normal">g</span>
-                              </td>
-                            </tr>
-                          ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <LiveCurrentMonitorPanel
+                    liveStats={liveStats}
+                    currentSensor={currentSensor}
+                    liveStatusMsg={liveStatusMsg}
+                    isCurrentNodeConnected={isCurrentNodeConnected}
+                    mappedStateNodeConfig={mappedStateNodeConfig}
+                    liveCurrentTelemetry={liveCurrentTelemetry}
+                    isRecording={isRecording}
+                    recordingElapsedSec={recordingElapsedSec}
+                    dominantPeaksCount={dominantPeaksCount}
+                    onChangeDominantPeaksCount={setDominantPeaksCount}
+                    onStartRecording={handleStartRecording}
+                    onStopRecording={handleStopRecording}
+                  />
                 </div>
               </div>
             )}
@@ -6924,637 +5282,80 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           {workstationMode === "diagnostic" && (
             <>
               {/* Top Telemetry & Diagnostics Banner: Unified, Dense & Minimal (Subdued, Precision Instrumentation Design) */}
-              {showKpiBanner && (
-            <div className="bg-card border border-border/70 rounded-md p-2 shadow-none shrink-0 select-none">
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-2 xl:gap-3 items-stretch">
-                {/* Section 1: Vibration & Signal Metrics (7 Columns on XL) */}
-                <div className="xl:col-span-7 flex flex-col justify-between min-w-0">
-                  {/* Section Header */}
-                  <div className="flex items-center justify-between pb-1 mb-1 border-b border-border/40">
-                    <div className="flex items-center gap-1.5 truncate">
-                      <Activity className="h-3 w-3 text-sky-500/80 shrink-0" />
-                      <span className="text-[9.5px] font-sans font-bold uppercase tracking-wider text-muted-foreground shrink-0">
-                        Vibration & Signal Metrics
-                      </span>
-                      {!isLive && currentCp && (currentCp.trigger_type === "manual" || currentCp.name) && (
-                        <div className="flex items-center gap-1.5 ml-2 pl-2 border-l border-border/50 text-[10px] font-sans truncate">
-                          <span className="inline-flex items-center justify-center w-[26px] h-[14px] rounded-[3px] text-[8px] font-bold font-sans border leading-none bg-purple-50 text-purple-700 border-purple-200/90 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/80 shrink-0">
-                            MAN
-                          </span>
-                          {currentCp.name ? (
-                            <span className="text-sky-600 dark:text-sky-400 font-semibold truncate max-w-[200px] xl:max-w-[320px]" title={currentCp.name}>
-                              {currentCp.name}
-                            </span>
-                          ) : null}
-                        </div>
-                      )}
-                      {isLive && isCurrentNodeConnected && liveCurrentTelemetry && (
-                        <div className="flex items-center gap-1.5 ml-2 pl-2 border-l border-border/50 text-[10px] font-sans">
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[8.5px] font-mono font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30" title={`Current Node ${mappedStateNodeConfig?.deviceId}`}>
-                            <Zap className="h-2.5 w-2.5 fill-current" />
-                            {mappedStateNodeConfig?.channel.toUpperCase()}: {(liveCurrentTelemetry.channels[mappedStateNodeConfig?.channel || "ch0"] ?? 0).toFixed(2)}A
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                    {fftData && (
-                      <div className="flex items-center gap-1.5 text-[8.5px] font-sans">
-                        <span className="text-muted-foreground/70">ISO 10816:</span>
-                        <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[8.5px] font-bold font-sans border ${fftData.rms > 4.5
-                            ? "bg-rose-500/10 text-rose-400 border-rose-500/30"
-                            : fftData.rms > 2.8
-                              ? "bg-amber-500/10 text-amber-400 border-amber-500/30"
-                              : fftData.rms > 1.4
-                                ? "bg-sky-500/10 text-sky-400 border-sky-500/30"
-                                : "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
-                            }`}
-                        >
-                          <span className={`h-1.5 w-1.5 rounded-full ${fftData.rms > 4.5 ? "bg-rose-500 animate-pulse" : fftData.rms > 2.8 ? "bg-amber-500" : fftData.rms > 1.4 ? "bg-sky-500" : "bg-emerald-500"
-                            }`} />
-                          Zone {fftData.rms > 4.5 ? "D (Danger)" : fftData.rms > 2.8 ? "C (Alert)" : fftData.rms > 1.4 ? "B (Acceptable)" : "A (Good)"}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Metrics Grid */}
-                  <div className="grid grid-cols-3 sm:grid-cols-7 gap-x-2 gap-y-1 text-xs divide-x-0 sm:divide-x divide-border/30">
-                    {/* Velocity RMS */}
-                    <div className="flex flex-col">
-                      <span className="text-[8.5px] font-sans uppercase text-muted-foreground font-medium">RMS Velocity</span>
-                      <div className="flex items-baseline gap-1 font-sans mt-0.5">
-                        <span className="text-xs font-bold text-foreground tabular-nums">
-                          {fftData?.rms != null ? fftData.rms.toFixed(3) : "—"}
-                        </span>
-                        <span className="text-[9px] text-muted-foreground">mm/s</span>
-                      </div>
-                    </div>
-
-                    {/* Acceleration RMS (g) */}
-                    <div className="flex flex-col sm:pl-2">
-                      <span className="text-[8.5px] font-sans uppercase text-muted-foreground font-medium">RMS Accel</span>
-                      <div className="flex items-baseline gap-1 font-sans mt-0.5">
-                        <span className="text-xs font-bold text-foreground tabular-nums">
-                          {timeData?.rms != null ? timeData.rms.toFixed(3) : "—"}
-                        </span>
-                        <span className="text-[9px] text-muted-foreground">g</span>
-                      </div>
-                    </div>
-
-                    {/* Peak Acceleration (0-pk) */}
-                    <div className="flex flex-col sm:pl-2">
-                      <span className="text-[8.5px] font-sans uppercase text-muted-foreground font-medium">Peak (0-pk)</span>
-                      <div className="flex items-baseline gap-1 font-sans mt-0.5">
-                        <span className="text-xs font-bold text-foreground tabular-nums">
-                          {timeData?.peak != null ? timeData.peak.toFixed(3) : "—"}
-                        </span>
-                        <span className="text-[9px] text-muted-foreground">g</span>
-                      </div>
-                    </div>
-
-                    {/* Peak-to-Peak (P-P) */}
-                    <div className="flex flex-col sm:pl-2">
-                      <span className="text-[8.5px] font-sans uppercase text-muted-foreground font-medium">Peak-to-Peak</span>
-                      <div className="flex items-baseline gap-1 font-sans mt-0.5">
-                        <span className="text-xs font-bold text-foreground tabular-nums">
-                          {timeData?.p2p != null ? timeData.p2p.toFixed(3) : "—"}
-                        </span>
-                        <span className="text-[9px] text-muted-foreground">g</span>
-                      </div>
-                    </div>
-
-                    {/* Crest Factor */}
-                    <div className="flex flex-col sm:pl-2">
-                      <span className="text-[8.5px] font-sans uppercase text-muted-foreground font-medium">Crest Factor</span>
-                      <div className="flex items-baseline gap-1 font-sans mt-0.5">
-                        <span className="text-xs font-bold text-foreground tabular-nums">
-                          {timeData?.crest_factor != null ? timeData.crest_factor.toFixed(2) : "—"}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Kurtosis */}
-                    <div className="flex flex-col sm:pl-2">
-                      <span className="text-[8.5px] font-sans uppercase text-muted-foreground font-medium">Kurtosis</span>
-                      <div className="flex items-baseline gap-1 font-sans mt-0.5">
-                        <span className="text-xs font-bold text-foreground tabular-nums">
-                          {timeData?.kurtosis != null ? timeData.kurtosis.toFixed(2) : "—"}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Peak Frequency */}
-                    <div className="flex flex-col sm:pl-2">
-                      <span className="text-[8.5px] font-sans uppercase text-muted-foreground font-medium">Peak Frequency</span>
-                      <div className="flex items-baseline gap-1 font-sans mt-0.5">
-                        <span className="text-xs font-bold text-foreground tabular-nums">
-                          {fftData?.dominant_frequency_hz != null
-                            ? fftData.dominant_frequency_hz >= 1000
-                              ? `${(fftData.dominant_frequency_hz / 1000).toFixed(2)}k`
-                              : fftData.dominant_frequency_hz.toFixed(1)
-                            : "—"}
-                        </span>
-                        <span className="text-[9px] text-muted-foreground">Hz</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Section 2: Kinematic Defect Frequencies (5 Columns on XL) */}
-                <div className="xl:col-span-5 flex flex-col justify-between min-w-0">
-                  {/* Section Header */}
-                  <div className="flex items-center justify-between pb-1 mb-1 border-b border-border/40">
-                    <div className="flex items-center gap-1.5">
-                      <Layers className="h-3 w-3 text-amber-500/80 shrink-0" />
-                      <span className="text-[9.5px] font-sans font-bold uppercase tracking-wider text-muted-foreground">
-                        Bearing Fault Kinematics
-                      </span>
-                    </div>
-                    <span className="text-[8.5px] font-sans text-muted-foreground/70">ISO 15243</span>
-                  </div>
-
-                  {/* Defects Grid: Subdued, Minimal, No Loud Rainbow Distraction */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-2 gap-y-1 text-xs divide-x-0 sm:divide-x divide-border/30">
-                    {/* BPFO */}
-                    <div className="flex flex-col">
-                      <div className="flex items-center justify-between text-[8.5px] font-sans">
-                        <span className="flex items-center gap-1 text-muted-foreground font-medium">
-                          <span className="h-1.5 w-1.5 rounded-full bg-rose-500/80 shrink-0" />
-                          BPFO
-                          <span className="text-[7.5px] text-muted-foreground/60 font-normal">Outer</span>
-                        </span>
-                        {currentDefectFreqs?.bpfo_orders != null && (
-                          <span className="text-[8px] text-muted-foreground font-sans tabular-nums">
-                            {currentDefectFreqs.bpfo_orders.toFixed(2)}X
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-baseline gap-1 font-sans mt-0.5">
-                        <span className="text-xs font-bold text-foreground tabular-nums">
-                          {currentDefectFreqs?.bpfo_hz != null && !isNaN(currentDefectFreqs.bpfo_hz)
-                            ? currentDefectFreqs.bpfo_hz.toFixed(1)
-                            : "—"}
-                        </span>
-                        <span className="text-[9px] text-muted-foreground">Hz</span>
-                      </div>
-                    </div>
-
-                    {/* BPFI */}
-                    <div className="flex flex-col sm:pl-2">
-                      <div className="flex items-center justify-between text-[8.5px] font-sans">
-                        <span className="flex items-center gap-1 text-muted-foreground font-medium">
-                          <span className="h-1.5 w-1.5 rounded-full bg-orange-500/80 shrink-0" />
-                          BPFI
-                          <span className="text-[7.5px] text-muted-foreground/60 font-normal">Inner</span>
-                        </span>
-                        {currentDefectFreqs?.bpfi_orders != null && (
-                          <span className="text-[8px] text-muted-foreground font-sans tabular-nums">
-                            {currentDefectFreqs.bpfi_orders.toFixed(2)}X
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-baseline gap-1 font-sans mt-0.5">
-                        <span className="text-xs font-bold text-foreground tabular-nums">
-                          {currentDefectFreqs?.bpfi_hz != null && !isNaN(currentDefectFreqs.bpfi_hz)
-                            ? currentDefectFreqs.bpfi_hz.toFixed(1)
-                            : "—"}
-                        </span>
-                        <span className="text-[9px] text-muted-foreground">Hz</span>
-                      </div>
-                    </div>
-
-                    {/* BSF */}
-                    <div className="flex flex-col sm:pl-2">
-                      <div className="flex items-center justify-between text-[8.5px] font-sans">
-                        <span className="flex items-center gap-1 text-muted-foreground font-medium">
-                          <span className="h-1.5 w-1.5 rounded-full bg-cyan-500/80 shrink-0" />
-                          BSF
-                          <span className="text-[7.5px] text-muted-foreground/60 font-normal">Ball</span>
-                        </span>
-                        {currentDefectFreqs?.bsf_orders != null && (
-                          <span className="text-[8px] text-muted-foreground font-sans tabular-nums">
-                            {currentDefectFreqs.bsf_orders.toFixed(2)}X
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-baseline gap-1 font-sans mt-0.5">
-                        <span className="text-xs font-bold text-foreground tabular-nums">
-                          {currentDefectFreqs?.bsf_hz != null && !isNaN(currentDefectFreqs.bsf_hz)
-                            ? currentDefectFreqs.bsf_hz.toFixed(1)
-                            : "—"}
-                        </span>
-                        <span className="text-[9px] text-muted-foreground">Hz</span>
-                      </div>
-                    </div>
-
-                    {/* FTF */}
-                    <div className="flex flex-col sm:pl-2">
-                      <div className="flex items-center justify-between text-[8.5px] font-sans">
-                        <span className="flex items-center gap-1 text-muted-foreground font-medium">
-                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500/80 shrink-0" />
-                          FTF
-                          <span className="text-[7.5px] text-muted-foreground/60 font-normal">Cage</span>
-                        </span>
-                        {currentDefectFreqs?.ftf_orders != null && (
-                          <span className="text-[8px] text-muted-foreground font-sans tabular-nums">
-                            {currentDefectFreqs.ftf_orders.toFixed(2)}X
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-baseline gap-1 font-sans mt-0.5">
-                        <span className="text-xs font-bold text-foreground tabular-nums">
-                          {currentDefectFreqs?.ftf_hz != null && !isNaN(currentDefectFreqs.ftf_hz)
-                            ? currentDefectFreqs.ftf_hz.toFixed(1)
-                            : "—"}
-                        </span>
-                        <span className="text-[9px] text-muted-foreground">Hz</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
+              <DiagnosticKpiBanner
+                isOpen={showKpiBanner}
+                isLive={isLive}
+                currentCp={currentCp}
+                isCurrentNodeConnected={isCurrentNodeConnected}
+                liveCurrentTelemetry={liveCurrentTelemetry}
+                mappedStateNodeConfig={mappedStateNodeConfig}
+                fftData={fftData}
+                timeData={timeData}
+                currentDefectFreqs={currentDefectFreqs}
+              />
 
           {/* Central Charts Stack (FFT + Resizable Divider + Waveform) */}
           <div className="flex-1 min-h-0 flex flex-col gap-1 overflow-hidden">
             {/* Main Analysis Chart Card (Flex-1 Responsive) */}
             <div className="bg-card border border-border/70 rounded-md p-2 shadow-none flex flex-col flex-1 min-h-[160px] overflow-hidden">
               {/* Workstation Toolbar */}
-              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pb-1 border-b border-border/50 shrink-0 min-w-0">
-                {/* Left: Signal Definition (Title + Axis + Engineering Units) */}
-                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                  {/* Header Title & Spectrum Mode Toggle */}
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="h-1.5 w-1.5 rounded-full bg-sky-500 shrink-0" />
-                    <span className="font-bold text-[10px] uppercase tracking-wider text-foreground font-sans shrink-0">
-                      Spectrum
-                    </span>
-                  </div>
-
-                  {/* FFT / PSD Toggle */}
-                  {(mode === "fft" || mode === "defects") && (
-                    <div className="flex items-center bg-muted/20 p-0.5 rounded border border-border/60 text-[11px] shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleSpectrumType("fft")}
-                        className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${spectrumType === "fft"
-                          ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
-                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
-                          }`}
-                        title="Fast Fourier Transform Amplitude Spectrum"
-                      >
-                        FFT
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleSpectrumType("psd")}
-                        className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${spectrumType === "psd"
-                          ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
-                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
-                          }`}
-                        title="Power Spectral Density (Energy per unit bandwidth: g²/Hz, (mm/s)²/Hz, µm²/Hz)"
-                      >
-                        PSD
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="h-3.5 w-px bg-border/60 shrink-0" />
-
-                  {/* Tri-Axial Channel Selector (Minimal & Compact) */}
-                  <div className="flex items-center gap-1 shrink-0">
-                    <span className="text-[9px] font-sans font-medium uppercase text-muted-foreground/80 mr-0.5">
-                      {mode === "timedomain" ? "Axis:" : "Axes:"}
-                    </span>
-                    <div className="flex items-center bg-muted/20 p-0.5 rounded border border-border/50 text-[10px] gap-0.5">
-                      {(["x", "y", "z"] as AxisType[]).map((ax) => {
-                        const isChecked = mode === "timedomain" ? selectedTimeAxis === ax : selectedAxes[ax]
-                        const theme = AXIS_THEME[ax]
-                        const color = isDark ? theme.dark : theme.light
-                        const bgActive = isDark ? theme.bgDark : theme.bgLight
-                        const borderActive = isDark ? theme.borderDark : theme.borderLight
-                        return (
-                          <button
-                            key={ax}
-                            type="button"
-                            onClick={() => (mode === "timedomain" ? handleToggleTimeAxis(ax) : handleToggleFftAxis(ax))}
-                            className={`h-[18px] px-1.5 rounded text-[10px] font-mono font-bold transition-all cursor-pointer flex items-center gap-1 border select-none ${
-                              isChecked
-                                ? "shadow-xs"
-                                : "border-transparent text-muted-foreground/50 hover:text-muted-foreground hover:bg-card/30"
-                            }`}
-                            style={isChecked ? { backgroundColor: bgActive, borderColor: borderActive, color } : undefined}
-                            title={
-                              mode === "timedomain"
-                                ? `Switch to ${ax.toUpperCase()} axis waveform`
-                                : `Toggle ${ax.toUpperCase()} axis spectrum (${isChecked ? "Active" : "Disabled"})`
-                            }
-                          >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full transition-all shrink-0 ${
-                                isChecked ? "" : "border border-muted-foreground/40 bg-transparent"
-                              }`}
-                              style={isChecked ? { backgroundColor: color, boxShadow: `0 0 3px ${color}99` } : undefined}
-                            />
-                            <span className="leading-none uppercase">{ax}</span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="h-3.5 w-px bg-border/60 shrink-0" />
-
-                  {/* Engineering Units Selector */}
-                  <div className="flex items-center gap-1 shrink-0">
-                    <span className="text-[10px] font-sans font-medium uppercase text-muted-foreground mr-0.5">
-                      Unit:
-                    </span>
-                    <div className="flex items-center bg-muted/20 p-0.5 rounded border border-border/60 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => handleSelectUnit("accel")}
-                        className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${selectedUnit === "accel"
-                          ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
-                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
-                          }`}
-                        title={spectrumType === "psd" ? "Acceleration Power Spectral Density (g²/Hz)" : "Acceleration g Peak"}
-                      >
-                        {spectrumType === "psd" ? "Accel (g²/Hz)" : "Accel (g)"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSelectUnit("vel")}
-                        className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${selectedUnit === "vel"
-                          ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
-                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
-                          }`}
-                        title={spectrumType === "psd" ? "Velocity Power Spectral Density ((mm/s)²/Hz)" : "Velocity mm/s RMS (ISO 10816 Severity)"}
-                      >
-                        {spectrumType === "psd" ? "Vel ((mm/s)²/Hz)" : "Vel (mm/s)"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSelectUnit("disp")}
-                        className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${selectedUnit === "disp"
-                          ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
-                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
-                          }`}
-                        title={spectrumType === "psd" ? "Displacement Power Spectral Density (µm²/Hz)" : "Displacement microns Peak-to-Peak"}
-                      >
-                        {spectrumType === "psd" ? "Disp (µm²/Hz)" : "Disp (µm)"}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* FFT Amplitude Scale Selector (Auto / Peak / RMS / Pk-Pk) */}
-                  {(mode === "fft" || mode === "defects") && spectrumType !== "psd" && (
-                    <>
-                      <div className="h-3.5 w-px bg-border/60 shrink-0" />
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className="text-[10px] font-sans font-medium uppercase text-muted-foreground mr-0.5">
-                          Scale:
-                        </span>
-                        <div className="flex items-center bg-muted/20 p-0.5 rounded border border-border/60 text-[11px]">
-                          {(["standard", "peak", "rms", "pk-pk"] as AmplitudeScale[]).map((scale) => {
-                            const label = scale === "standard" ? "Auto" : scale === "peak" ? "Peak" : scale === "rms" ? "RMS" : "Pk-Pk"
-                            const tooltip = scale === "standard"
-                              ? "Standard ISO Convention (Accel: Peak, Vel: RMS, Disp: Pk-Pk)"
-                              : scale === "peak"
-                                ? "Peak (0-Pk) Amplitude"
-                                : scale === "rms"
-                                  ? "RMS Amplitude"
-                                  : "Peak-to-Peak Amplitude"
-                            return (
-                              <button
-                                key={scale}
-                                type="button"
-                                onClick={() => setAmplitudeScale(scale)}
-                                className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border ${amplitudeScale === scale
-                                  ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
-                                  : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
-                                  }`}
-                                title={tooltip}
-                              >
-                                {label}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                {/* Right: Overlays & Display Tools */}
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0 ml-auto">
-                  {/* Markers & Overlays Segmented Group */}
-                  <div className="flex items-center gap-1 shrink-0">
-                    <span className="text-[10px] font-sans font-medium uppercase text-muted-foreground mr-0.5">
-                      Markers:
-                    </span>
-                    <div className="flex items-center bg-muted/20 p-0.5 rounded border border-border/60 text-[11px]">
-                      {/* Dominant Peaks Marker Toggle + Number Input (Compact & Dense in Header) */}
-                      {(mode === "fft" || mode === "defects") && (
-                        <div
-                          className={`flex items-center rounded border transition-all ${showPeaks
-                            ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
-                            : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40 font-medium"
-                            }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setShowPeaks((prev) => !prev)}
-                            className="px-1.5 py-0.5 flex items-center gap-1 font-sans text-[11px] cursor-pointer"
-                            title={`Toggle Dominant Peak Markers (× on top ${dominantPeaksCount} peaks)`}
-                          >
-                            <Crosshair className="h-3 w-3" />
-                            <span>Peaks</span>
-                          </button>
-                          {showPeaks && (
-                            <input
-                              type="number"
-                              min={1}
-                              max={10}
-                              value={dominantPeaksCount}
-                              onChange={(e) => {
-                                const val = parseInt(e.target.value, 10)
-                                if (!isNaN(val)) {
-                                  setDominantPeaksCount(Math.max(1, Math.min(10, val)))
-                                }
-                              }}
-                              className="w-5 h-4 px-0.5 text-[10px] font-sans font-semibold text-center border-l border-border/60 bg-transparent text-foreground focus:outline-none tabular-nums"
-                              title="Number of dominant peaks to mark on curve (1-10)"
-                            />
-                          )}
-                        </div>
-                      )}
-
-                      {/* Harmonics / Peak Cursor Toggle */}
-                      {(mode === "fft" || mode === "defects") && (
-                        <button
-                          type="button"
-                          onClick={() => setShowDominant((prev) => !prev)}
-                          className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border flex items-center gap-1 ${showDominant
-                            ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
-                            : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
-                            }`}
-                          title={`Toggle Harmonic Order Cursors (${harmonicOrdersCount}X from Dominant Peak)`}
-                        >
-                          <Target className="h-3 w-3" />
-                          <span>Harmonics</span>
-                        </button>
-                      )}
-
-                      {/* Bearing Defect Markers Toggle */}
-                      {(mode === "fft" || mode === "defects") && (
-                        <button
-                          type="button"
-                          onClick={() => setShowDefects((prev) => !prev)}
-                          className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border flex items-center gap-1 ${showDefects
-                            ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
-                            : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
-                            }`}
-                          title="Toggle Bearing Defect Markers (BPFO, BPFI, BSF, FTF)"
-                        >
-                          <Layers className="h-3 w-3" />
-                          <span>Defects</span>
-                        </button>
-                      )}
-
-                      {/* Baseline Overlay Toggle */}
-                      <button
-                        type="button"
-                        onClick={() => setShowBaseline((prev) => !prev)}
-                        className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border flex items-center gap-1 ${showBaseline
-                          ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
-                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
-                          }`}
-                        title={
-                          showBaseline && !baseLoading && !baseFftData
-                            ? "No baseline capture found for this measurement point. Set a checkpoint as baseline in the left panel to compare."
-                            : "Toggle Baseline Reference Spectrum Overlay"
-                        }
-                      >
-                        <Activity className="h-3 w-3" />
-                        <span>Baseline</span>
-                        {baseLoading && <RefreshCw className="h-2.5 w-2.5 animate-spin ml-0.5" />}
-                        {showBaseline && !baseLoading && !baseFftData && (
-                          <span className="text-[9px] text-amber-500/90 font-normal ml-0.5">
-                            (None)
-                          </span>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="h-3.5 w-px bg-border/60 shrink-0" />
-
-                  {/* FFT Y-Axis Autoscale / Manual Status Button */}
-                  {(mode === "fft" || mode === "defects") && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!fftAutoscaleY) {
-                          setFftAutoscaleY(true)
-                          setFftManualYMax(null)
-                          setFftManualYMin(null)
-                          if (uplotInstanceRef.current) {
-                            uplotInstanceRef.current.setScale("y", { auto: true } as any)
-                          }
-                        } else {
-                          setIsSettingsOpen(true)
-                        }
-                      }}
-                      className={`h-6 px-1.5 rounded text-[11px] font-sans font-medium border flex items-center gap-1 transition-all cursor-pointer ${fftAutoscaleY
-                        ? "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                        : "bg-amber-500/15 border-amber-500/35 text-amber-600 dark:text-amber-400 font-semibold hover:bg-amber-500/25 shadow-xs"
-                        }`}
-                      title={
-                        fftAutoscaleY
-                          ? "Y-Axis: Auto-scaling (Dynamic Peak +15%). Click to open Settings"
-                          : `Y-Axis: Manual (${fftManualYMax != null ? fftManualYMax.toFixed(3) : "Custom"}). Click to reset to Auto`
-                      }
-                    >
-                      <span className={`h-1.5 w-1.5 rounded-full ${fftAutoscaleY ? "bg-emerald-400" : "bg-amber-400 animate-pulse"}`} />
-                      <span>Y: {fftAutoscaleY ? "Auto" : fftManualYMax != null ? `${fftManualYMax.toFixed(2)}` : "Manual"}</span>
-                      {!fftAutoscaleY && <RotateCcw className="h-2.5 w-2.5 ml-0.5" />}
-                    </button>
-                  )}
-
-                  {/* Reset Zoom Button */}
-                  <button
-                    type="button"
-                    onClick={handleResetFftZoom}
-                    className="h-6 px-1.5 rounded text-[11px] font-sans font-medium border border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40 flex items-center gap-1 transition-all cursor-pointer"
-                    title="Reset Zoom & Scales to default"
-                  >
-                    <RotateCcw className="h-2.5 w-2.5" />
-                    <span>Reset</span>
-                  </button>
-                </div>
-              </div>
+              <DiagnosticToolbar
+                mode={mode}
+                spectrumType={spectrumType}
+                onToggleSpectrumType={handleToggleSpectrumType}
+                selectedAxes={selectedAxes}
+                selectedTimeAxis={selectedTimeAxis}
+                onToggleFftAxis={handleToggleFftAxis}
+                onToggleTimeAxis={handleToggleTimeAxis}
+                selectedUnit={selectedUnit}
+                onSelectUnit={handleSelectUnit}
+                amplitudeScale={amplitudeScale}
+                onSelectAmplitudeScale={setAmplitudeScale}
+                showPeaks={showPeaks}
+                onToggleShowPeaks={() => setShowPeaks((prev) => !prev)}
+                dominantPeaksCount={dominantPeaksCount}
+                onChangeDominantPeaksCount={setDominantPeaksCount}
+                showDominant={showDominant}
+                onToggleShowDominant={() => setShowDominant((prev) => !prev)}
+                harmonicOrdersCount={harmonicOrdersCount}
+                showDefects={showDefects}
+                onToggleShowDefects={() => setShowDefects((prev) => !prev)}
+                showBaseline={showBaseline}
+                onToggleShowBaseline={() => setShowBaseline((prev) => !prev)}
+                baseLoading={baseLoading}
+                hasBaseFftData={Boolean(baseFftData)}
+                fftAutoscaleY={fftAutoscaleY}
+                fftManualYMax={fftManualYMax}
+                onToggleAutoscale={() => {
+                  if (!fftAutoscaleY) {
+                    setFftAutoscaleY(true)
+                    setFftManualYMax(null)
+                    setFftManualYMin(null)
+                    if (uplotInstanceRef.current) {
+                      uplotInstanceRef.current.setScale("y", { auto: true } as any)
+                    }
+                  } else {
+                    setIsSettingsOpen(true)
+                  }
+                }}
+                onResetFftZoom={handleResetFftZoom}
+                isDark={isDark}
+              />
 
               {/* Canvas Plot Container (Permanently Mounted with Smooth Shimmer Overlay) */}
-              <div className="relative flex-1 w-full min-h-[200px] overflow-hidden">
-                {/* Always-Mounted Canvas Container */}
-                <div ref={chartContainerRef} className="absolute inset-0 w-full h-full" />
-
-
-                {/* Non-Disruptive Top Gradient Loading Indicator (Zero Screen Flashing/Glitching) */}
-                {loading && (
-                  <div className="absolute top-0 left-0 right-0 h-[2px] z-20 overflow-hidden bg-sky-500/10 pointer-events-none">
-                    <div className="w-full h-full bg-gradient-to-r from-transparent via-sky-400 to-transparent animate-pulse" />
-                  </div>
-                )}
-                {loading && (
-                  <div className="absolute top-2 right-2 z-20 flex items-center gap-1.5 px-2 py-1 rounded bg-card/90 border border-sky-500/40 text-[10px] font-sans text-foreground shadow-md backdrop-blur-sm pointer-events-none animate-in fade-in duration-100">
-                    <RefreshCw className="h-3 w-3 animate-spin text-sky-400" />
-                    <span>Updating spectrum...</span>
-                  </div>
-                )}
-
-                {/* Error State */}
-                {error && (
-                  <div className="absolute inset-0 bg-background/90 z-30 flex flex-col items-center justify-center gap-2 py-6 text-center max-w-md mx-auto">
-                    <AlertTriangle className={`h-5 w-5 ${error.includes("summary metrics") ? "text-amber-500" : "text-rose-500"}`} />
-                    <span className="text-xs font-bold text-foreground">Spectrum Data Unavailable</span>
-                    <p className="text-[11px] text-muted-foreground px-4">{error}</p>
-                    {error.includes("summary metrics") ? (
-                      <Button
-                        variant="default"
-                        size="sm"
-                        onClick={() => {
-                          const latestWithWaveform = briefCheckpoints.find((b) => b.has_waveform !== false)
-                          if (latestWithWaveform) {
-                            setActiveCheckpointId(latestWithWaveform.id)
-                          }
-                        }}
-                        className="mt-1 text-xs h-7 rounded bg-sky-600 hover:bg-sky-500 text-white"
-                      >
-                        Switch to Latest Available Waveform
-                      </Button>
-                    ) : (
-                      <Button variant="outline" size="sm" onClick={fetchData} className="mt-1 text-xs h-7 rounded">
-                        Retry Query
-                      </Button>
-                    )}
-                  </div>
-                )}
-
-                {/* Empty State */}
-                {!loading && !error && (!chartSeriesData || chartSeriesData.x.length === 0) && (
-                  <div className="absolute inset-0 bg-card z-10 flex flex-col items-center justify-center gap-2 py-8 text-muted-foreground text-center">
-                    <Activity className="h-6 w-6 opacity-30 text-sky-500" />
-                    <span className="text-xs font-bold text-foreground">No Telemetry Buffers</span>
-                    <p className="text-[10px] text-muted-foreground">
-                      No waveform chunk recorded for Checkpoint #{activeCheckpointId} on {(mode === "timedomain" ? selectedTimeAxis : selectedAxis).toUpperCase()} axis.
-                    </p>
-                  </div>
-                )}
-              </div>
+              <SpectrumPlotViewport
+                chartContainerRef={chartContainerRef}
+                loading={loading}
+                error={error}
+                chartSeriesData={chartSeriesData}
+                briefCheckpoints={briefCheckpoints}
+                activeCheckpointId={activeCheckpointId}
+                onSelectCheckpoint={(id) => setActiveCheckpointId(id)}
+                onRetry={fetchData}
+                mode={mode}
+                selectedAxis={selectedAxis}
+                selectedTimeAxis={selectedTimeAxis}
+              />
 
 
             </div>
@@ -7574,118 +5375,25 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
             {/* Bottom Dedicated Time Series Waveform Viewport (Compact, Minimal & Flat) */}
             {showTimeSeries && (
-              <div
-                style={{ height: `${timeSeriesHeight}px` }}
-                className="bg-card border border-border/70 rounded-md p-2 shadow-none flex flex-col shrink-0 overflow-hidden"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-1 pb-1 border-b border-border/50 shrink-0 min-w-0">
-                  <div className="flex items-center gap-2 overflow-hidden">
-                    <span className="h-1.5 w-1.5 rounded-full bg-sky-500 shrink-0" />
-                    <span className="font-bold text-[10px] uppercase tracking-wider text-foreground font-sans shrink-0">
-                      Time Series Waveform
-                    </span>
-
-                    {/* Dedicated Independent Time Series Axis Selector */}
-                    <div className="flex items-center gap-1 shrink-0 ml-1">
-                      <span className="text-[9px] font-sans font-medium uppercase text-muted-foreground/80 mr-0.5">
-                        Axis:
-                      </span>
-                      <div className="flex items-center bg-muted/20 p-0.5 rounded border border-border/50 text-[10px] gap-0.5">
-                        {(["x", "y", "z"] as AxisType[]).map((ax) => {
-                          const isChecked = selectedTimeAxis === ax
-                          const theme = AXIS_THEME[ax]
-                          const color = isDark ? theme.dark : theme.light
-                          const bgActive = isDark ? theme.bgDark : theme.bgLight
-                          const borderActive = isDark ? theme.borderDark : theme.borderLight
-                          return (
-                            <button
-                              key={ax}
-                              type="button"
-                              onClick={() => handleToggleTimeAxis(ax)}
-                              className={`h-[18px] px-1.5 rounded text-[10px] font-mono font-bold transition-all cursor-pointer flex items-center gap-1 border select-none ${
-                                isChecked
-                                  ? "shadow-xs"
-                                  : "border-transparent text-muted-foreground/50 hover:text-muted-foreground hover:bg-card/30"
-                              }`}
-                              style={isChecked ? { backgroundColor: bgActive, borderColor: borderActive, color } : undefined}
-                              title={`Switch Time Series to ${ax.toUpperCase()} axis waveform`}
-                            >
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full transition-all shrink-0 ${
-                                  isChecked ? "" : "border border-muted-foreground/40 bg-transparent"
-                                }`}
-                                style={isChecked ? { backgroundColor: color, boxShadow: `0 0 3px ${color}99` } : undefined}
-                              />
-                              <span className="leading-none uppercase">{ax}</span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  </div>
-
-                  {timeData && (
-                    <div className="flex items-center gap-2 text-[10px] font-sans text-muted-foreground shrink-0">
-                      <span>RMS: <strong className="text-foreground tabular-nums">{timeData.rms != null ? timeData.rms.toFixed(4) : "—"} g</strong></span>
-                      <span>Peak: <strong className="text-foreground tabular-nums">{timeData.peak != null ? timeData.peak.toFixed(4) : "—"} g</strong></span>
-                      <span>P2P: <strong className="text-foreground tabular-nums">{timeData.p2p != null ? timeData.p2p.toFixed(4) : "—"} g</strong></span>
-                      {timeData.crest_factor != null && (
-                        <span>Crest: <strong className="text-foreground tabular-nums">{timeData.crest_factor.toFixed(2)}</strong></span>
-                      )}
-                      {timeData.kurtosis != null && (
-                        <span>Kurt: <strong className="text-foreground tabular-nums">{timeData.kurtosis.toFixed(2)}</strong></span>
-                      )}
-                      {timeYScale != null && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTimeYScale(null)
-                            if (timeUplotInstanceRef.current) {
-                              timeUplotInstanceRef.current.setScale("y", { auto: true } as any)
-                            }
-                          }}
-                          className="text-[10px] bg-amber-500/15 border border-amber-500/40 text-amber-300 hover:bg-amber-500/30 px-1.5 py-0.5 rounded flex items-center gap-1 ml-1 cursor-pointer font-medium shadow-sm transition-colors font-sans"
-                          title="Reset Y-axis amplitude scale to Auto"
-                        >
-                          <RotateCcw className="h-2.5 w-2.5" />
-                          Y (±{Math.abs(timeYScale.max).toFixed(2)}g)
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Time Series Canvas Plot (Permanently Mounted with Smooth Shimmer Overlay) */}
-                <div className="relative flex-1 w-full min-h-0 overflow-hidden">
-                  {/* Always-Mounted Canvas Container */}
-                  <div ref={timeChartContainerRef} className="absolute inset-0 w-full h-full" />
-
-
-                  {/* Non-Disruptive Top Loading Indicator */}
-                  {(loading || timeZoomLoading) && (
-                    <div className="absolute top-0 left-0 right-0 h-[2px] z-20 overflow-hidden bg-sky-500/10 pointer-events-none">
-                      <div className="w-full h-full bg-gradient-to-r from-transparent via-sky-400 to-transparent animate-pulse" />
-                    </div>
-                  )}
-                  {(loading || timeZoomLoading) && (
-                    <div className="absolute top-2 right-2 z-20 flex items-center gap-1.5 px-2 py-1 rounded bg-card/90 border border-sky-500/40 text-[10px] font-sans text-foreground shadow-md backdrop-blur-sm pointer-events-none animate-in fade-in duration-100">
-                      <RefreshCw className="h-3 w-3 animate-spin text-sky-400" />
-                      <span>{timeZoomLoading ? "Resampling waveform..." : "Updating waveform..."}</span>
-                    </div>
-                  )}
-
-                  {/* Empty State */}
-                  {!loading && !timeZoomLoading && (!timeSeriesChartData || timeSeriesChartData.x.length === 0) && (
-                    <div className="absolute inset-0 bg-card z-10 flex flex-col items-center justify-center gap-2 py-8 text-muted-foreground text-center">
-                      <Activity className="h-6 w-6 opacity-30 text-sky-500" />
-                      <span className="text-xs font-bold text-foreground">No Time Series Buffers</span>
-                      <p className="text-[10px] text-muted-foreground">
-                        No waveform chunk recorded for Checkpoint #{activeCheckpointId} on {selectedTimeAxis.toUpperCase()} axis.
-                      </p>
-                    </div>
-                  )}
-                </div>
-              </div>
+              <TimeDomainWaveformCard
+                timeSeriesHeight={timeSeriesHeight}
+                selectedTimeAxis={selectedTimeAxis}
+                onToggleTimeAxis={handleToggleTimeAxis}
+                isDark={isDark}
+                timeData={timeData}
+                timeYScale={timeYScale}
+                onResetTimeYScale={() => {
+                  setTimeYScale(null)
+                  if (timeUplotInstanceRef.current) {
+                    timeUplotInstanceRef.current.setScale("y", { auto: true } as any)
+                  }
+                }}
+                timeChartContainerRef={timeChartContainerRef}
+                loading={loading}
+                timeZoomLoading={timeZoomLoading}
+                timeSeriesChartData={timeSeriesChartData}
+                activeCheckpointId={activeCheckpointId}
+              />
             )}
           </div>
         </>
@@ -7751,596 +5459,115 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     </div>
 
         {/* Right Column: Professional High-Clarity Analyzer Settings Drawer */}
-        {isSettingsOpen && (
-          <div className="w-[325px] shrink-0 bg-card border border-border/80 rounded-lg flex flex-col overflow-hidden z-20 transition-all">
-            {/* Panel Header */}
-            <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-border/70 bg-muted/20 shrink-0">
-              <div className="flex items-center gap-2">
-                <div className="h-6 w-6 rounded-md bg-sky-500/10 border border-sky-500/30 flex items-center justify-center">
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-xs text-foreground uppercase tracking-wider block">
-                    {workstationMode === "diagnostic"
-                      ? "Analyzer Config"
-                      : workstationMode === "trending"
-                      ? "Trending Config"
-                      : "Waterfall Config"}
-                  </span>
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" title="DSP Engine Active" />
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsSettingsOpen(false)}
-                className="h-6 w-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/50 cursor-pointer transition-colors"
-                title="Close Configuration Panel"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Scrollable Settings Content (Mode-Dependent) */}
-            {workstationMode === "diagnostic" && (
-              <div className="flex-1 overflow-y-auto p-3 space-y-3.5 text-xs select-none custom-scrollbar">
-              {/* Diagnostic Presets */}
-              <div className="space-y-1.5">
-                <span className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground block">
-                  Diagnostic Presets
-                </span>
-                <div className="grid grid-cols-3 gap-1 bg-muted/20 p-1 rounded-md border border-border/60">
-                  <button
-                    type="button"
-                    onClick={() => applyPreset("iso")}
-                    className="py-1.5 rounded text-xs text-foreground font-medium hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-400 hover:border-sky-500/30 border border-transparent text-center cursor-pointer transition-all"
-                  >
-                    ISO Std
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyPreset("bearing")}
-                    className="py-1.5 rounded text-xs text-foreground font-medium hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-400 hover:border-sky-500/30 border border-transparent text-center cursor-pointer transition-all"
-                  >
-                    Bearing
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyPreset("shock")}
-                    className="py-1.5 rounded text-xs text-foreground font-medium hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-400 hover:border-sky-500/30 border border-transparent text-center cursor-pointer transition-all"
-                  >
-                    Transient
-                  </button>
-                </div>
-              </div>
-
-              {/* DSP & FFT Parameters */}
-              <div className="space-y-2 pt-2 border-t border-border/60">
-                <span className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground block">
-                  DSP & Transform
-                </span>
-
-                <div className="bg-muted/20 p-2.5 rounded-lg border border-border/60 space-y-2.5">
-                  {/* Spectrum Analysis Mode: FFT vs PSD */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-foreground/80">Spectrum Mode:</span>
-                    <div className="flex items-center bg-background/90 p-0.5 rounded border border-border/80 text-xs w-[175px]">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleSpectrumType("fft")}
-                        className={`flex-1 py-1 rounded font-sans text-[11px] text-center transition-all cursor-pointer ${spectrumType === "fft"
-                          ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 font-semibold border border-sky-500/30"
-                          : "text-muted-foreground hover:text-foreground border border-transparent"
-                          }`}
-                        title="Fast Fourier Transform Amplitude Spectrum"
-                      >
-                        FFT
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleSpectrumType("psd")}
-                        className={`flex-1 py-1 rounded font-sans text-[11px] text-center transition-all cursor-pointer ${spectrumType === "psd"
-                          ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 font-semibold border border-sky-500/30"
-                          : "text-muted-foreground hover:text-foreground border border-transparent"
-                          }`}
-                        title="Power Spectral Density (Energy per unit bandwidth)"
-                      >
-                        PSD
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Window Function */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-foreground/80">Window:</span>
-                    <Select value={windowFunction} onValueChange={setWindowFunction}>
-                      <SelectTrigger className="h-7 w-[175px] text-xs bg-background/90 border-border/80 font-medium font-sans">
-                        <SelectValue placeholder="Window Function" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="hann" className="text-xs font-sans">Hann (Standard)</SelectItem>
-                        <SelectItem value="hamming" className="text-xs font-sans">Hamming</SelectItem>
-                        <SelectItem value="flattop" className="text-xs font-sans">Flat Top (Peak Amp)</SelectItem>
-                        <SelectItem value="blackman" className="text-xs font-sans">Blackman</SelectItem>
-                        <SelectItem value="rectangular" className="text-xs font-sans">Uniform (Rectangular)</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {/* Spectral Lines */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-foreground/80">FFT Lines:</span>
-                    <Select value={String(fftLines)} onValueChange={(v) => setFftLines(Number(v))}>
-                      <SelectTrigger className="h-7 w-[175px] text-xs bg-background/90 border-border/80 font-medium font-sans">
-                        <div className="grid grid-cols-[82px_1fr] items-center text-left w-full pr-1">
-                          <span className="text-foreground font-medium truncate">
-                            {fftLines.toLocaleString()} Lines
-                          </span>
-                          <span className="text-[11px] font-sans text-muted-foreground text-right tabular-nums">
-                            {[
-                              { lines: 400, df: "25.0 Hz" },
-                              { lines: 800, df: "12.5 Hz" },
-                              { lines: 1600, df: "6.25 Hz" },
-                              { lines: 2500, df: "4.00 Hz" },
-                              { lines: 3200, df: "3.13 Hz" },
-                              { lines: 6400, df: "1.56 Hz" },
-                              { lines: 12800, df: "0.78 Hz" },
-                              { lines: 20000, df: "0.50 Hz" },
-                            ].find((opt) => opt.lines === fftLines)?.df || `${(10000 / fftLines).toFixed(1)} Hz`}
-                          </span>
-                        </div>
-                      </SelectTrigger>
-                      <SelectContent className="w-[215px]" align="end">
-                        {[
-                          { lines: 400, df: "25.0 Hz" },
-                          { lines: 800, df: "12.5 Hz" },
-                          { lines: 1600, df: "6.25 Hz" },
-                          { lines: 2500, df: "4.00 Hz" },
-                          { lines: 3200, df: "3.13 Hz" },
-                          { lines: 6400, df: "1.56 Hz" },
-                          { lines: 12800, df: "0.78 Hz" },
-                          { lines: 20000, df: "0.50 Hz" },
-                        ].map((opt) => (
-                          <SelectItem key={opt.lines} value={String(opt.lines)} className="text-xs py-1.5 cursor-pointer">
-                            <div className="grid grid-cols-[88px_1fr] items-center gap-2 w-full">
-                              <span className="font-medium text-foreground font-sans">
-                                {opt.lines.toLocaleString()} Lines
-                              </span>
-                              <span className="text-[11px] font-sans text-muted-foreground text-right tabular-nums">
-                                {opt.df}
-                              </span>
-                            </div>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {/* HP Cutoff */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-foreground/80">HP Cutoff:</span>
-                    <Select value={String(hpCutoffFreq)} onValueChange={(v) => setHpCutoffFreq(Number(v))}>
-                      <SelectTrigger className="h-7 w-[175px] text-xs bg-background/90 border-border/80 font-medium font-sans">
-                        <SelectValue placeholder="Cutoff" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="0" className="text-xs font-sans">DC (0.0 Hz)</SelectItem>
-                        <SelectItem value="1" className="text-xs font-sans">1.0 Hz</SelectItem>
-                        <SelectItem value="2" className="text-xs font-sans">2.0 Hz (Standard)</SelectItem>
-                        <SelectItem value="5" className="text-xs font-sans">5.0 Hz</SelectItem>
-                        <SelectItem value="10" className="text-xs font-sans">10.0 Hz</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-              </div>
-
-              {/* Axis Coordinate Scaling */}
-              <div className="space-y-2 pt-2 border-t border-border/60">
-                <span className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground block font-sans">
-                  Axis Scaling
-                </span>
-
-                <div className="bg-muted/20 p-2.5 rounded-lg border border-border/60 space-y-2.5">
-                  {/* X-Axis Scale */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-foreground/80">X-Axis (Freq):</span>
-                    <div className="flex items-center bg-muted/30 border border-border/70 rounded-md p-0.5 w-[175px]">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setXScaleType("linear")
-                          if (fftData && fftData.frequencies.length > 0) {
-                            setSliderMin(fftData.frequencies[0])
-                            setSliderMax(Math.min(fftData.frequencies[fftData.frequencies.length - 1], 10000))
-                          }
-                        }}
-                        className={`flex-1 py-1 rounded text-xs font-medium text-center transition-all cursor-pointer border font-sans ${xScaleType === "linear"
-                          ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
-                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                          }`}
-                      >
-                        Linear
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setXScaleType("log")
-                          if (fftData && fftData.frequencies.length > 0) {
-                            const minPos = fftData.frequencies.find((f) => f > 0) || 1.0
-                            setSliderMin(minPos)
-                            setSliderMax(Math.min(fftData.frequencies[fftData.frequencies.length - 1], 10000))
-                          }
-                        }}
-                        className={`flex-1 py-1 rounded text-xs font-medium text-center transition-all cursor-pointer border font-sans ${xScaleType === "log"
-                          ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
-                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                          }`}
-                      >
-                        Log
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Y-Axis Scale */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-foreground/80">Y-Axis (Amp):</span>
-                    <div className="flex items-center bg-muted/30 border border-border/70 rounded-md p-0.5 w-[175px]">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setYScaleType("linear")
-                          setFftAutoscaleY(true)
-                          setFftManualYMax(null)
-                          setFftManualYMin(null)
-                        }}
-                        className={`flex-1 py-1 rounded text-xs font-medium text-center transition-all cursor-pointer border font-sans ${yScaleType === "linear"
-                          ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
-                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                          }`}
-                      >
-                        Linear
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setYScaleType("log")
-                          setFftAutoscaleY(true)
-                          setFftManualYMax(null)
-                          setFftManualYMin(null)
-                        }}
-                        className={`flex-1 py-1 rounded text-xs font-medium text-center transition-all cursor-pointer border font-sans ${yScaleType === "log"
-                          ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
-                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                          }`}
-                      >
-                        Log
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Amplitude Detection Scaling (Standard vs Peak vs RMS vs Pk-Pk) */}
-                  {(mode === "fft" || mode === "defects") && spectrumType !== "psd" && (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-foreground/80" title="FFT Amplitude Detection Scale">
-                        Amp Detect:
-                      </span>
-                      <div className="flex items-center bg-muted/30 border border-border/70 rounded-md p-0.5 w-[175px]">
-                        <button
-                          type="button"
-                          onClick={() => setAmplitudeScale("standard")}
-                          className={`flex-1 py-1 rounded text-[11px] font-medium text-center transition-all cursor-pointer border font-sans ${amplitudeScale === "standard"
-                            ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
-                            : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                            }`}
-                          title="Standard ISO Convention (Accel: Peak, Velocity: RMS, Displacement: Pk-Pk)"
-                        >
-                          Auto
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAmplitudeScale("peak")}
-                          className={`flex-1 py-1 rounded text-[11px] font-medium text-center transition-all cursor-pointer border font-sans ${amplitudeScale === "peak"
-                            ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
-                            : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                            }`}
-                          title="Peak Amplitude (0-Pk) across all units"
-                        >
-                          Peak
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAmplitudeScale("rms")}
-                          className={`flex-1 py-1 rounded text-[11px] font-medium text-center transition-all cursor-pointer border font-sans ${amplitudeScale === "rms"
-                            ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
-                            : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                            }`}
-                          title="Root-Mean-Square (RMS) Amplitude across all units"
-                        >
-                          RMS
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAmplitudeScale("pk-pk")}
-                          className={`flex-1 py-1 rounded text-[11px] font-medium text-center transition-all cursor-pointer border font-sans ${amplitudeScale === "pk-pk"
-                            ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
-                            : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                            }`}
-                          title="Peak-to-Peak (2×Peak) Amplitude across all units"
-                        >
-                          Pk-Pk
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Harmonic Cursors */}
-              <div className="space-y-1.5 pt-2 border-t border-border/60">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-foreground/80">Harmonics:</span>
-                  <div className="flex items-center bg-muted/30 border border-border/70 rounded-md p-0.5 w-[175px]">
-                    {[1, 3, 5, 8, 10].map((count) => (
-                      <button
-                        key={count}
-                        type="button"
-                        onClick={() => setHarmonicOrdersCount(count)}
-                        className={`flex-1 py-0.5 text-[11px] font-sans font-medium rounded text-center transition-all cursor-pointer border ${harmonicOrdersCount === count
-                          ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/35 font-semibold shadow-xs"
-                          : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                          }`}
-                      >
-                        {count}X
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Time Window Zoom */}
-              <div className="space-y-2 pt-2 border-t border-border/60">
-                <span className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground block font-sans">
-                  Time Domain Window
-                </span>
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="flex items-center bg-muted/30 border border-border/70 rounded-md px-2 py-1 focus-within:border-sky-500/60">
-                    <span className="text-xs text-muted-foreground font-sans mr-1.5">T0:</span>
-                    <input
-                      type="text"
-                      value={manualStartSec}
-                      onChange={(e) => setManualStartSec(e.target.value)}
-                      placeholder="0.00"
-                      className="w-full bg-transparent text-xs font-sans focus:outline-none text-foreground"
-                    />
-                    <span className="text-[11px] text-muted-foreground font-sans">s</span>
-                  </div>
-                  <div className="flex items-center bg-muted/30 border border-border/70 rounded-md px-2 py-1 focus-within:border-sky-500/60">
-                    <span className="text-xs text-muted-foreground font-sans mr-1.5">T1:</span>
-                    <input
-                      type="text"
-                      value={manualEndSec}
-                      onChange={(e) => setManualEndSec(e.target.value)}
-                      placeholder="1.00"
-                      className="w-full bg-transparent text-xs font-sans focus:outline-none text-foreground"
-                    />
-                    <span className="text-[11px] text-muted-foreground font-sans">s</span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 pt-0.5">
-                  <button
-                    type="button"
-                    onClick={handleApplyManualZoom}
-                    className="flex-1 py-1.5 rounded-md bg-sky-500/15 border border-sky-500/40 text-sky-400 hover:bg-sky-500/25 text-xs font-semibold text-center cursor-pointer transition-colors shadow-xs"
-                  >
-                    Apply Window
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleResetTimeZoom}
-                    className="px-3 py-1.5 rounded-md border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted/50 text-xs font-medium text-center cursor-pointer transition-colors"
-                  >
-                    Reset
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {workstationMode === "trending" && (
-            <WorkstationTrendingSettings
-              horizon={trendHorizon}
-              onChangeHorizon={setTrendHorizon}
-              metricMode={trendMetricMode}
-              onChangeMetricMode={setTrendMetricMode}
-              scaleMode={trendScaleMode}
-              onChangeScaleMode={setTrendScaleMode}
-              showThresholds={trendShowThresholds}
-              onToggleThresholds={() => setTrendShowThresholds((p) => !p)}
-              showForecast={trendShowForecast}
-              onToggleForecast={() => setTrendShowForecast((p) => !p)}
-              trendPoints={trendPoints}
-            />
-          )}
-
-          {workstationMode === "waterfall" && (
-            <WorkstationWaterfallSettings
-              axis={waterfallAxis}
-              onChangeAxis={setWaterfallAxis}
-              unit={waterfallUnit}
-              onChangeUnit={setWaterfallUnit}
-              cutoff={waterfallCutoff}
-              onChangeCutoff={setWaterfallCutoff}
-              style={waterfallStyle}
-              onChangeStyle={setWaterfallStyle}
-              colormap={waterfallColormap}
-              onChangeColormap={setWaterfallColormap}
-              heightScale={waterfallHeightScale}
-              onChangeHeightScale={setWaterfallHeightScale}
-              ampScale={waterfallAmpScale}
-              onChangeAmpScale={setWaterfallAmpScale}
-              cameraPreset={waterfallCameraPreset}
-              onChangeCameraPreset={setWaterfallCameraPreset}
-              autoRotate={waterfallAutoRotate}
-              onToggleAutoRotate={() => setWaterfallAutoRotate((p) => !p)}
-              availableCheckpoints={briefCheckpoints}
-              selectedWaterfallIds={selectedWaterfallIds}
-              onSelectWaterfallIds={setSelectedWaterfallIds}
-              onReloadFftCache={() => {
-                setSelectedWaterfallIds((prev) => new Set(prev))
-              }}
-            />
-          )}
-        </div>
-      )}
+        <AnalyzerSettingsDrawer
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          workstationMode={workstationMode}
+          applyPreset={applyPreset}
+          spectrumType={spectrumType}
+          onToggleSpectrumType={handleToggleSpectrumType}
+          windowFunction={windowFunction}
+          onChangeWindowFunction={setWindowFunction}
+          fftLines={fftLines}
+          onChangeFftLines={setFftLines}
+          hpCutoffFreq={hpCutoffFreq}
+          onChangeHpCutoffFreq={setHpCutoffFreq}
+          xScaleType={xScaleType}
+          onChangeXScaleType={(type) => {
+            setXScaleType(type)
+            if (fftData && fftData.frequencies.length > 0) {
+              if (type === "linear") {
+                setSliderMin(fftData.frequencies[0])
+                setSliderMax(Math.min(fftData.frequencies[fftData.frequencies.length - 1], 10000))
+              } else {
+                const minPos = fftData.frequencies.find((f) => f > 0) || 1.0
+                setSliderMin(minPos)
+                setSliderMax(Math.min(fftData.frequencies[fftData.frequencies.length - 1], 10000))
+              }
+            }
+          }}
+          yScaleType={yScaleType}
+          onChangeYScaleType={(type) => {
+            setYScaleType(type)
+            setFftAutoscaleY(true)
+            setFftManualYMax(null)
+            setFftManualYMin(null)
+          }}
+          mode={mode}
+          amplitudeScale={amplitudeScale}
+          onChangeAmplitudeScale={setAmplitudeScale}
+          harmonicOrdersCount={harmonicOrdersCount}
+          onChangeHarmonicOrdersCount={setHarmonicOrdersCount}
+          manualStartSec={manualStartSec}
+          onChangeManualStartSec={setManualStartSec}
+          manualEndSec={manualEndSec}
+          onChangeManualEndSec={setManualEndSec}
+          onApplyManualZoom={handleApplyManualZoom}
+          onResetTimeZoom={handleResetTimeZoom}
+          trendHorizon={trendHorizon}
+          onChangeTrendHorizon={setTrendHorizon}
+          trendMetricMode={trendMetricMode}
+          onChangeTrendMetricMode={setTrendMetricMode}
+          trendScaleMode={trendScaleMode}
+          onChangeTrendScaleMode={setTrendScaleMode}
+          trendShowThresholds={trendShowThresholds}
+          onToggleTrendThresholds={() => setTrendShowThresholds((p) => !p)}
+          trendShowForecast={trendShowForecast}
+          onToggleTrendForecast={() => setTrendShowForecast((p) => !p)}
+          trendPoints={trendPoints}
+          waterfallAxis={waterfallAxis}
+          onChangeWaterfallAxis={setWaterfallAxis}
+          waterfallUnit={waterfallUnit}
+          onChangeWaterfallUnit={setWaterfallUnit}
+          waterfallCutoff={waterfallCutoff}
+          onChangeWaterfallCutoff={setWaterfallCutoff}
+          waterfallStyle={waterfallStyle}
+          onChangeWaterfallStyle={setWaterfallStyle}
+          waterfallColormap={waterfallColormap}
+          onChangeWaterfallColormap={setWaterfallColormap}
+          waterfallHeightScale={waterfallHeightScale}
+          onChangeWaterfallHeightScale={setWaterfallHeightScale}
+          waterfallAmpScale={waterfallAmpScale}
+          onChangeWaterfallAmpScale={setWaterfallAmpScale}
+          waterfallCameraPreset={waterfallCameraPreset}
+          onChangeWaterfallCameraPreset={setWaterfallCameraPreset}
+          waterfallAutoRotate={waterfallAutoRotate}
+          onToggleWaterfallAutoRotate={() => setWaterfallAutoRotate((p) => !p)}
+          briefCheckpoints={briefCheckpoints}
+          selectedWaterfallIds={selectedWaterfallIds}
+          onSelectWaterfallIds={setSelectedWaterfallIds}
+          onReloadFftCache={() => {
+            setSelectedWaterfallIds((prev) => new Set(prev))
+          }}
+        />
 
         {/* Modal Prompt: Session Name on Recording Stop (Tag MAN) */}
-        {showNameModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-            <div className="w-full max-w-sm rounded-lg border border-border/80 bg-popover shadow-2xl p-4 flex flex-col gap-3.5">
-              <div className="flex items-center justify-between border-b border-border/50 pb-2">
-                <div className="flex items-center gap-2">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-purple-500/20 text-purple-400">
-                    <Radio className="h-3.5 w-3.5" />
-                  </span>
-                  <div>
-                    <h3 className="text-sm font-semibold text-foreground">Save Recorded Session</h3>
-                    <p className="text-[11px] text-muted-foreground">Session #{recordingCheckpointId} saved to database</p>
-                  </div>
-                </div>
-                <span className="inline-flex items-center justify-center w-[26px] h-[14px] rounded-[3px] text-[8px] font-bold font-sans border leading-none bg-purple-50 text-purple-700 border-purple-200/90 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/80 shrink-0">
-                  MAN
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-medium text-foreground block">
-                  Enter Session Name:
-                </label>
-                <input
-                  type="text"
-                  autoFocus
-                  value={sessionNameInput}
-                  onChange={(e) => setSessionNameInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") handleSaveSessionName()
-                    if (e.key === "Escape") setShowNameModal(false)
-                  }}
-                  placeholder="e.g. Spindle 1500 RPM full load..."
-                  className="w-full h-8 px-2.5 text-xs rounded border border-border/80 bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sky-500"
-                />
-                <div className="flex items-center justify-between text-[10.5px] text-muted-foreground font-sans">
-                  <span>Tag: <strong className="text-purple-600 dark:text-purple-400 font-semibold">MAN</strong></span>
-                  <span>Max duration: 10 mins</span>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setShowNameModal(false)
-                    setSessionNameInput("")
-                  }}
-                  disabled={isSavingName}
-                  className="h-7 text-xs font-sans"
-                >
-                  Skip Name
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={handleSaveSessionName}
-                  disabled={isSavingName}
-                  className="h-7 text-xs font-sans bg-sky-600 hover:bg-sky-500 text-white gap-1.5"
-                >
-                  {isSavingName ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
-                  <span>Save Name</span>
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
+        <SaveRecordingModal
+          isOpen={showNameModal}
+          recordingCheckpointId={recordingCheckpointId}
+          sessionNameInput={sessionNameInput}
+          isSavingName={isSavingName}
+          onChangeSessionName={setSessionNameInput}
+          onSave={handleSaveSessionName}
+          onClose={() => {
+            setShowNameModal(false)
+            setSessionNameInput("")
+          }}
+        />
 
         {/* Delete Confirmation Modal */}
-        <Dialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
-          <DialogContent className="max-w-md font-sans border-border/80 bg-popover shadow-2xl">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-base font-semibold text-rose-600 dark:text-rose-400">
-                <AlertTriangle className="h-5 w-5 shrink-0" />
-                <span>
-                  Delete {selectedDeleteIds.size} Vibration Capture{selectedDeleteIds.size > 1 ? "s" : ""}?
-                </span>
-              </DialogTitle>
-            </DialogHeader>
-
-            <div className="space-y-3 py-1 text-xs text-muted-foreground leading-relaxed">
-              <p>
-                Are you sure you want to permanently delete{" "}
-                <strong className="text-foreground font-semibold">{selectedDeleteIds.size}</strong> selected capture{selectedDeleteIds.size > 1 ? "s" : ""}{" "}
-                {currentSensor?.measurement_point ? (
-                  <>
-                    from{" "}
-                    <strong className="text-foreground font-semibold">
-                      {currentSensor.measurement_point}
-                    </strong>
-                  </>
-                ) : null}
-                ?
-              </p>
-              <div className="text-rose-600/90 dark:text-rose-400/90 bg-rose-500/10 border border-rose-500/30 p-2.5 rounded text-[11.5px] space-y-1">
-                <p className="font-semibold flex items-center gap-1.5">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  <span>Permanent Operation</span>
-                </p>
-                <p className="text-[11px] leading-normal">
-                  All associated raw high-frequency waveforms (Tier 2 binary), FFT spectra, and 1 Hz trend telemetry (Tier 1) will be permanently purged from the database. This action cannot be undone.
-                </p>
-              </div>
-
-              {deleteErrorMessage && (
-                <div className="p-2 text-xs bg-rose-500/15 border border-rose-500/40 text-rose-600 dark:text-rose-400 rounded">
-                  {deleteErrorMessage}
-                </div>
-              )}
-            </div>
-
-            <DialogFooter className="flex items-center justify-end gap-2 pt-2 border-t border-border/50">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={isDeletingCheckpoints}
-                onClick={() => {
-                  setIsDeleteDialogOpen(false)
-                  setDeleteErrorMessage(null)
-                }}
-                className="h-7 text-xs font-sans"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                disabled={isDeletingCheckpoints}
-                onClick={handleConfirmDelete}
-                className="h-7 text-xs font-sans bg-rose-600 hover:bg-rose-700 text-white flex items-center gap-1.5"
-              >
-                {isDeletingCheckpoints ? (
-                  <>
-                    <RefreshCw className="h-3 w-3 animate-spin" />
-                    <span>Deleting...</span>
-                  </>
-                ) : (
-                  <>
-                    <Trash2 className="h-3 w-3" />
-                    <span>Delete Permanently ({selectedDeleteIds.size})</span>
-                  </>
-                )}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        <DeleteCheckpointsModal
+          isOpen={isDeleteDialogOpen}
+          count={selectedDeleteIds.size}
+          measurementPoint={currentSensor?.measurement_point}
+          deleteErrorMessage={deleteErrorMessage}
+          isDeleting={isDeletingCheckpoints}
+          onClose={() => {
+            setIsDeleteDialogOpen(false)
+            setDeleteErrorMessage(null)
+          }}
+          onConfirm={handleConfirmDelete}
+        />
       </div>
     </div>
   )

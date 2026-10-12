@@ -61,20 +61,13 @@ interface FleetOtaTabProps {
   onRefreshData?: () => void
 }
 
-// Full-scale accelerometer sensitivity lookup
-const SENSITIVITY_BY_RANGE: Record<number, { label: string; mgLsb: string; desc: string }> = {
-  2: { label: "0.061 mg/LSB", mgLsb: "0.061", desc: "Ultra-high precision · Low vibration" },
-  4: { label: "0.122 mg/LSB", mgLsb: "0.122", desc: "Industrial standard · Balanced dynamics" },
-  8: { label: "0.244 mg/LSB", mgLsb: "0.244", desc: "High dynamic load · Heavy machinery" },
-  16: { label: "0.488 mg/LSB", mgLsb: "0.488", desc: "Extreme shock range · Impact & presses" },
-}
-
-const AXIS_OPTIONS = [
-  { id: "X", label: "X-Axis", short: "X", title: "Transverse / Horizontal vibration axis" },
-  { id: "Y", label: "Y-Axis", short: "Y", title: "Radial / Vertical vibration axis" },
-  { id: "Z", label: "Z-Axis", short: "Z", title: "Axial / Thrust vibration axis (Default)" },
-  { id: "ALL", label: "Tri-Axial", short: "ALL", title: "Simultaneous 3-Axis synchronous capture" },
-]
+import { SENSITIVITY_BY_RANGE, AXIS_OPTIONS } from "./fleet-ota/types"
+import { DeviceHardwareModal } from "./fleet-ota/modals/DeviceHardwareModal"
+import { BatchHardwareModal } from "./fleet-ota/modals/BatchHardwareModal"
+import { FirmwareBinariesModal } from "./fleet-ota/modals/FirmwareBinariesModal"
+import { OtaConfirmModal } from "./fleet-ota/modals/OtaConfirmModal"
+import { OtaHistoryModal } from "./fleet-ota/modals/OtaHistoryModal"
+import { BrokerConfigModal } from "./fleet-ota/modals/BrokerConfigModal"
 
 
 export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRefreshData }) => {
@@ -1166,886 +1159,91 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
       </div>
 
       {/* ========================================================================= */}
-      {/* IMPROVED MINIMAL & CLEAN: HARDWARE SETTINGS MODAL                         */}
+      {/* MODALS: Hardware, Batch, Firmware, Confirm, History, Broker               */}
       {/* ========================================================================= */}
-      {showHwSettingsModal && activeHwDevice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="w-full max-w-lg bg-card border border-border/80 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-            {/* Modal Header & Hero Device Information */}
-            <div className="p-4 border-b border-border/60 bg-muted/20 space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2 rounded-lg bg-primary/10 text-primary border border-primary/20">
-                    <SlidersHorizontal className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <h3 className="font-semibold text-sm text-foreground tracking-tight">
-                      Hardware Settings
-                    </h3>
-                    <p className="text-[11px] text-muted-foreground">
-                      Transducer configuration, offset trim &amp; hardware commands
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowHwSettingsModal(false)}
-                  className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
-                  title="Close modal"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
+      <DeviceHardwareModal
+        isOpen={showHwSettingsModal}
+        onClose={() => setShowHwSettingsModal(false)}
+        activeHwDevice={activeHwDevice}
+        hwModalTab={hwModalTab}
+        onChangeHwModalTab={setHwModalTab}
+        devAxis={devAxis}
+        onChangeDevAxis={setDevAxis}
+        devRange={devRange}
+        onChangeDevRange={setDevRange}
+        savingHwConfig={savingHwConfig}
+        onSaveHwConfig={handleSaveHwConfig}
+        calibratingHw={calibratingHw}
+        onCalibrateDevice={handleCalibrateDevice}
+        testingHw={testingHw}
+        onSelfTestDevice={handleSelfTestDevice}
+        lastCmdResult={lastCmdResult}
+        customCommand={customCommand}
+        onChangeCustomCommand={setCustomCommand}
+        executingCmd={executingCmd}
+        onSendCustomCommand={handleSendCustomCommand}
+      />
 
-              {/* Node Identity Hero Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 px-3 py-1.5 rounded-lg bg-background/70 border border-border/50 text-[11px] font-mono">
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`h-2 w-2 rounded-full shrink-0 ${
-                      activeHwDevice.online
-                        ? "bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.8)]"
-                        : "bg-muted-foreground/40"
-                    }`}
-                  />
-                  <span className="font-bold text-foreground">{activeHwDevice.device_id}</span>
-                  <span className="text-muted-foreground/60">·</span>
-                  <span className="text-muted-foreground">{activeHwDevice.ip || "No IP"}</span>
-                </div>
-                <div className="flex items-center gap-2 text-muted-foreground">
-                  <span>State: <strong className="text-foreground">{activeHwDevice.state}</strong></span>
-                  <span className="text-muted-foreground/60">·</span>
-                  <span>FW: <strong className="text-primary">{activeHwDevice.current_firmware}</strong></span>
-                </div>
-              </div>
+      <BatchHardwareModal
+        isOpen={showBatchHwModal}
+        onClose={() => setShowBatchHwModal(false)}
+        selectedDevices={selectedDevices}
+        batchAxis={batchAxis}
+        onChangeBatchAxis={setBatchAxis}
+        batchRange={batchRange}
+        onChangeBatchRange={setBatchRange}
+        savingBatchConfig={savingBatchConfig}
+        onSaveBatchHwConfig={handleSaveBatchHwConfig}
+      />
 
-              {/* Clean Segmented Tab Switcher */}
-              <div className="flex items-center gap-1 p-0.5 rounded-lg bg-muted/60 border border-border/60 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setHwModalTab("config")}
-                  className={`flex-1 py-1 px-2.5 rounded-md font-medium transition-all text-center cursor-pointer ${
-                    hwModalTab === "config"
-                      ? "bg-background text-foreground font-semibold shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  Configuration
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHwModalTab("diagnostics")}
-                  className={`flex-1 py-1 px-2.5 rounded-md font-medium transition-all text-center cursor-pointer ${
-                    hwModalTab === "diagnostics"
-                      ? "bg-background text-foreground font-semibold shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  Calibration &amp; Tests
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHwModalTab("console")}
-                  className={`flex-1 py-1 px-2.5 rounded-md font-medium transition-all text-center cursor-pointer ${
-                    hwModalTab === "console"
-                      ? "bg-background text-foreground font-semibold shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  Command Console
-                </button>
-              </div>
-            </div>
+      <FirmwareBinariesModal
+        isOpen={showFirmwareModal}
+        onClose={() => setShowFirmwareModal(false)}
+        uploadFile={uploadFile}
+        onChangeUploadFile={setUploadFile}
+        uploadVersion={uploadVersion}
+        onChangeUploadVersion={setUploadVersion}
+        uploadActive={uploadActive}
+        onChangeUploadActive={setUploadActive}
+        uploading={uploading}
+        uploadError={uploadError}
+        onUploadFirmware={handleUploadFirmware}
+        firmwares={firmwares}
+        onSetActiveFirmware={handleSetActiveFirmware}
+        onDeleteFirmware={handleDeleteFirmware}
+      />
 
-            {/* Modal Body */}
-            <div className="p-4 overflow-y-auto space-y-4 text-xs">
-              {/* TAB 1: Hardware Configuration (Axis & Full-Scale Range) */}
-              {hwModalTab === "config" && (
-                <div className="space-y-4">
-                  {/* Axis Selector */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-[11px] font-semibold text-foreground">
-                        Measurement Axis
-                      </label>
-                      <span className="text-[10.5px] text-muted-foreground font-mono">
-                        Command: SET_AXIS {devAxis}
-                      </span>
-                    </div>
+      <OtaConfirmModal
+        isOpen={showConfirmModal}
+        onClose={() => setShowConfirmModal(false)}
+        activeFirmware={activeFirmware}
+        selectedDevices={selectedDevices}
+        dispatchingOta={dispatchingOta}
+        onDispatchOta={handleDispatchOta}
+      />
 
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {AXIS_OPTIONS.map((opt) => {
-                        const isSelected = devAxis === opt.id
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setDevAxis(opt.id)}
-                            title={opt.title}
-                            className={`py-2 px-2 rounded-lg border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
-                              isSelected
-                                ? "bg-primary text-primary-foreground border-primary shadow-xs"
-                                : "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                            }`}
-                          >
-                            <span className="font-mono font-bold text-xs">{opt.short}</span>
-                            <span
-                              className={`text-[9.5px] ${
-                                isSelected ? "text-primary-foreground/80" : "text-muted-foreground"
-                              }`}
-                            >
-                              {opt.id === "ALL" ? "Tri-Axial" : "Single"}
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
+      <OtaHistoryModal
+        isOpen={showHistoryModal}
+        onClose={() => setShowHistoryModal(false)}
+        history={history}
+        formatShortTime={formatShortTime}
+      />
 
-                  {/* Range Selector */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-[11px] font-semibold text-foreground">
-                        Full-Scale Range (g)
-                      </label>
-                      <span className="text-[10.5px] text-muted-foreground font-mono">
-                        Sensitivity: {SENSITIVITY_BY_RANGE[devRange]?.label}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {[2, 4, 8, 16].map((scale) => {
-                        const isSelected = devRange === scale
-                        const spec = SENSITIVITY_BY_RANGE[scale]
-                        return (
-                          <button
-                            key={scale}
-                            type="button"
-                            onClick={() => setDevRange(scale)}
-                            title={spec?.desc}
-                            className={`py-2 px-2 rounded-lg border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
-                              isSelected
-                                ? "bg-primary text-primary-foreground border-primary shadow-xs"
-                                : "bg-muted/20 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                            }`}
-                          >
-                            <span className="font-mono font-bold text-xs">±{scale}g</span>
-                            <span
-                              className={`text-[9.5px] font-mono ${
-                                isSelected ? "text-primary-foreground/80" : "text-muted-foreground"
-                              }`}
-                            >
-                              {spec?.mgLsb} mg
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Transducer Specs Strip */}
-                  <div className="p-2.5 rounded-lg bg-muted/20 border border-border/60 grid grid-cols-3 gap-2 text-center text-[10.5px]">
-                    <div>
-                      <span className="text-muted-foreground block text-[10px]">Sampling Rate</span>
-                      <span className="font-mono font-semibold text-foreground">26,666 Hz</span>
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground block text-[10px]">ADC Resolution</span>
-                      <span className="font-mono font-semibold text-foreground">16-Bit Dynamic</span>
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground block text-[10px]">Max Shock Limit</span>
-                      <span className="font-mono font-semibold text-foreground">10,000 g</span>
-                    </div>
-                  </div>
-
-                  {/* Apply Configuration Action */}
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/60">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setShowHwSettingsModal(false)}
-                      className="h-8 px-3 text-xs cursor-pointer"
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => handleSaveHwConfig(activeHwDevice.device_id)}
-                      disabled={savingHwConfig}
-                      className="h-8 px-4 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer shadow-xs gap-1.5"
-                    >
-                      {savingHwConfig ? (
-                        <>
-                          <RotateCw className="h-3 w-3 animate-spin" />
-                          <span>Applying...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Check className="h-3.5 w-3.5" />
-                          <span>Apply Hardware Settings</span>
-                        </>
-                      )}
-                    </Button>
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 2: Hardware Calibration & Transducer Diagnostics */}
-              {hwModalTab === "diagnostics" && (
-                <div className="space-y-3">
-                  {/* Zero-G Calibration Card */}
-                  <div className="p-3 rounded-lg bg-muted/20 border border-border/60 flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-1.5 font-semibold text-foreground text-xs">
-                        <Compass className="h-3.5 w-3.5 text-amber-400" />
-                        <span>Zero-G Offset Calibration</span>
-                      </div>
-                      <p className="text-[11px] text-muted-foreground leading-relaxed">
-                        Measures and nulls static gravitational bias and mechanical mounting tilt
-                        across accelerometer channels. Transducer must be at rest during calibration.
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleCalibrateDevice(activeHwDevice.device_id)}
-                      disabled={calibratingHw}
-                      className="h-7 px-3 text-xs shrink-0 border-amber-500/30 text-amber-400 hover:bg-amber-500/10 cursor-pointer shadow-2xs gap-1"
-                    >
-                      <Compass className={`h-3 w-3 ${calibratingHw ? "animate-spin" : ""}`} />
-                      <span>{calibratingHw ? "Calibrating..." : "Calibrate"}</span>
-                    </Button>
-                  </div>
-
-                  {/* Transducer Self-Test Card */}
-                  <div className="p-3 rounded-lg bg-muted/20 border border-border/60 flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-1.5 font-semibold text-foreground text-xs">
-                        <Activity className="h-3.5 w-3.5 text-purple-400" />
-                        <span>MEMS Transducer Self-Test</span>
-                      </div>
-                      <p className="text-[11px] text-muted-foreground leading-relaxed">
-                        Electrostatically deflects internal MEMS proof mass fingers to verify
-                        mechanical suspension integrity, signal path wiring, and silicon health.
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleSelfTestDevice(activeHwDevice.device_id)}
-                      disabled={testingHw}
-                      className="h-7 px-3 text-xs shrink-0 border-purple-500/30 text-purple-400 hover:bg-purple-500/10 cursor-pointer shadow-2xs gap-1"
-                    >
-                      <Activity className={`h-3 w-3 ${testingHw ? "animate-spin" : ""}`} />
-                      <span>{testingHw ? "Testing..." : "Run Test"}</span>
-                    </Button>
-                  </div>
-
-                  {/* Status / Output Feedback */}
-                  {lastCmdResult && (
-                    <div
-                      className={`p-2.5 rounded-lg border text-xs space-y-0.5 ${
-                        lastCmdResult.success
-                          ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
-                          : "bg-rose-500/10 border-rose-500/20 text-rose-400"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between font-mono text-[10.5px]">
-                        <span>Command: {lastCmdResult.cmd}</span>
-                        <span>{lastCmdResult.time}</span>
-                      </div>
-                      <p className="text-[11px] leading-snug">{lastCmdResult.msg}</p>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 3: Direct Hardware Command Console */}
-              {hwModalTab === "console" && (
-                <div className="space-y-3">
-
-                  {/* Custom Command Input */}
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-semibold text-foreground block">
-                      Custom MQTT Command String
-                    </label>
-                    <div className="flex items-center gap-1.5">
-                      <Input
-                        type="text"
-                        placeholder="e.g. CALIBRATE, REBOOT, SET_FS 8, PING..."
-                        value={customCommand}
-                        onChange={(e) => setCustomCommand(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") handleSendCustomCommand(activeHwDevice.device_id)
-                        }}
-                        className="h-8 text-xs font-mono bg-background"
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => handleSendCustomCommand(activeHwDevice.device_id)}
-                        disabled={executingCmd || !customCommand.trim()}
-                        className="h-8 px-3 text-xs shrink-0 cursor-pointer gap-1"
-                      >
-                        <Send className="h-3 w-3" />
-                        <span>Send</span>
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* Console Execution Result */}
-                  {lastCmdResult && (
-                    <div
-                      className={`p-2.5 rounded-lg border text-xs space-y-1 font-mono ${
-                        lastCmdResult.success
-                          ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
-                          : "bg-rose-500/10 border-rose-500/20 text-rose-400"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between text-[10.5px]">
-                        <span>Last Dispatch: {lastCmdResult.cmd}</span>
-                        <span>{lastCmdResult.time}</span>
-                      </div>
-                      <p className="text-[11px] font-sans text-foreground/90">{lastCmdResult.msg}</p>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* BATCH HARDWARE SETTINGS MODAL                                            */}
-      {/* ========================================================================= */}
-      {showBatchHwModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="w-full max-w-sm bg-card border border-border/80 rounded-xl shadow-2xl p-4 space-y-3.5 text-xs">
-            <div className="flex items-center justify-between pb-2 border-b border-border/60">
-              <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-md bg-primary/10 text-primary">
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-sm text-foreground">
-                    Batch Hardware Settings
-                  </h3>
-                  <p className="text-[10.5px] text-muted-foreground">
-                    Applying to <strong className="text-foreground">{selectedDevices.size}</strong> selected node(s)
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowBatchHwModal(false)}
-                className="p-1 rounded-md text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveBatchHwConfig} className="space-y-3.5">
-              {/* Batch Axis */}
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-muted-foreground block">
-                  Measurement Axis
-                </label>
-                <div className="grid grid-cols-4 gap-1">
-                  {["X", "Y", "Z", "ALL"].map((axis) => (
-                    <button
-                      key={axis}
-                      type="button"
-                      onClick={() => setBatchAxis((prev) => (prev === axis ? "" : axis))}
-                      className={`h-7.5 rounded-md text-xs font-mono font-semibold transition-all cursor-pointer ${
-                        batchAxis === axis
-                          ? "bg-primary text-primary-foreground shadow-xs"
-                          : "bg-muted/20 border border-border/60 text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      {axis}
-                    </button>
-                  ))}
-                </div>
-                <span className="text-[10px] text-muted-foreground block">
-                  {batchAxis ? `Target axis: ${batchAxis}` : "Unselected (keep existing)"}
-                </span>
-              </div>
-
-              {/* Batch Range */}
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-muted-foreground block">
-                  Full-Scale Range (g)
-                </label>
-                <div className="grid grid-cols-4 gap-1">
-                  {[2, 4, 8, 16].map((scale) => (
-                    <button
-                      key={scale}
-                      type="button"
-                      onClick={() => setBatchRange((prev) => (prev === scale ? 0 : scale))}
-                      className={`h-7.5 rounded-md text-xs font-mono font-semibold transition-all cursor-pointer ${
-                        batchRange === scale
-                          ? "bg-primary text-primary-foreground shadow-xs"
-                          : "bg-muted/20 border border-border/60 text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      ±{scale}g
-                    </button>
-                  ))}
-                </div>
-                <span className="text-[10px] text-muted-foreground block">
-                  {batchRange ? `Target range: ±${batchRange}g` : "Unselected (keep existing)"}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/60">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setShowBatchHwModal(false)}
-                  className="h-7 px-3 text-xs cursor-pointer"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={savingBatchConfig || (!batchAxis && !batchRange)}
-                  className="h-7 px-3.5 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer shadow-xs"
-                >
-                  {savingBatchConfig ? "Applying..." : `Apply to ${selectedDevices.size} Node(s)`}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* FIRMWARE RELEASES MODAL                                                   */}
-      {/* ========================================================================= */}
-      {showFirmwareModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="w-full max-w-lg bg-card border border-border/80 rounded-xl shadow-2xl p-4 space-y-3.5 max-h-[85vh] overflow-y-auto text-xs">
-            <div className="flex items-center justify-between pb-2 border-b border-border/60">
-              <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-md bg-sky-500/10 text-sky-400">
-                  <Upload className="h-4 w-4" />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-sm text-foreground">
-                    Firmware Release Management
-                  </h3>
-                  <p className="text-[10.5px] text-muted-foreground">
-                    Compile binary upload, SHA-256 verification &amp; active deployment targets
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowFirmwareModal(false)}
-                className="p-1 rounded-md text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Upload Area */}
-            <form onSubmit={handleUploadFirmware} className="p-3 rounded-lg bg-muted/20 border border-border/60 space-y-2.5">
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-[11px] font-medium text-muted-foreground block mb-1">
-                    Compiled Binary (.bin)
-                  </label>
-                  <Input
-                    type="file"
-                    accept=".bin"
-                    onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
-                    className="h-7 text-xs bg-background p-1"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] font-medium text-muted-foreground block mb-1">
-                    Release Version Tag
-                  </label>
-                  <Input
-                    type="text"
-                    placeholder="e.g. v2.4.1"
-                    value={uploadVersion}
-                    onChange={(e) => setUploadVersion(e.target.value)}
-                    className="h-7 text-xs bg-background font-mono"
-                  />
-                </div>
-              </div>
-
-              {uploadError && (
-                <div className="text-rose-400 text-[11px] flex items-center gap-1.5">
-                  <AlertCircle className="h-3 w-3 shrink-0" />
-                  <span>{uploadError}</span>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between pt-1">
-                <label className="flex items-center gap-1.5 text-muted-foreground cursor-pointer text-[11px]">
-                  <input
-                    type="checkbox"
-                    checked={uploadActive}
-                    onChange={(e) => setUploadActive(e.target.checked)}
-                    className="rounded border-border text-primary cursor-pointer h-3.5 w-3.5 accent-primary"
-                  />
-                  <span>Mark as active fleet release</span>
-                </label>
-
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={uploading}
-                  className="h-7 px-3.5 text-xs bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer shadow-xs gap-1"
-                >
-                  {uploading ? (
-                    <>
-                      <RotateCw className="h-3 w-3 animate-spin" />
-                      <span>Uploading...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Upload className="h-3 w-3" />
-                      <span>Upload Binary</span>
-                    </>
-                  )}
-                </Button>
-              </div>
-            </form>
-
-            {/* Releases Repository List */}
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider block">
-                Firmware Library ({firmwares.length})
-              </span>
-
-              {firmwares.length === 0 ? (
-                <div className="p-4 text-center text-xs text-muted-foreground border border-dashed border-border rounded-lg">
-                  No firmware binaries uploaded yet.
-                </div>
-              ) : (
-                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
-                  {firmwares.map((fw) => (
-                    <div
-                      key={fw.id}
-                      className={`p-2.5 rounded-lg border flex items-center justify-between text-xs transition-colors ${
-                        fw.is_active
-                          ? "bg-primary/5 border-primary/40 shadow-2xs"
-                          : "bg-muted/10 border-border/50"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 font-mono">
-                        <span className="font-bold text-foreground text-xs">{fw.version}</span>
-                        {fw.is_active && (
-                          <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-primary/20 text-primary font-semibold font-sans">
-                            ACTIVE
-                          </span>
-                        )}
-                        <span className="text-muted-foreground text-[11px]">
-                          ({fw.file_size_mb} MB)
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        {!fw.is_active && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleSetActiveFirmware(fw.id, fw.version)}
-                            className="h-6 px-2 text-[11px] cursor-pointer"
-                          >
-                            Set Active
-                          </Button>
-                        )}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleDeleteFirmware(fw.id, fw.version)}
-                          className="h-6 w-6 p-0 text-muted-foreground hover:text-rose-400 cursor-pointer rounded"
-                          title="Delete firmware binary"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* CONFIRM FIRMWARE FLASH DIALOG                                             */}
-      {/* ========================================================================= */}
-      {showConfirmModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="w-full max-w-sm bg-card border border-border/80 rounded-xl shadow-2xl p-4 space-y-3 text-xs">
-            <div className="flex items-center gap-2">
-              <div className="p-1.5 rounded-md bg-sky-500/10 text-sky-400">
-                <Zap className="h-4 w-4" />
-              </div>
-              <h3 className="font-semibold text-sm text-foreground">
-                Confirm Firmware Flash
-              </h3>
-            </div>
-
-            <p className="text-muted-foreground leading-relaxed">
-              Dispatch firmware release <strong className="font-mono text-foreground">{activeFirmware?.version}</strong> over-the-air to{" "}
-              <strong className="text-foreground">{selectedDevices.size}</strong> target device(s)?
-            </p>
-
-            <div className="p-2 rounded-lg bg-muted/30 border border-border/60 text-[11px] text-muted-foreground font-mono max-h-24 overflow-y-auto">
-              Targets: {Array.from(selectedDevices).join(", ")}
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/60">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShowConfirmModal(false)}
-                className="h-7 px-3 text-xs cursor-pointer"
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="default"
-                size="sm"
-                onClick={handleDispatchOta}
-                disabled={dispatchingOta}
-                className="h-7 px-3.5 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer shadow-xs gap-1"
-              >
-                {dispatchingOta ? (
-                  <>
-                    <RotateCw className="h-3 w-3 animate-spin" />
-                    <span>Flashing...</span>
-                  </>
-                ) : (
-                  <>
-                    <Zap className="h-3 w-3" />
-                    <span>Flash OTA Now</span>
-                  </>
-                )}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* OTA AUDIT HISTORY MODAL                                                   */}
-      {/* ========================================================================= */}
-      {showHistoryModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="w-full max-w-2xl bg-card border border-border/80 rounded-xl shadow-2xl p-4 space-y-3 max-h-[80vh] overflow-y-auto text-xs">
-            <div className="flex items-center justify-between pb-2 border-b border-border/60">
-              <div className="flex items-center gap-2">
-                <Clock className="h-4 w-4 text-muted-foreground" />
-                <h3 className="font-semibold text-sm text-foreground">
-                  OTA Deployment Audit History
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowHistoryModal(false)}
-                className="p-1 rounded-md text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="rounded-lg border border-border/60 overflow-hidden">
-              <Table>
-                <TableHeader className="bg-muted/30 text-[11px] text-muted-foreground">
-                  <TableRow className="h-8">
-                    <TableHead>Timestamp</TableHead>
-                    <TableHead>Target Device</TableHead>
-                    <TableHead>Target Release</TableHead>
-                    <TableHead>Duration</TableHead>
-                    <TableHead>Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody className="text-xs font-mono">
-                  {history.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={5} className="h-20 text-center text-muted-foreground text-xs font-sans">
-                        No historical deployments recorded yet.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    history.map((h) => (
-                      <TableRow key={h.id} className="h-8.5">
-                        <TableCell className="text-muted-foreground text-[11px]">
-                          {formatShortTime(h.completed_at || h.started_at)}
-                        </TableCell>
-                        <TableCell className="font-semibold text-foreground">
-                          {h.device_id}
-                        </TableCell>
-                        <TableCell className="text-sky-400">
-                          {h.target_firmware || "—"}
-                        </TableCell>
-                        <TableCell className="text-muted-foreground text-[11px]">
-                          {h.duration_sec != null ? `${h.duration_sec}s` : "—"}
-                        </TableCell>
-                        <TableCell>
-                          <span
-                            className={`text-[10px] font-semibold uppercase px-1.5 py-0.2 rounded ${
-                              h.status === "COMPLETED"
-                                ? "bg-emerald-500/15 text-emerald-400"
-                                : h.status === "IN_PROGRESS"
-                                  ? "bg-sky-500/15 text-sky-400"
-                                  : "bg-rose-500/15 text-rose-400"
-                            }`}
-                          >
-                            {h.status}
-                          </span>
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* MQTT BROKER CONFIGURATION MODAL                                           */}
-      {/* ========================================================================= */}
-      {showBrokerModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="w-full max-w-md bg-card border border-border/80 rounded-xl shadow-2xl p-4 space-y-3.5 text-xs">
-            <div className="flex items-center justify-between pb-2 border-b border-border/60">
-              <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-md bg-primary/10 text-primary">
-                  <Settings className="h-4 w-4" />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-sm text-foreground">
-                    MQTT Broker Configuration
-                  </h3>
-                  <p className="text-[10.5px] text-muted-foreground">
-                    Telemetry network credentials and connection gateway
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowBrokerModal(false)}
-                className="p-1 rounded-md text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveBroker} className="space-y-3">
-              <div className="grid grid-cols-3 gap-2">
-                <div className="col-span-2 space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground block">
-                    Broker Host / IP
-                  </label>
-                  <Input
-                    type="text"
-                    placeholder="e.g. 172.18.101.64"
-                    value={brokerHost}
-                    onChange={(e) => setBrokerHost(e.target.value)}
-                    className="h-7.5 text-xs font-mono bg-background"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground block">
-                    Port
-                  </label>
-                  <Input
-                    type="number"
-                    placeholder="1883"
-                    value={brokerPort}
-                    onChange={(e) => setBrokerPort(Number(e.target.value))}
-                    className="h-7.5 text-xs font-mono bg-background"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground block">
-                    MQTT Username
-                  </label>
-                  <Input
-                    type="text"
-                    placeholder="wvm_monitor"
-                    value={brokerUser}
-                    onChange={(e) => setBrokerUser(e.target.value)}
-                    className="h-7.5 text-xs font-mono bg-background"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground block">
-                    Passkey / Password
-                  </label>
-                  <Input
-                    type="password"
-                    placeholder="SMPM"
-                    value={brokerPasskey}
-                    onChange={(e) => setBrokerPasskey(e.target.value)}
-                    className="h-7.5 text-xs font-mono bg-background"
-                  />
-                </div>
-              </div>
-
-              {brokerError && (
-                <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 text-[11px] flex items-center gap-1.5">
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                  <span>{brokerError}</span>
-                </div>
-              )}
-
-              <div className="p-2.5 rounded-lg bg-muted/20 border border-border/60 text-[10.5px] text-muted-foreground leading-relaxed">
-                Re-connecting to the broker will automatically re-subscribe all fleet nodes,
-                current state monitors, and vibration streaming channels.
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/60">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setShowBrokerModal(false)}
-                  className="h-7.5 px-3 text-xs cursor-pointer"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={savingBroker}
-                  className="h-7.5 px-3.5 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer shadow-xs gap-1.5"
-                >
-                  {savingBroker ? (
-                    <>
-                      <RotateCw className="h-3 w-3 animate-spin" />
-                      <span>Connecting...</span>
-                    </>
-                  ) : (
-                    <span>Apply &amp; Connect</span>
-                  )}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <BrokerConfigModal
+        isOpen={showBrokerModal}
+        onClose={() => setShowBrokerModal(false)}
+        brokerHost={brokerHost}
+        onChangeBrokerHost={setBrokerHost}
+        brokerPort={brokerPort}
+        onChangeBrokerPort={setBrokerPort}
+        brokerUser={brokerUser}
+        onChangeBrokerUser={setBrokerUser}
+        brokerPasskey={brokerPasskey}
+        onChangeBrokerPasskey={setBrokerPasskey}
+        brokerError={brokerError}
+        savingBroker={savingBroker}
+        onSaveBroker={handleSaveBroker}
+      />
     </div>
   )
 }
