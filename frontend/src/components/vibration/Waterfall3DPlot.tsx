@@ -464,7 +464,7 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
   }
 
   // Resizable Splitter State between 3D Viewport & 2D Cross-Section Viewport
-  const [splitTopPercent, setSplitTopPercent] = useState<number>(56)
+  const [splitTopPercent, setSplitTopPercent] = useState<number>(65)
   const [, setIsDraggingSplitter] = useState<boolean>(false)
   const splitContainerRef = useRef<HTMLDivElement>(null)
 
@@ -480,8 +480,8 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       if (totalH <= 0) return
 
       const offsetY = moveEv.clientY - rect.top
-      // Strictly enforced min heights: 3D min 220px, 2D min 180px
-      const minTopPx = 220
+      // Strictly enforced min heights: 3D min 250px, 2D min 180px
+      const minTopPx = 250
       const minBottomPx = 180
 
       const clampedY = Math.max(minTopPx, Math.min(totalH - minBottomPx, offsetY))
@@ -1421,8 +1421,8 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
           }
         }
 
-        // Top ridge line curve stroke (Tastefully subdued, non-glaring background curve)
-        if (pts.length > 1) {
+        // Top ridge line curve stroke (only rendered for 'lines' style to eliminate ribbon top outline)
+        if (style === "lines" && pts.length > 1) {
           const lineGeo = new THREE.BufferGeometry().setFromPoints(pts)
           lineGeo.setAttribute(
             "color",
@@ -1832,32 +1832,34 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
         highlightGroup.add(selectedWallMesh)
       }
 
-      // Clean, razor-sharp Pure White Top Ridge Line (no artificial ribbon distortion)
-      const activeLineGeo = new THREE.BufferGeometry().setFromPoints(activePts)
-      const activeLineMat = new THREE.LineBasicMaterial({
-        color: highlightColor,
-        depthTest: true,
-      })
-      const activeGlowLine = new THREE.Line(activeLineGeo, activeLineMat)
-      activeGlowLine.renderOrder = 32
-      highlightGroup.add(activeGlowLine)
+      // Active ridge contour curve and end posts (rendered for 'lines' style, omitted on ribbons to avoid outline)
+      if (style === "lines") {
+        const activeLineGeo = new THREE.BufferGeometry().setFromPoints(activePts)
+        const activeLineMat = new THREE.LineBasicMaterial({
+          color: highlightColor,
+          depthTest: true,
+        })
+        const activeGlowLine = new THREE.Line(activeLineGeo, activeLineMat)
+        activeGlowLine.renderOrder = 32
+        highlightGroup.add(activeGlowLine)
 
-      // Framing end-posts connecting slice endpoints cleanly to the floor
-      const endPostsGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(activePts[0].x, 0, zPos),
-        new THREE.Vector3(activePts[0].x, activePts[0].y, zPos),
-        new THREE.Vector3(activePts[numPoints - 1].x, 0, zPos),
-        new THREE.Vector3(activePts[numPoints - 1].x, activePts[numPoints - 1].y, zPos),
-      ])
-      const endPostsMat = new THREE.LineBasicMaterial({
-        color: highlightColor,
-        transparent: true,
-        opacity: 0.75,
-        depthTest: true,
-      })
-      const endPosts = new THREE.LineSegments(endPostsGeo, endPostsMat)
-      endPosts.renderOrder = 30
-      highlightGroup.add(endPosts)
+        // Framing end-posts connecting slice endpoints cleanly to the floor
+        const endPostsGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(activePts[0].x, 0, zPos),
+          new THREE.Vector3(activePts[0].x, activePts[0].y, zPos),
+          new THREE.Vector3(activePts[numPoints - 1].x, 0, zPos),
+          new THREE.Vector3(activePts[numPoints - 1].x, activePts[numPoints - 1].y, zPos),
+        ])
+        const endPostsMat = new THREE.LineBasicMaterial({
+          color: highlightColor,
+          transparent: true,
+          opacity: 0.75,
+          depthTest: true,
+        })
+        const endPosts = new THREE.LineSegments(endPostsGeo, endPostsMat)
+        endPosts.renderOrder = 30
+        highlightGroup.add(endPosts)
+      }
     }
 
     // 3. Hovered Slice Graph Highlight (SciChart style: transparent luminous contour on hovered slice)
@@ -1886,8 +1888,8 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       hFloorBeam.renderOrder = 18
       highlightGroup.add(hFloorBeam)
 
-      // Hovered ridge contour curve
-      if (hSlice.frequencies.length >= 2) {
+      // Hovered ridge contour curve (only for 'lines' style, omitted on ribbons)
+      if (style === "lines" && hSlice.frequencies.length >= 2) {
         const hPts: THREE.Vector3[] = []
         for (let pIdx = 0; pIdx < hSlice.frequencies.length; pIdx++) {
           const f = hSlice.frequencies[pIdx]
@@ -1930,6 +1932,7 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
     }
 
     if (crossPts.length >= 2) {
+      // 1. 3D Cross-Section Ridge Line across the slices
       const crossLineGeo = new THREE.BufferGeometry().setFromPoints(crossPts)
       const crossLineMat = new THREE.LineBasicMaterial({
         color: 0xf43f5e, // Precision Rose-500 red
@@ -1940,21 +1943,21 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       crossLine.renderOrder = 30
       highlightGroup.add(crossLine)
 
-
-      // Floor reference line indicating frequency cut on the floor panel
+      // 2. Floor Grid Reflection Line: transparent reflection along the floor grid
       const floorCutGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(crossXPos, 0.05, -boxDepth / 2),
-        new THREE.Vector3(crossXPos, 0.05, boxDepth / 2),
+        new THREE.Vector3(crossXPos, 0.04, -boxDepth / 2),
+        new THREE.Vector3(crossXPos, 0.04, boxDepth / 2),
       ])
       const floorCutMat = new THREE.LineBasicMaterial({
         color: 0xf43f5e,
-        linewidth: 1.0,
+        linewidth: 1.8,
         transparent: true,
-        opacity: 0.35,
+        opacity: isDark ? 0.45 : 0.40,
         depthTest: true,
       })
       const floorCut = new THREE.Line(floorCutGeo, floorCutMat)
-      floorCut.renderOrder = 16
+      floorCut.renderOrder = 20
+      highlightGroup.add(floorCut)
     }
   }, [
     activeSliceIdx,
@@ -2042,7 +2045,7 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
         <div
           style={
             activeViewMode === "split"
-              ? { height: `${splitTopPercent}%`, minHeight: 220 }
+              ? { height: `${splitTopPercent}%`, minHeight: 250 }
               : undefined
           }
           className={`relative w-full overflow-hidden ${

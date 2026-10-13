@@ -370,109 +370,51 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
 
   return (
     <div className="flex flex-col w-full h-full bg-card border-t border-border/80 select-none overflow-hidden">
-      {/* 1. Header Toolbar: Slice Navigator & Metrics */}
-      <div className="flex items-center justify-between px-3 py-1.5 bg-muted/25 border-b border-border/60 shrink-0 text-xs gap-2">
-        {/* Left: Section Title & Active Slice Info */}
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="flex items-center gap-1 shrink-0">
-            <Layers className="h-3.5 w-3.5 text-sky-400" />
-            <span className="font-semibold text-foreground tracking-tight text-[11px] uppercase">
-              2D Spectral Analysis
-            </span>
-          </div>
-
-          {/* Active Slice Badge with detected Axis */}
-          {slice && (
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span
-                className="px-1.5 py-0.2 rounded font-mono font-bold text-[10.5px] border shrink-0"
-                style={{
-                  color: axisTheme.stroke,
-                  backgroundColor: axisTheme.bg,
-                  borderColor: axisTheme.border,
-                }}
-              >
-                {slice.label}
-              </span>
-              <span className="text-muted-foreground text-[10px] font-sans truncate hidden sm:inline max-w-[120px]">
-                {slice.subLabel || slice.timestamp || ""}
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Right: Peak Readout & Reset */}
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Unified Peak Readout Pill */}
-          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-muted/40 border border-border/50 text-[10.5px] font-mono">
-            <span className="text-muted-foreground text-[10px] font-sans">Peak:</span>
-            <span className="text-foreground font-semibold">
-              {maxAmp.toFixed(3)} {unitSuffix}
-            </span>
-            {dominantFreq > 0 && (
-              <>
-                <span className="text-muted-foreground/40">·</span>
-                <span className="text-amber-500 font-medium" title="1X Dominant frequency">
-                  {dominantFreq.toFixed(1)} Hz
-                </span>
-              </>
-            )}
-          </div>
-
-          {/* Live Cursor Readout */}
-          {hoveredPoint && (
-            <div className="hidden 2xl:flex items-center gap-1 px-2 py-0.5 rounded bg-card border border-sky-500/40 text-[10.5px] font-mono text-foreground shadow-2xs">
-              <span className="text-sky-400 font-semibold">{hoveredPoint.freq.toFixed(1)} Hz</span>
-              <span className="text-muted-foreground/50">·</span>
-              <span>{hoveredPoint.amp.toFixed(3)} {unitSuffix}</span>
-            </div>
-          )}
-
-          {/* Reset Zoom Button */}
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={handleResetZoom}
-            className="h-6 w-6 text-muted-foreground hover:text-foreground hover:bg-muted/40 cursor-pointer"
-            title="Reset Frequency and Amplitude Zoom"
-          >
-            <RotateCcw className="h-3 w-3" />
-          </Button>
-        </div>
-      </div>
-
-      {/* 2. Dual Pane Layout: Left FFT Spectrum + Resizable Divider + Right Cross Section Slice (SciChart-Style) */}
+      {/* Dual Pane Layout: Left FFT Spectrum + Resizable Divider + Right Cross Section Slice */}
       <div
         ref={dualPaneContainerRef}
         className="flex-1 min-h-0 w-full h-full flex flex-row p-1.5 overflow-hidden bg-card/60 gap-0"
       >
-        {/* Left Pane: FFT Spectrum (Selected + Transparent Hovered Checkpoint) */}
+        {/* Left Pane: FFT Spectrum */}
         <div
           style={{ width: `${leftPanePercent}%`, minWidth: 260 }}
-          className="flex flex-col h-full min-h-0 bg-background/50 rounded-md border border-border/60 overflow-hidden relative shadow-2xs shrink-0"
+          className="flex flex-col h-full min-h-0 bg-background/40 rounded-md border border-border/40 overflow-hidden relative shrink-0"
         >
-          <div className="flex items-center justify-between px-2.5 py-1 bg-muted/30 border-b border-border/50 text-[11px] shrink-0">
-            <span className="font-semibold text-foreground flex items-center gap-1.5">
-              <Activity className="h-3.5 w-3.5 text-sky-400" />
-              <span>Spectral Slice (FFT)</span>
-            </span>
-
-            {/* Legend: Selected Checkpoint (White) vs Hovered Checkpoint (Light Blue) */}
-            <div className="flex items-center gap-2.5 text-[10px]">
-              <span className="flex items-center gap-1 font-mono text-foreground font-semibold">
-                <span
-                  className="w-2 h-2 rounded-full inline-block border border-border/80"
-                  style={{ backgroundColor: isDark ? "#ffffff" : "#0f172a" }}
-                />
-                <span>#{slice?.checkpointId ?? "—"}</span>
-              </span>
-
-              {hoveredSlice && slice && hoveredSlice.checkpointId !== slice.checkpointId && (
-                <span className="flex items-center gap-1 font-mono text-sky-400 font-medium">
-                  <span className="w-2 h-2 rounded-full border border-sky-400 bg-sky-400 inline-block shadow-[0_0_4px_rgba(56,189,248,0.6)]" />
-                  <span>Hovered #{hoveredSlice.checkpointId}</span>
-                </span>
+          <div className="flex items-center justify-between px-2.5 py-1 bg-muted/10 border-b border-border/30 text-[11px] shrink-0 gap-2">
+            {/* Title & Active Slice */}
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Activity className="h-3 w-3 text-sky-400/80 shrink-0" />
+              <span className="font-medium text-foreground shrink-0">FFT Spectrum</span>
+              {slice && (
+                <>
+                  <span className="text-muted-foreground/40 font-mono text-[10px]">·</span>
+                  <span className="font-mono text-[10.5px] text-muted-foreground/70">
+                    #{slice.checkpointId}
+                  </span>
+                </>
               )}
+            </div>
+
+            {/* Readout & Reset Zoom */}
+            <div className="flex items-center gap-2 shrink-0 text-[10px]">
+              {hoveredPoint ? (
+                <span className="font-mono text-sky-400 font-medium">
+                  {hoveredPoint.freq.toFixed(1)} Hz · {hoveredPoint.amp.toFixed(3)} {unitSuffix}
+                </span>
+              ) : maxAmp > 0 ? (
+                <span className="font-mono text-muted-foreground/70">
+                  Peak: <span className="text-foreground/90 font-medium">{maxAmp.toFixed(3)} {unitSuffix}</span>
+                </span>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={handleResetZoom}
+                className="text-muted-foreground/50 hover:text-foreground transition-colors p-0.5 rounded cursor-pointer"
+                title="Reset Zoom"
+              >
+                <RotateCcw className="h-2.5 w-2.5" />
+              </button>
             </div>
           </div>
 
@@ -513,24 +455,20 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
           </div>
         </div>
 
-        {/* Right Pane: Cross Section Slice across All Checkpoints (SciChart-Style - Rose Theme) */}
+        {/* Right Pane: Cross Section Slice across All Checkpoints */}
         <div
           style={{ width: `calc(${100 - leftPanePercent}% - 6px)`, minWidth: 260 }}
-          className="flex flex-col h-full min-h-0 bg-background/50 rounded-md border border-border/60 overflow-hidden relative shadow-2xs flex-1"
+          className="flex flex-col h-full min-h-0 bg-background/40 rounded-md border border-border/40 overflow-hidden relative flex-1"
         >
-          <div className="flex items-center justify-between px-2.5 py-1 bg-muted/30 border-b border-border/50 text-[11px] shrink-0">
-            <span className="font-semibold text-foreground flex items-center gap-1.5">
-              <Layers className="h-3.5 w-3.5 text-rose-400" />
-              <span>Cross-Section Profile</span>
-            </span>
+          <div className="flex items-center justify-between px-2.5 py-1 bg-muted/10 border-b border-border/30 text-[11px] shrink-0 gap-2">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Layers className="h-3 w-3 text-rose-400/80" />
+              <span className="font-medium text-foreground">Cross-Section Profile</span>
+            </div>
 
-            <div className="flex items-center gap-2 text-[10px]">
-              <span className="font-mono font-bold text-rose-400 bg-rose-500/10 px-1.5 py-0.2 rounded border border-rose-500/25">
-                f = {targetCrossFreq.toFixed(1)} Hz
-              </span>
-              <span className="text-muted-foreground/60 hidden sm:inline">
-                Click timeline to jump slice
-              </span>
+            <div className="flex items-center gap-1.5 text-[10px] shrink-0 font-mono text-muted-foreground/70">
+              <span>at</span>
+              <span className="text-foreground/90 font-medium">{targetCrossFreq.toFixed(1)} Hz</span>
             </div>
           </div>
 
