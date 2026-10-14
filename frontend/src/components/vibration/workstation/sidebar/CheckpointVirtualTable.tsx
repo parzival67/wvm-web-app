@@ -220,29 +220,33 @@ export const CheckpointVirtualTable: React.FC<CheckpointVirtualTableProps> = ({
         <div className="grid grid-cols-[20px_68px_52px_1fr_38px_18px] items-center pl-1.5 pr-1.5 py-1 bg-muted/20 border-b border-border/60 text-[9px] font-semibold font-sans uppercase tracking-wider text-muted-foreground select-none shrink-0">
           <div className="flex items-center justify-center">
             {isDeleteMode ? (
-              <input
-                type="checkbox"
-                aria-label="Select all visible captures"
-                checked={
+              (() => {
+                const isAll =
                   filteredCheckpoints.length > 0 &&
                   filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
-                }
-                ref={(el) => {
-                  if (el) {
-                    const some =
-                      filteredCheckpoints.some((cp) => selectedDeleteIds.has(cp.id)) &&
-                      !filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
-                    el.indeterminate = some
-                  }
-                }}
-                onChange={onToggleSelectAll}
-                className="h-3 w-3 rounded border-border accent-rose-600 cursor-pointer"
-                title={
-                  filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
-                    ? "Deselect all visible"
-                    : "Select all visible"
-                }
-              />
+                const isSome =
+                  !isAll && filteredCheckpoints.some((cp) => selectedDeleteIds.has(cp.id))
+                return (
+                  <button
+                    type="button"
+                    onClick={onToggleSelectAll}
+                    className={`flex h-3 w-3 items-center justify-center rounded-full transition-all cursor-pointer ${
+                      isAll
+                        ? "border-2 border-rose-600 bg-rose-500/30 text-rose-600"
+                        : isSome
+                        ? "border-2 border-rose-500/70 bg-rose-500/20 text-rose-500"
+                        : "border border-border/80 hover:border-rose-500 hover:bg-rose-500/10 opacity-40 hover:opacity-100"
+                    }`}
+                    title={
+                      isAll ? "Deselect all visible" : "Select all visible"
+                    }
+                    aria-label="Toggle select all for deletion"
+                  >
+                    {isAll && <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />}
+                    {isSome && <span className="h-1 w-1 rounded-full bg-rose-500" />}
+                  </button>
+                )
+              })()
             ) : (
               <div className="w-3" />
             )}
@@ -299,56 +303,64 @@ export const CheckpointVirtualTable: React.FC<CheckpointVirtualTableProps> = ({
         <div className="grid grid-cols-[20px_68px_52px_38px_48px_1fr_18px] items-center pl-1.5 pr-1.5 py-1 bg-muted/20 border-b border-border/60 text-[9px] font-semibold font-sans uppercase tracking-wider text-muted-foreground select-none shrink-0">
           <div className="flex items-center justify-center">
             {isDeleteMode ? (
-              <input
-                type="checkbox"
-                aria-label="Select all visible captures"
-                checked={
+              (() => {
+                const isAll =
                   filteredCheckpoints.length > 0 &&
                   filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
-                }
-                ref={(el) => {
-                  if (el) {
-                    const some =
-                      filteredCheckpoints.some((cp) => selectedDeleteIds.has(cp.id)) &&
-                      !filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
-                    el.indeterminate = some
-                  }
-                }}
-                onChange={onToggleSelectAll}
-                className="h-3 w-3 rounded border-border accent-rose-600 cursor-pointer"
-                title={
-                  filteredCheckpoints.every((cp) => selectedDeleteIds.has(cp.id))
-                    ? "Deselect all visible"
-                    : "Select all visible"
-                }
-              />
+                const isSome =
+                  !isAll && filteredCheckpoints.some((cp) => selectedDeleteIds.has(cp.id))
+                return (
+                  <button
+                    type="button"
+                    onClick={onToggleSelectAll}
+                    className={`flex h-3 w-3 items-center justify-center rounded-full transition-all cursor-pointer ${
+                      isAll
+                        ? "border-2 border-rose-600 bg-rose-500/30 text-rose-600"
+                        : isSome
+                        ? "border-2 border-rose-500/70 bg-rose-500/20 text-rose-500"
+                        : "border border-border/80 hover:border-rose-500 hover:bg-rose-500/10 opacity-40 hover:opacity-100"
+                    }`}
+                    title={
+                      isAll ? "Deselect all visible" : "Select all visible"
+                    }
+                    aria-label="Toggle select all for deletion"
+                  >
+                    {isAll && <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />}
+                    {isSome && <span className="h-1 w-1 rounded-full bg-rose-500" />}
+                  </button>
+                )
+              })()
             ) : workstationMode === "waterfall" ? (
-              <input
-                type="checkbox"
-                aria-label="Select all visible captures for waterfall"
-                checked={
-                  filteredCheckpoints.length > 0 &&
-                  filteredCheckpoints.every((cp) => selectedWaterfallIds.has(cp.id))
-                }
-                ref={(el) => {
-                  if (el) {
-                    const some =
-                      filteredCheckpoints.some((cp) => selectedWaterfallIds.has(cp.id)) &&
-                      !filteredCheckpoints.every((cp) => selectedWaterfallIds.has(cp.id))
-                    el.indeterminate = some
-                  }
-                }}
-                onChange={() => {
-                  const all = filteredCheckpoints.every((cp) => selectedWaterfallIds.has(cp.id))
-                  onSelectAllWaterfall(!all)
-                }}
-                className="h-3 w-3 rounded border-border accent-sky-500 cursor-pointer"
-                title={
-                  filteredCheckpoints.every((cp) => selectedWaterfallIds.has(cp.id))
-                    ? "Deselect all visible from 3D Waterfall"
-                    : "Select all visible for 3D Waterfall"
-                }
-              />
+              (() => {
+                const candidates = filteredCheckpoints.filter((cp) => cp.has_waveform !== false)
+                const isAll =
+                  candidates.length > 0 &&
+                  candidates.every((cp) => selectedWaterfallIds.has(cp.id))
+                const isSome =
+                  !isAll && candidates.some((cp) => selectedWaterfallIds.has(cp.id))
+                return (
+                  <button
+                    type="button"
+                    onClick={() => onSelectAllWaterfall(!isAll)}
+                    className={`flex h-3 w-3 items-center justify-center rounded-full transition-all cursor-pointer ${
+                      isAll
+                        ? "border-2 border-sky-600 bg-sky-500/30 text-sky-600"
+                        : isSome
+                        ? "border-2 border-sky-500/70 bg-sky-500/20 text-sky-500"
+                        : "border border-border/80 hover:border-sky-500 hover:bg-sky-500/10 opacity-40 hover:opacity-100"
+                    }`}
+                    title={
+                      isAll
+                        ? "Deselect all visible from 3D Waterfall"
+                        : "Select all visible for 3D Waterfall"
+                    }
+                    aria-label="Toggle select all for 3D waterfall"
+                  >
+                    {isAll && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
+                    {isSome && <span className="h-1 w-1 rounded-full bg-sky-500" />}
+                  </button>
+                )
+              })()
             ) : (
               <div className="w-3" />
             )}
@@ -515,31 +527,65 @@ export const CheckpointVirtualTable: React.FC<CheckpointVirtualTableProps> = ({
                         onClick={(e) => e.stopPropagation()}
                       >
                         {isDeleteMode ? (
-                          <input
-                            type="checkbox"
-                            aria-label={`Select capture ${cp.id}`}
-                            checked={selectedDeleteIds.has(cp.id)}
-                            onChange={(e) => {
-                              onToggleRowSelect(cp.id, (e.nativeEvent as MouseEvent).shiftKey)
-                            }}
-                            className="h-3.5 w-3.5 rounded border-border accent-rose-600 cursor-pointer"
-                            title="Select for deletion (Shift+Click to select range)"
-                          />
+                          (() => {
+                            const isSelectedDel = selectedDeleteIds.has(cp.id)
+                            return (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  onToggleRowSelect(cp.id, e.shiftKey)
+                                }}
+                                className={`flex h-3 w-3 items-center justify-center rounded-full transition-all cursor-pointer ${
+                                  isSelectedDel
+                                    ? "border-2 border-rose-600 bg-rose-500/30 text-rose-600"
+                                    : "border border-border/80 group-hover:border-rose-500 group-hover:bg-rose-500/10 opacity-40 group-hover:opacity-100"
+                                }`}
+                                title="Select for deletion (Shift+Click to select range)"
+                                aria-label={`Select capture ${cp.id} for deletion`}
+                              >
+                                {isSelectedDel && <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />}
+                              </button>
+                            )
+                          })()
                         ) : workstationMode === "waterfall" ? (
-                          <input
-                            type="checkbox"
-                            aria-label={`Select capture ${cp.id} for 3D waterfall`}
-                            checked={selectedWaterfallIds.has(cp.id)}
-                            onChange={() => {
-                              onToggleWaterfallId(cp.id)
-                            }}
-                            className="h-3.5 w-3.5 rounded border-border accent-sky-500 cursor-pointer"
-                            title={
-                              selectedWaterfallIds.has(cp.id)
-                                ? "Included in 3D Waterfall"
-                                : "Click to include in 3D Waterfall"
+                          (() => {
+                            const hasWaveform = cp.has_waveform !== false
+                            if (!hasWaveform) {
+                              return (
+                                <button
+                                  type="button"
+                                  disabled
+                                  className="flex h-3 w-3 items-center justify-center rounded-full border border-border/40 opacity-20 cursor-not-allowed"
+                                  title="No raw waveform burst stored for this capture (summary metrics only)"
+                                  aria-label={`Capture ${cp.id} has no waveform data`}
+                                />
+                              )
                             }
-                          />
+                            const isIncluded = selectedWaterfallIds.has(cp.id)
+                            return (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  onToggleWaterfallId(cp.id)
+                                }}
+                                className={`flex h-3 w-3 items-center justify-center rounded-full transition-all cursor-pointer ${
+                                  isIncluded
+                                    ? "border-2 border-sky-600 bg-sky-500/30 text-sky-600"
+                                    : "border border-border/80 group-hover:border-sky-500 group-hover:bg-sky-500/10 opacity-40 group-hover:opacity-100"
+                                }`}
+                                title={
+                                  isIncluded
+                                    ? "Included in 3D Waterfall (Click to deselect)"
+                                    : "Click to include in 3D Waterfall"
+                                }
+                                aria-label={`Capture ${cp.id} ${isIncluded ? "included in" : "excluded from"} waterfall`}
+                              >
+                                {isIncluded && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
+                              </button>
+                            )
+                          })()
                         ) : isSelected ? (
                           <span
                             className="flex h-3 w-3 items-center justify-center rounded-full border-2 border-sky-600 bg-sky-500/30 text-sky-600"
@@ -638,31 +684,65 @@ export const CheckpointVirtualTable: React.FC<CheckpointVirtualTableProps> = ({
                         onClick={(e) => e.stopPropagation()}
                       >
                         {isDeleteMode ? (
-                          <input
-                            type="checkbox"
-                            aria-label={`Select capture ${cp.id}`}
-                            checked={selectedDeleteIds.has(cp.id)}
-                            onChange={(e) => {
-                              onToggleRowSelect(cp.id, (e.nativeEvent as MouseEvent).shiftKey)
-                            }}
-                            className="h-3.5 w-3.5 rounded border-border accent-rose-600 cursor-pointer"
-                            title="Select for deletion (Shift+Click to select range)"
-                          />
+                          (() => {
+                            const isSelectedDel = selectedDeleteIds.has(cp.id)
+                            return (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  onToggleRowSelect(cp.id, e.shiftKey)
+                                }}
+                                className={`flex h-3 w-3 items-center justify-center rounded-full transition-all cursor-pointer ${
+                                  isSelectedDel
+                                    ? "border-2 border-rose-600 bg-rose-500/30 text-rose-600"
+                                    : "border border-border/80 group-hover:border-rose-500 group-hover:bg-rose-500/10 opacity-40 group-hover:opacity-100"
+                                }`}
+                                title="Select for deletion (Shift+Click to select range)"
+                                aria-label={`Select capture ${cp.id} for deletion`}
+                              >
+                                {isSelectedDel && <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />}
+                              </button>
+                            )
+                          })()
                         ) : workstationMode === "waterfall" ? (
-                          <input
-                            type="checkbox"
-                            aria-label={`Select capture ${cp.id} for 3D waterfall`}
-                            checked={selectedWaterfallIds.has(cp.id)}
-                            onChange={() => {
-                              onToggleWaterfallId(cp.id)
-                            }}
-                            className="h-3.5 w-3.5 rounded border-border accent-sky-500 cursor-pointer"
-                            title={
-                              selectedWaterfallIds.has(cp.id)
-                                ? "Included in 3D Waterfall"
-                                : "Click to include in 3D Waterfall"
+                          (() => {
+                            const hasWaveform = cp.has_waveform !== false
+                            if (!hasWaveform) {
+                              return (
+                                <button
+                                  type="button"
+                                  disabled
+                                  className="flex h-3 w-3 items-center justify-center rounded-full border border-border/40 opacity-20 cursor-not-allowed"
+                                  title="No raw waveform burst stored for this capture (summary metrics only)"
+                                  aria-label={`Capture ${cp.id} has no waveform data`}
+                                />
+                              )
                             }
-                          />
+                            const isIncluded = selectedWaterfallIds.has(cp.id)
+                            return (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  onToggleWaterfallId(cp.id)
+                                }}
+                                className={`flex h-3 w-3 items-center justify-center rounded-full transition-all cursor-pointer ${
+                                  isIncluded
+                                    ? "border-2 border-sky-600 bg-sky-500/30 text-sky-600"
+                                    : "border border-border/80 group-hover:border-sky-500 group-hover:bg-sky-500/10 opacity-40 group-hover:opacity-100"
+                                }`}
+                                title={
+                                  isIncluded
+                                    ? "Included in 3D Waterfall (Click to deselect)"
+                                    : "Click to include in 3D Waterfall"
+                                }
+                                aria-label={`Capture ${cp.id} ${isIncluded ? "included in" : "excluded from"} waterfall`}
+                              >
+                                {isIncluded && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
+                              </button>
+                            )
+                          })()
                         ) : isSelected ? (
                           <span
                             className="flex h-3 w-3 items-center justify-center rounded-full border-2 border-sky-600 bg-sky-500/30 text-sky-600"

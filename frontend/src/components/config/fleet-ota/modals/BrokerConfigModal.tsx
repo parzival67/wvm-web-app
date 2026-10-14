@@ -124,10 +124,34 @@ export const BrokerConfigModal: React.FC<BrokerConfigModalProps> = ({
             </div>
           )}
 
+          {/* Active Edge Gateways (Option 1 LAN Bridging) */}
+          <div className="space-y-1 pt-0.5">
+            <span className="text-[10px] font-medium text-muted-foreground uppercase font-mono tracking-wider block">
+              Active Edge Gateways (Option 1 Topology)
+            </span>
+            <div className="grid grid-cols-2 gap-2 text-[10.5px]">
+              <div className="p-2 rounded-md bg-muted/30 border border-border/60">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-foreground">Aggregator 1 (cmf-25)</span>
+                  <span className="text-emerald-500 font-mono text-[10px]">Online</span>
+                </div>
+                <p className="font-mono text-muted-foreground mt-0.5 text-[10px]">172.18.101.64:1883</p>
+              </div>
+              <div className="p-2 rounded-md bg-muted/30 border border-border/60">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-foreground">Aggregator 2 (cmf-24)</span>
+                  <span className="text-purple-400 font-mono text-[10px]">Bridged</span>
+                </div>
+                <p className="font-mono text-muted-foreground mt-0.5 text-[10px]">172.18.100.206:1883</p>
+              </div>
+            </div>
+          </div>
+
           <div className="p-2.5 rounded-lg bg-muted/20 border border-border/60 text-[10.5px] text-muted-foreground leading-relaxed">
             Re-connecting to the broker will automatically re-subscribe all fleet nodes,
             current state monitors, and vibration streaming channels.
           </div>
+
 
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/60">
             <Button

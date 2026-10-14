@@ -4,8 +4,11 @@ import {
   Activity,
   Layers,
   GripVertical,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react"
 import { WaterfallSlice, ColormapTheme } from "./Waterfall3DPlot"
+import { Slider } from "@/components/ui/slider"
 import { Button } from "@/components/ui/button"
 import { FftSpectrumChart, SpectrumSeriesItem } from "./FftSpectrumChart"
 import { CrossSectionSliceChart } from "./CrossSectionSliceChart"
@@ -94,6 +97,11 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
   onChangeCrossSectionFreq,
 }) => {
   const [hoveredPoint, setHoveredPoint] = useState<{ freq: number; amp: number } | null>(null)
+  const [hoveredCrossPoint, setHoveredCrossPoint] = useState<{
+    index: number
+    checkpointId: number | string
+    amplitude: number
+  } | null>(null)
   const [resetKey, setResetKey] = useState<number>(0)
 
   // Resizable Divider State between Left FFT & Right Cross-Section Profile
@@ -281,16 +289,13 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
     return amps
   }, [hoveredSlice, slice, fMin, fMax, hpCutoffFreq, ampScale, unitSuffix])
 
-  // Target frequency for orthogonal cross-section (defaults to dominant peak or 50Hz)
+  // Target frequency for orthogonal cross-section (defaults to 0 Hz)
   const targetCrossFreq = useMemo(() => {
     if (crossSectionFreq != null && crossSectionFreq >= fMin && crossSectionFreq <= fMax) {
       return crossSectionFreq
     }
-    if (dominantFreq > 0 && dominantFreq >= fMin && dominantFreq <= fMax) {
-      return dominantFreq
-    }
-    return Math.min(fMax, Math.max(fMin, 50))
-  }, [crossSectionFreq, dominantFreq, fMin, fMax])
+    return Math.min(fMax, Math.max(fMin, 0))
+  }, [crossSectionFreq, fMin, fMax])
 
   // Compute Cross-Section Slice data points across all slices at targetCrossFreq (SciChart right chart)
   const crossSectionData = useMemo(() => {
@@ -325,6 +330,10 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
         amp = 0
       }
 
+      if (ampScale === "sqrt" && amp > 0) {
+        amp = Math.sqrt(amp)
+      }
+
       return {
         index: idx,
         checkpointId: s.checkpointId,
@@ -332,7 +341,20 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
         amplitude: amp,
       }
     })
-  }, [allSlices, targetCrossFreq, hpCutoffFreq])
+  }, [allSlices, targetCrossFreq, hpCutoffFreq, ampScale])
+
+  // Selected checkpoint point on cross-section profile at targetCrossFreq
+  const selectedCrossPoint = useMemo(() => {
+    if (!crossSectionData || crossSectionData.length === 0) return null
+    if (currentIndex >= 0 && currentIndex < crossSectionData.length) {
+      return crossSectionData[currentIndex]
+    }
+    return crossSectionData[0] || null
+  }, [crossSectionData, currentIndex])
+
+  const selectedPointAmp = selectedCrossPoint?.amplitude ?? 0
+  const activeCrossPoint = hoveredCrossPoint || selectedCrossPoint
+  const activeCrossAmp = activeCrossPoint?.amplitude ?? selectedPointAmp
 
   // Prepare FFT spectrum series: active slice in WHITE + hovered slice in LIGHT BLUE
   const fftSeries = useMemo(() => {
@@ -368,6 +390,8 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
     setResetKey((prev) => prev + 1)
   }
 
+  const totalSlices = allSlices?.length || 0
+
   return (
     <div className="flex flex-col w-full h-full bg-card border-t border-border/80 select-none overflow-hidden">
       {/* Dual Pane Layout: Left FFT Spectrum + Resizable Divider + Right Cross Section Slice */}
@@ -381,17 +405,62 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
           className="flex flex-col h-full min-h-0 bg-background/40 rounded-md border border-border/40 overflow-hidden relative shrink-0"
         >
           <div className="flex items-center justify-between px-2.5 py-1 bg-muted/10 border-b border-border/30 text-[11px] shrink-0 gap-2">
-            {/* Title & Active Slice */}
-            <div className="flex items-center gap-1.5 min-w-0">
-              <Activity className="h-3 w-3 text-sky-400/80 shrink-0" />
-              <span className="font-medium text-foreground shrink-0">FFT Spectrum</span>
-              {slice && (
-                <>
-                  <span className="text-muted-foreground/40 font-mono text-[10px]">·</span>
-                  <span className="font-mono text-[10.5px] text-muted-foreground/70">
-                    #{slice.checkpointId}
-                  </span>
-                </>
+            {/* Title & Spectral Slice Minimal Controls */}
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Activity className="h-3 w-3 text-sky-400/80 shrink-0" />
+                <span className="font-medium text-foreground shrink-0">FFT Spectrum</span>
+              </div>
+
+              {totalSlices > 0 && onSelectIndex && (
+                <div className="flex items-center gap-1.5">
+                  <div className="flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => onSelectIndex(Math.max(0, currentIndex - 1))}
+                      disabled={currentIndex <= 0}
+                      className="w-4 h-4 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                      title="Previous slice"
+                    >
+                      <ChevronLeft className="h-3 w-3" />
+                    </button>
+                    <span className="font-mono text-[10px] text-muted-foreground px-0.5 min-w-[26px] text-center">
+                      <strong className="text-foreground font-semibold">{currentIndex + 1}</strong>
+                      <span className="opacity-40">/{totalSlices}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onSelectIndex(Math.min(totalSlices - 1, currentIndex + 1))}
+                      disabled={currentIndex >= totalSlices - 1}
+                      className="w-4 h-4 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                      title="Next slice"
+                    >
+                      <ChevronRight className="h-3 w-3" />
+                    </button>
+                  </div>
+
+                  {totalSlices > 1 && (
+                    <div className="w-16 sm:w-20 md:w-24 flex items-center">
+                      <Slider
+                        value={[currentIndex]}
+                        min={0}
+                        max={totalSlices - 1}
+                        step={1}
+                        onValueChange={(vals) => onSelectIndex(vals[0] ?? 0)}
+                        className="py-0 cursor-pointer"
+                        trackClassName="h-1 bg-muted/70 dark:bg-neutral-800 border-none"
+                        rangeClassName="bg-sky-500"
+                        thumbClassName="h-2 w-2 border border-sky-500 bg-white ring-0 hover:scale-125 transition-transform"
+                      />
+                    </div>
+                  )}
+
+                  {slice && (
+                    <span className="font-mono font-medium text-sky-500 dark:text-sky-400 text-[10px] hidden sm:inline">
+                      #{slice.checkpointId}
+                    </span>
+                  )}
+                </div>
               )}
             </div>
 
@@ -402,7 +471,7 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
                   {hoveredPoint.freq.toFixed(1)} Hz · {hoveredPoint.amp.toFixed(3)} {unitSuffix}
                 </span>
               ) : maxAmp > 0 ? (
-                <span className="font-mono text-muted-foreground/70">
+                <span className="font-mono text-muted-foreground/70 hidden sm:inline">
                   Peak: <span className="text-foreground/90 font-medium">{maxAmp.toFixed(3)} {unitSuffix}</span>
                 </span>
               ) : null}
@@ -461,15 +530,45 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
           className="flex flex-col h-full min-h-0 bg-background/40 rounded-md border border-border/40 overflow-hidden relative flex-1"
         >
           <div className="flex items-center justify-between px-2.5 py-1 bg-muted/10 border-b border-border/30 text-[11px] shrink-0 gap-2">
-            <div className="flex items-center gap-1.5 shrink-0">
-              <Layers className="h-3 w-3 text-rose-400/80" />
-              <span className="font-medium text-foreground">Cross-Section Profile</span>
+            <div className="flex items-center gap-1.5 shrink-0 min-w-0">
+              <Layers className="h-3 w-3 text-rose-400/80 shrink-0" />
+              <span className="font-medium text-foreground truncate">Cross-Section Profile</span>
             </div>
 
-            <div className="flex items-center gap-1.5 text-[10px] shrink-0 font-mono text-muted-foreground/70">
-              <span>at</span>
-              <span className="text-foreground/90 font-medium">{targetCrossFreq.toFixed(1)} Hz</span>
-            </div>
+            {onChangeCrossSectionFreq ? (
+              <div className="flex items-center gap-2 shrink-0 text-[10px]">
+                <div className="w-16 sm:w-20 md:w-24 flex items-center">
+                  <Slider
+                    value={[targetCrossFreq]}
+                    min={fMin}
+                    max={fMax}
+                    step={0.5}
+                    onValueChange={(vals) => onChangeCrossSectionFreq(vals[0] ?? fMin)}
+                    className="py-0 cursor-pointer"
+                    trackClassName="h-1 bg-muted/70 dark:bg-neutral-800 border-none"
+                    rangeClassName="bg-rose-500"
+                    thumbClassName="h-2 w-2 border border-rose-500 bg-white ring-0 hover:scale-125 transition-transform"
+                  />
+                </div>
+                <span
+                  className="font-mono font-medium text-rose-500 dark:text-rose-400 text-[10px] text-right whitespace-nowrap shrink-0"
+                  title={
+                    activeCrossPoint
+                      ? `Checkpoint #${activeCrossPoint.checkpointId}: ${activeCrossAmp.toFixed(3)} ${unitSuffix} at ${targetCrossFreq.toFixed(1)} Hz`
+                      : undefined
+                  }
+                >
+                  {targetCrossFreq.toFixed(1)} Hz · {activeCrossAmp.toFixed(3)} {unitSuffix}
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5 text-[10px] shrink-0 font-mono text-muted-foreground/70 whitespace-nowrap">
+                <span>at</span>
+                <span className="text-foreground/90 font-medium">
+                  {targetCrossFreq.toFixed(1)} Hz · {activeCrossAmp.toFixed(3)} {unitSuffix}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex-1 min-h-0 relative w-full h-full overflow-hidden">
@@ -485,11 +584,12 @@ const WaterfallCrossSection2DContent: React.FC<WaterfallCrossSection2DProps> = (
               <CrossSectionSliceChart
                 data={crossSectionData}
                 activeSliceIdx={currentIndex}
-                hoveredSliceIdx={hoveredIndex}
+                hoveredSliceIdx={hoveredCrossPoint?.index ?? hoveredIndex}
                 crossSectionFreq={targetCrossFreq}
                 unitSuffix={unitSuffix}
                 isDark={isDark}
                 onSelectIndex={onSelectIndex}
+                onHoverPoint={setHoveredCrossPoint}
               />
             )}
           </div>

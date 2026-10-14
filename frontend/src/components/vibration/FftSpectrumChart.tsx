@@ -249,7 +249,7 @@ export const FftSpectrumChart: React.FC<FftSpectrumChartProps> = ({
           }
 
           // 4. Cross-Section Frequency Indicator (Minimal Rose Guide)
-          if (st.crossSectionFreq && st.crossSectionFreq > 0) {
+          if (st.crossSectionFreq != null && st.crossSectionFreq >= 0) {
             const xPos = u.valToPos(st.crossSectionFreq, "x", true)
             if (Number.isFinite(xPos) && xPos >= pLeft && xPos <= pLeft + pWidth) {
               ctx.beginPath()

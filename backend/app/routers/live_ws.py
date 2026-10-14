@@ -12,7 +12,12 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 from loguru import logger
 
-from app.config import AGGREGATOR_WS_URL, AGGREGATOR_HTTP_URL
+from app.config import (
+    AGGREGATOR_WS_URL,
+    AGGREGATOR_HTTP_URL,
+    AGGREGATOR_1_WS_URL,
+    AGGREGATOR_2_WS_URL,
+)
 from app.db import SessionLocal
 from app.models.models import MasterTable as MasterTableModel
 from app.services.state_node_manager import get_state_node_manager
@@ -70,25 +75,61 @@ async def websocket_live_stream(
         q_parts.append(f"window={window}")
     if hp_cutoff is not None:
         q_parts.append(f"hp_cutoff={hp_cutoff}")
-    upstream_url = f"{AGGREGATOR_WS_URL}/ws/live/{device_id}?" + "&".join(q_parts)
-    logger.info(f"[WS Live #{master_id}] Client connected. Bridging to Edge Aggregator: {upstream_url}")
+    candidates = []
+    try:
+        db = SessionLocal()
+        from app.models.models import EdgeGateway
+        db_gateways = db.query(EdgeGateway).filter(EdgeGateway.is_enabled == True).all()
+        for gw in db_gateways:
+            candidates.append((f"ws://{gw.host}:{gw.http_port}", gw.name))
+        db.close()
+    except Exception as e:
+        logger.warning(f"[WS Live #{master_id}] Error reading gateways from DB: {e}")
+
+    if not candidates:
+        candidates = [
+            (AGGREGATOR_1_WS_URL, "Data Aggregator 1 (cmf-25)"),
+            (AGGREGATOR_2_WS_URL, "Data Aggregator 2 (cmf-24)"),
+        ]
+
+    unique_candidates = []
+    seen_urls = set()
+    for ws_base, name in candidates:
+        if ws_base not in seen_urls:
+            unique_candidates.append((ws_base, name))
+            seen_urls.add(ws_base)
 
     upstream_ws = None
+    connected_gateway_name = None
     stop_event = asyncio.Event()
 
-    # Inform client that connection to Edge Aggregator is being established
-    await websocket.send_json({
-        "type": "live_status",
-        "status": "connecting_aggregator",
-        "message": f"Connecting to Edge Aggregator at {AGGREGATOR_WS_URL} for device '{device_id}'...",
-        "device_id": device_id,
-        "master_id": master_id
-    })
-
     try:
-        # Establish upstream connection to Raspberry Pi Data Aggregator
-        upstream_ws = await websockets.connect(upstream_url, ping_interval=20, ping_timeout=20)
-        logger.info(f"[WS Live #{master_id}] Successfully connected to upstream Edge Aggregator.")
+        # Establish upstream connection to whichever Edge Aggregator is serving this node
+        for ws_base, name in unique_candidates:
+            upstream_url = f"{ws_base}/ws/live/{device_id}?" + "&".join(q_parts)
+            try:
+                logger.info(f"[WS Live #{master_id}] Probing {name} at {upstream_url}...")
+                await websocket.send_json({
+                    "type": "live_status",
+                    "status": "connecting_aggregator",
+                    "message": f"Connecting to {name} for device '{device_id}'...",
+                    "device_id": device_id,
+                    "master_id": master_id,
+                    "aggregator": name
+                })
+                upstream_ws = await asyncio.wait_for(
+                    websockets.connect(upstream_url, ping_interval=20, ping_timeout=20),
+                    timeout=3.5
+                )
+                connected_gateway_name = name
+                logger.info(f"[WS Live #{master_id}] Successfully connected to {name}.")
+                break
+            except Exception as conn_err:
+                logger.warning(f"[WS Live #{master_id}] Could not connect to {name} ({conn_err}). Trying next aggregator...")
+
+        if not upstream_ws:
+            raise ConnectionError(f"Device '{device_id}' is not currently reachable on Aggregator 1 or Aggregator 2.")
+
 
         # Forward task: Aggregator -> Client
         async def forward_upstream_to_client():

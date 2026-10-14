@@ -98,6 +98,7 @@ export interface Checkpoint {
   trigger_type?: "interval" | "threshold" | "machining" | "manual" | string | null
   trigger_details?: any
   name?: string | null
+  has_waveform?: boolean
 }
 
 export interface BearingDefectResults {
@@ -334,6 +335,17 @@ export interface FleetOtaDevice {
   ota_progress: number
   accel_range_g?: number
   measurement_axis?: string
+  sensitivity_g_lsb?: number
+  calibration_status?: string
+  calibration_offset_g?: number
+  cal_offset_x?: number | null
+  cal_offset_y?: number | null
+  cal_offset_z?: number | null
+  machine_name?: string | null
+  last_calibrated_at?: string | null
+  last_self_test_at?: string | null
+  last_self_test_result?: string | null
+  db_persisted?: boolean
   last_seen?: string | null
   last_seen_sec_ago?: number | null
   last_update?: {
@@ -1322,9 +1334,16 @@ export const api = {
 
   setDeviceConfig: async (
     deviceId: string,
-    config: { accel_range_g?: number; measurement_axis?: string; sample_duration_s?: number }
+    config: {
+      accel_range_g?: number
+      measurement_axis?: string
+      sample_duration_s?: number
+      calibration_offset_g?: number
+      calibration_status?: string
+    }
   ): Promise<any> => {
-    return api.configureDevice(deviceId, config)
+    const res = await apiClient.post(`/devices/${encodeURIComponent(deviceId)}/config`, config)
+    return res.data
   },
 
   getOtaHistory: async (deviceId?: string): Promise<DeviceOtaHistoryItem[]> => {
@@ -1342,6 +1361,117 @@ export const api = {
     const res = await apiClient.post("/devices/broker", req)
     return res.data
   },
+
+  getInfrastructureStatus: async (): Promise<InfrastructureStatusResponse> => {
+    const res = await apiClient.get<InfrastructureStatusResponse>("/infrastructure/status")
+    return res.data
+  },
+
+  getEdgeGateways: async (): Promise<EdgeGatewayRecord[]> => {
+    const res = await apiClient.get<EdgeGatewayRecord[]>("/infrastructure/gateways")
+    return res.data
+  },
+
+  createEdgeGateway: async (data: Partial<EdgeGatewayRecord>): Promise<any> => {
+    const res = await apiClient.post("/infrastructure/gateways", data)
+    return res.data
+  },
+
+  updateEdgeGateway: async (id: string | number, data: Partial<EdgeGatewayRecord>): Promise<any> => {
+    const res = await apiClient.put(`/infrastructure/gateways/${id}`, data)
+    return res.data
+  },
+
+  deleteEdgeGateway: async (id: string | number): Promise<any> => {
+    const res = await apiClient.delete(`/infrastructure/gateways/${id}`)
+    return res.data
+  },
+
+  testEdgeGateway: async (id: string | number): Promise<any> => {
+    const res = await apiClient.post(`/infrastructure/gateways/${id}/test`)
+    return res.data
+  },
+}
+
+export interface EdgeGatewayRecord {
+  id: number
+  gateway_id: string
+  name: string
+  role: "primary" | "secondary" | string
+  host: string
+  http_port: number
+  mqtt_port: number
+  wifi_ap_ip?: string | null
+  location?: string | null
+  is_enabled: boolean
+  http_url?: string
+  ws_url?: string
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface InfrastructureAggregatorItem {
+  id: string
+  name: string
+  role: "primary" | "secondary" | string
+  host: string
+  location?: string
+  wifi_ap_ip: string
+  http_url: string
+  http_online: boolean
+  http_latency_ms: number | null
+  mqtt_port: number
+  mqtt_online: boolean
+  mqtt_latency_ms: number | null
+  bridge_status: "primary_broker" | "active" | "disconnected" | string
+  overall_status: "online" | "degraded" | "offline"
+}
+
+export interface InfrastructureBrokerStatus {
+  host: string
+  primary_host: string
+  primary_port: number
+  backend_client_connected: boolean
+  socket_open: boolean
+  latency_ms: number | null
+  bridge_count: number
+  active_bridges: number
+  bridge_reports: Record<
+    string,
+    {
+      aggregator_id: string
+      status: string
+      online: boolean
+      updated_at: string
+      updated_epoch?: number
+    }
+  >
+  status: "connected" | "disconnected"
+}
+
+export interface InfrastructureDatabaseStatus {
+  host: string
+  database: string
+  status: "healthy" | "offline" | string
+  latency_ms: number | null
+  timescaledb: boolean
+  error?: string | null
+}
+
+export interface InfrastructureStatusResponse {
+  system_status: "healthy" | "degraded" | "critical"
+  timestamp: string
+  summary: {
+    total_aggregators: number
+    online_aggregators: number
+    active_sensor_nodes: number
+    db_healthy: boolean
+    broker_healthy: boolean
+  }
+  database: InfrastructureDatabaseStatus
+  broker: InfrastructureBrokerStatus
+  aggregators: InfrastructureAggregatorItem[]
+  discovered_nodes: any[]
 }
 
 

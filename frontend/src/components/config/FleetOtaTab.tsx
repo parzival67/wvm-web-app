@@ -19,6 +19,7 @@ import {
   Sliders,
   Send,
   AlertCircle,
+  AlertTriangle,
   FileCode,
   Sparkles,
   Layers,
@@ -29,6 +30,7 @@ import {
   Trash2,
   ChevronRight,
   Info,
+  Server,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -54,6 +56,7 @@ import {
   FleetOtaStatusResponse,
   FirmwareBinary,
   DeviceOtaHistoryItem,
+  InfrastructureStatusResponse,
 } from "@/services/api"
 
 interface FleetOtaTabProps {
@@ -61,17 +64,18 @@ interface FleetOtaTabProps {
   onRefreshData?: () => void
 }
 
-import { SENSITIVITY_BY_RANGE, AXIS_OPTIONS } from "./fleet-ota/types"
 import { DeviceHardwareModal } from "./fleet-ota/modals/DeviceHardwareModal"
 import { BatchHardwareModal } from "./fleet-ota/modals/BatchHardwareModal"
 import { FirmwareBinariesModal } from "./fleet-ota/modals/FirmwareBinariesModal"
 import { OtaConfirmModal } from "./fleet-ota/modals/OtaConfirmModal"
 import { OtaHistoryModal } from "./fleet-ota/modals/OtaHistoryModal"
 import { BrokerConfigModal } from "./fleet-ota/modals/BrokerConfigModal"
+import { GatewayManagerModal } from "./fleet-ota/modals/GatewayManagerModal"
 
 
 export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRefreshData }) => {
   const [fleetStatus, setFleetStatus] = useState<FleetOtaStatusResponse | null>(null)
+  const [infraStatus, setInfraStatus] = useState<InfrastructureStatusResponse | null>(null)
   const [firmwares, setFirmwares] = useState<FirmwareBinary[]>([])
   const [history, setHistory] = useState<DeviceOtaHistoryItem[]>([])
   const [loading, setLoading] = useState<boolean>(true)
@@ -88,6 +92,8 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
   const [showHwSettingsModal, setShowHwSettingsModal] = useState<boolean>(false)
   const [activeHwDevice, setActiveHwDevice] = useState<FleetOtaDevice | null>(null)
   const [showBrokerModal, setShowBrokerModal] = useState<boolean>(false)
+  const [showGatewayModal, setShowGatewayModal] = useState<boolean>(false)
+  const [gatewayModalTab, setGatewayModalTab] = useState<"gateways" | "broker">("gateways")
 
   // Hardware Settings Modal Form State
   const [hwModalTab, setHwModalTab] = useState<"config" | "diagnostics" | "console">("config")
@@ -133,16 +139,32 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
   const [calibratingBatch, setCalibratingBatch] = useState<boolean>(false)
   const [testingBatch, setTestingBatch] = useState<boolean>(false)
 
+  // Auto-dismiss feedback popup after 3 seconds
+  useEffect(() => {
+    if (!feedback) return
+    const timer = setTimeout(() => {
+      setFeedback(null)
+    }, 3000)
+    return () => clearTimeout(timer)
+  }, [feedback])
+
   // Fetch status & firmware
   const fetchStatus = useCallback(async (quiet = false) => {
     if (!quiet) setRefreshing(true)
     try {
-      const [statusData, firmwareData] = await Promise.all([
+      const [statusData, firmwareData, infraData] = await Promise.all([
         api.getFleetOtaStatus(),
         api.getFirmwareBinaries(),
+        api.getInfrastructureStatus().catch(() => null),
       ])
       setFleetStatus(statusData)
+      setActiveHwDevice((prev) => {
+        if (!prev) return null
+        const updated = statusData?.fleet?.find((d) => d.device_id === prev.device_id)
+        return updated || prev
+      })
       setFirmwares(firmwareData)
+      if (infraData) setInfraStatus(infraData)
     } catch (err: any) {
       console.error("Failed to fetch fleet status:", err)
     } finally {
@@ -221,7 +243,7 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
       })
       setFeedback({
         type: "success",
-        msg: `Hardware updated for ${deviceId}: ${devAxis}-Axis, ±${devRange}g (${SENSITIVITY_BY_RANGE[devRange]?.label || ""}).`,
+        msg: `Hardware updated for ${deviceId}: ${devAxis}-Axis, ±${devRange}g.`,
       })
       fetchStatus(true)
       setShowHwSettingsModal(false)
@@ -652,30 +674,94 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
     <div className="space-y-2.5 font-sans">
       {/* Sleek Minimal Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 px-3 py-2 rounded-lg border border-border/70 bg-card/50 backdrop-blur-xs text-xs shadow-2xs">
-        {/* Left: Telemetry Capsules */}
+        {/* Left: Telemetry & Config Capsules */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* Edge Gateways Capsule */}
+          {(() => {
+            const aggs = infraStatus?.aggregators || []
+            const onlineGws = infraStatus?.summary?.online_aggregators ?? aggs.filter((g) => g.overall_status === "online" || g.http_online).length
+            const totalGws = infraStatus?.summary?.total_aggregators ?? (aggs.length > 0 ? aggs.length : 2)
+            const hasError = totalGws > 0 && onlineGws === 0
+            const hasWarning = totalGws > 0 && onlineGws < totalGws
+
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  setGatewayModalTab("gateways")
+                  setShowGatewayModal(true)
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-all cursor-pointer group shadow-2xs ${
+                  hasError
+                    ? "border-rose-500/40 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"
+                    : hasWarning
+                    ? "border-amber-500/40 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20"
+                    : "border-border/60 bg-background/60 hover:bg-muted/60 hover:border-border text-foreground"
+                }`}
+                title="Configure Edge Gateways & Mesh Topology"
+              >
+                {hasError ? (
+                  <AlertCircle className="h-3 w-3 text-rose-500 animate-pulse" />
+                ) : hasWarning ? (
+                  <AlertTriangle className="h-3 w-3 text-amber-400 animate-pulse" />
+                ) : (
+                  <Server className="h-3 w-3 text-sky-400" />
+                )}
+                <span className="font-mono text-[11px] text-muted-foreground group-hover:text-foreground">
+                  Gateways:
+                </span>
+                <span className="font-mono font-semibold text-foreground text-[11px]">
+                  {onlineGws}
+                </span>
+                <span className="text-muted-foreground">/</span>
+                <span className="font-mono text-muted-foreground text-[11px]">
+                  {totalGws}
+                </span>
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ml-0.5 ${
+                    hasError
+                      ? "bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.9)] animate-ping"
+                      : hasWarning
+                      ? "bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)] animate-pulse"
+                      : "bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.7)]"
+                  }`}
+                />
+              </button>
+            )
+          })()}
+
           {/* MQTT Broker Capsule */}
-          <button
-            type="button"
-            onClick={handleOpenBrokerModal}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border/60 bg-background/60 hover:bg-muted/60 hover:border-border transition-all text-foreground cursor-pointer group shadow-2xs"
-            title="Configure MQTT Broker address and credentials"
-          >
-            <span
-              className={`h-2 w-2 rounded-full shrink-0 transition-all ${
-                fleetStatus?.mqtt_connected
-                  ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]"
-                  : "bg-rose-500"
-              }`}
-            />
-            <span className="font-mono text-[11px] text-muted-foreground group-hover:text-foreground">
-              Broker:
-            </span>
-            <span className="font-mono font-semibold text-foreground text-[11px]">
-              {fleetStatus?.broker || "172.18.101.64"}:{fleetStatus?.broker_port || 1883}
-            </span>
-            <Settings className="h-3 w-3 text-muted-foreground group-hover:text-primary transition-colors ml-0.5" />
-          </button>
+          {(() => {
+            const isBrokerConnected = fleetStatus?.mqtt_connected || infraStatus?.broker?.status === "connected"
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  setGatewayModalTab("broker")
+                  setShowGatewayModal(true)
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-all cursor-pointer group shadow-2xs ${
+                  !isBrokerConnected
+                    ? "border-rose-500/40 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"
+                    : "border-border/60 bg-background/60 hover:bg-muted/60 hover:border-border text-foreground"
+                }`}
+                title="Configure MQTT Broker address and credentials"
+              >
+                {!isBrokerConnected ? (
+                  <AlertCircle className="h-3 w-3 text-rose-500 animate-pulse" />
+                ) : (
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)] shrink-0" />
+                )}
+                <span className="font-mono text-[11px] text-muted-foreground group-hover:text-foreground">
+                  Broker:
+                </span>
+                <span className="font-mono font-semibold text-foreground text-[11px]">
+                  {fleetStatus?.broker || infraStatus?.broker?.host || "172.18.101.64"}:{fleetStatus?.broker_port || 1883}
+                </span>
+                <Settings className="h-3 w-3 text-muted-foreground group-hover:text-primary transition-colors ml-0.5" />
+              </button>
+            )
+          })()}
 
           {/* Online Fleet Metric Capsule */}
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border/60 bg-background/60 text-[11px] shadow-2xs">
@@ -706,6 +792,20 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
 
         {/* Right: Quick Controls */}
         <div className="flex items-center gap-1.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setGatewayModalTab("gateways")
+              setShowGatewayModal(true)
+            }}
+            className="h-7 px-2.5 text-xs font-medium gap-1 rounded-md border-border/70 bg-background/60 hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer shadow-2xs transition-all"
+            title="Configure edge aggregators, gateways, and broker"
+          >
+            <Settings className="h-3 w-3 text-sky-400" />
+            <span>Configure Gateways &amp; Broker</span>
+          </Button>
+
           <Button
             variant="outline"
             size="sm"
@@ -742,34 +842,37 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
         </div>
       </div>
 
-      {/* Discrete Notification Bar */}
+      {/* Top Floating Toast Notification (Auto-dismisses after 3s) */}
       {feedback && (
-        <div
-          className={`flex items-center justify-between px-3 py-1.5 rounded-md text-xs border transition-all ${
-            feedback.type === "success"
-              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
-              : feedback.type === "error"
-                ? "bg-rose-500/10 border-rose-500/30 text-rose-400"
-                : "bg-sky-500/10 border-sky-500/30 text-sky-400"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {feedback.type === "success" ? (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-            ) : feedback.type === "error" ? (
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            ) : (
-              <Info className="h-3.5 w-3.5 shrink-0" />
-            )}
-            <span className="font-medium">{feedback.msg}</span>
-          </div>
-          <button
-            onClick={() => setFeedback(null)}
-            className="text-muted-foreground hover:text-foreground ml-3 cursor-pointer p-0.5"
-            title="Dismiss"
+        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[100] max-w-lg w-full px-4 animate-in fade-in slide-in-from-top-3 duration-200 pointer-events-auto">
+          <div
+            className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-xs font-sans shadow-2xl border backdrop-blur-md ${
+              feedback.type === "success"
+                ? "bg-card/95 text-emerald-500 dark:text-emerald-400 border-emerald-500/30 shadow-[0_8px_30px_rgba(16,185,129,0.18)]"
+                : feedback.type === "error"
+                  ? "bg-card/95 text-rose-500 dark:text-rose-400 border-rose-500/30 shadow-[0_8px_30px_rgba(244,63,94,0.18)]"
+                  : "bg-card/95 text-sky-500 dark:text-sky-400 border-sky-500/30 shadow-[0_8px_30px_rgba(56,189,248,0.18)]"
+            }`}
           >
-            <X className="h-3 w-3" />
-          </button>
+            <div className="flex items-center gap-2.5 truncate">
+              {feedback.type === "success" ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+              ) : feedback.type === "error" ? (
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
+              ) : (
+                <Info className="h-4 w-4 shrink-0 text-sky-500" />
+              )}
+              <span className="font-medium text-foreground text-xs truncate">{feedback.msg}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              className="text-muted-foreground hover:text-foreground p-0.5 rounded cursor-pointer shrink-0 transition-colors"
+              title="Dismiss"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -889,8 +992,8 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
                       <button
                         type="button"
                         onClick={() => handleOpenHwSettings(device, "config")}
-                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-border/60 bg-muted/30 hover:bg-primary/10 hover:border-primary/40 text-foreground font-mono text-[11px] cursor-pointer transition-all group shadow-2xs"
-                        title="Click to configure hardware parameters, calibration and direct commands"
+                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-border/60 bg-muted/30 hover:bg-primary/10 hover:border-primary/40 text-foreground font-mono text-[11px] cursor-pointer transition-all group shadow-2xs"
+                        title="Click to configure hardware parameters (stored in DB)"
                       >
                         <SlidersHorizontal className="h-3 w-3 text-muted-foreground group-hover:text-primary transition-colors" />
                         <span className="font-semibold text-foreground group-hover:text-primary">
@@ -899,9 +1002,6 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
                         <span className="text-muted-foreground/40">·</span>
                         <span className="text-muted-foreground group-hover:text-foreground">
                           ±{device.accel_range_g || 4}g
-                        </span>
-                        <span className="text-[9.5px] px-1 py-0.2 rounded bg-muted/60 text-muted-foreground/80 font-sans ml-0.5">
-                          {SENSITIVITY_BY_RANGE[device.accel_range_g || 4]?.mgLsb}
                         </span>
                       </button>
                     </TableCell>
@@ -923,17 +1023,15 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
                       {lastHist ? (
                         <div className="flex items-center gap-1 text-[11px]">
                           <span>{formatShortTime(lastHist.completed_at || lastHist.started_at)}</span>
-                          <span
-                            className={`text-[9.5px] font-semibold uppercase ${
-                              lastHist.status === "COMPLETED"
-                                ? "text-emerald-400"
-                                : lastHist.status === "IN_PROGRESS"
-                                  ? "text-sky-400"
-                                  : "text-rose-400"
-                            }`}
-                          >
-                            {lastHist.status === "COMPLETED" ? "OK" : lastHist.status}
-                          </span>
+                          {lastHist.status !== "COMPLETED" && (
+                            <span
+                              className={`text-[9.5px] font-semibold uppercase ${
+                                lastHist.status === "IN_PROGRESS" ? "text-sky-400" : "text-rose-400"
+                              }`}
+                            >
+                              {lastHist.status}
+                            </span>
+                          )}
                         </div>
                       ) : (
                         <span className="text-muted-foreground/40 text-[11px]">—</span>
@@ -1229,20 +1327,12 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
         formatShortTime={formatShortTime}
       />
 
-      <BrokerConfigModal
-        isOpen={showBrokerModal}
-        onClose={() => setShowBrokerModal(false)}
-        brokerHost={brokerHost}
-        onChangeBrokerHost={setBrokerHost}
-        brokerPort={brokerPort}
-        onChangeBrokerPort={setBrokerPort}
-        brokerUser={brokerUser}
-        onChangeBrokerUser={setBrokerUser}
-        brokerPasskey={brokerPasskey}
-        onChangeBrokerPasskey={setBrokerPasskey}
-        brokerError={brokerError}
-        savingBroker={savingBroker}
-        onSaveBroker={handleSaveBroker}
+      <GatewayManagerModal
+        isOpen={showGatewayModal}
+        onClose={() => setShowGatewayModal(false)}
+        onUpdated={() => fetchStatus(false)}
+        onFeedback={(fb) => setFeedback(fb)}
+        defaultTab={gatewayModalTab}
       />
     </div>
   )

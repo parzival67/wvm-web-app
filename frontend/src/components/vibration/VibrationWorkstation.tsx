@@ -258,7 +258,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const [waterfallFreqMin, setWaterfallFreqMin] = useState<number>(0)
   const [waterfallFreqMax, setWaterfallFreqMax] = useState<number>(1000)
   const [waterfallCutoff, setWaterfallCutoff] = useState<number>(1000)
-  const [waterfallStyle, setWaterfallStyle] = useState<WaterfallStyle>("ribbons")
+  const [waterfallStyle, setWaterfallStyle] = useState<WaterfallStyle>("lines")
   const [waterfallColormap, setWaterfallColormap] = useState<ColormapTheme>("neon")
   const [waterfallHeightScale, setWaterfallHeightScale] = useState<number>(1.2)
   const [waterfallAmpScale, setWaterfallAmpScale] = useState<"linear" | "sqrt" | "log">("sqrt")
@@ -276,7 +276,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     if (workstationMode === "waterfall" && briefCheckpoints.length > 0) {
       if (waterfallInitializedForMachineRef.current !== selectedMachineId) {
         waterfallInitializedForMachineRef.current = selectedMachineId
-        setSelectedWaterfallIds(new Set(briefCheckpoints.slice(0, 10).map((b) => b.id)))
+        const withWaveforms = briefCheckpoints.filter((b) => b.has_waveform !== false)
+        const targetList = withWaveforms.length > 0 ? withWaveforms : briefCheckpoints
+        setSelectedWaterfallIds(new Set(targetList.slice(0, 10).map((b) => b.id)))
       }
     }
   }, [workstationMode, briefCheckpoints, selectedMachineId])
@@ -336,6 +338,15 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const reconnectAttemptsRef = useRef<number>(0)
   const liveReconnectTimerRef = useRef<any>(null)
   const hasInitializedLiveSliderRef = useRef<boolean>(false)
+  const isLiveRef = useRef<boolean>(isLive)
+  isLiveRef.current = isLive
+  const isChartDraggingRef = useRef<boolean>(false)
+  const isTimeDraggingRef = useRef<boolean>(false)
+  const hasUserPannedLiveRef = useRef<boolean>(false)
+  const timeCurrentXMinRef = useRef<number | null>(null)
+  const timeCurrentXMaxRef = useRef<number | null>(null)
+  const timeCurrentYMinRef = useRef<number | null>(null)
+  const timeCurrentYMaxRef = useRef<number | null>(null)
   const liveFftFreqsRef = useRef<number[] | null>(null)
   const liveFftAxisRef = useRef<string | null>(null)
   const cachedBaseFftRef = useRef<{ cacheKey: string; yBaseVals: (number | null)[] } | null>(null)
@@ -493,6 +504,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
   // Auto-sync slider limits whenever FFT or Time data loads or scale type changes
   useEffect(() => {
+    if (isLive && (isChartDraggingRef.current || hasUserPannedLiveRef.current)) {
+      // In Go Live mode, preserve user's manual pan/drag view - don't snap back to full data limits
+      return
+    }
     if (mode === "fft" || mode === "defects") {
       if (fftData && fftData.frequencies.length > 0) {
         const f0 = fftData.frequencies[0]
@@ -569,6 +584,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const fftDataRef = useRef<FftPlotResponse | null>(fftData)
   fftDataRef.current = fftData
   const timeSeriesChartDataRef = useRef<any>(null)
+  const chartSeriesDataRef = useRef<any>(null)
   const prevCheckpointRef = useRef<number | null>(null)
   const prevMasterRef = useRef<number | null>(null)
   const prevAxisRef = useRef<string | null>(null)
@@ -674,15 +690,21 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       api.getCheckpoints(selectedMasterId).catch(() => [] as Checkpoint[]),
     ]).then(([briefs, cps]) => {
       if (!isMounted) return
+      const briefMap = new Map(briefs.map((b) => [b.id, b]))
+      const enrichedCps = cps.map((cp) => ({
+        ...cp,
+        has_waveform: briefMap.get(cp.id)?.has_waveform ?? cp.has_waveform,
+      }))
       setBriefCheckpoints(briefs)
-      setCheckpoints(cps)
+      setCheckpoints(enrichedCps)
       if (briefs.length > 0) {
         setActiveCheckpointId((curr) => {
           if (initialCheckpointId && briefs.some((b) => b.id === initialCheckpointId)) {
             return initialCheckpointId
           }
-          if (!curr || !briefs.some((b) => b.id === curr)) {
-            const latestWithWaveform = briefs.find((b) => b.has_waveform !== false)
+          const currBrief = curr ? briefs.find((b) => b.id === curr) : null
+          if (!curr || !currBrief || currBrief.has_waveform === false) {
+            const latestWithWaveform = briefs.find((b) => Boolean(b.has_waveform))
             return (latestWithWaveform || briefs[0]).id
           }
           return curr
@@ -715,8 +737,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         api.getCheckpointsBrief(selectedMasterId).catch(() => [] as CheckpointBrief[]),
         api.getCheckpoints(selectedMasterId).catch(() => [] as Checkpoint[]),
       ])
+      const briefMap = new Map(briefs.map((b) => [b.id, b]))
+      const enrichedCps = cps.map((cp) => ({
+        ...cp,
+        has_waveform: briefMap.get(cp.id)?.has_waveform ?? cp.has_waveform,
+      }))
       setBriefCheckpoints(briefs)
-      setCheckpoints(cps)
+      setCheckpoints(enrichedCps)
     } finally {
       setIsRefreshingEntries(false)
     }
@@ -1115,6 +1142,21 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     setLoading(true)
     setError(null)
 
+    // Check if checkpoint has no stored waveform chunks before querying to prevent 404 errors
+    const currentBrief = briefCheckpoints.find((b) => b.id === activeCheckpointId)
+    if (currentBrief && currentBrief.has_waveform === false) {
+      setFftData(null)
+      setFftDataX(null)
+      setFftDataY(null)
+      setFftDataZ(null)
+      setTimeData(null)
+      setError(
+        `Checkpoint #${activeCheckpointId} has summary metrics, but no raw waveform burst was stored for this capture.`
+      )
+      setLoading(false)
+      return
+    }
+
     try {
       // Fetch all three FFT spectra (X, Y, Z) and Time-Domain waveform concurrently
       const targetAxis = selectedAxisRef.current || selectedAxis
@@ -1481,10 +1523,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 if (times && times.length > 0) {
                   const t0 = times[0]
                   const tN = times[times.length - 1]
-                  sliderMinRef.current = t0
-                  sliderMaxRef.current = tN
                   // Only initialize slider bounds once at stream start to avoid fighting user scrub
                   if (!hasInitializedLiveSliderRef.current) {
+                    sliderMinRef.current = t0
+                    sliderMaxRef.current = tN
                     setSliderMin(t0)
                     setSliderMax(tN)
                     hasInitializedLiveSliderRef.current = true
@@ -1665,6 +1707,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     liveFftFreqsRef.current = null
     liveFftAxisRef.current = null
     cachedBaseFftRef.current = null
+    hasUserPannedLiveRef.current = false
+    hasInitializedLiveSliderRef.current = false
+    timeCurrentXMinRef.current = null
+    timeCurrentXMaxRef.current = null
+    timeCurrentYMinRef.current = null
+    timeCurrentYMaxRef.current = null
     setIsLive((prev) => {
       const next = !prev
       if (next) {
@@ -1787,6 +1835,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           u.setSeries(1, { show: selectedAxes.x })
           u.setSeries(2, { show: selectedAxes.y })
           u.setSeries(3, { show: selectedAxes.z })
+          if (showBaseline && u.series[4]) {
+            u.setSeries(4, { show: true })
+          }
           u.redraw()
         } catch { }
       } else if (mode === "timedomain") {
@@ -1795,12 +1846,15 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           if (u.series[1]) {
             ;(u.series[1] as any).stroke = color
             ;(u.series[1] as any).label = `${selectedTimeAxis.toUpperCase()} Waveform`
-            u.redraw()
           }
+          if (showBaseline && u.series[2]) {
+            u.setSeries(2, { show: true })
+          }
+          u.redraw()
         } catch { }
       }
     }
-  }, [selectedAxes, selectedTimeAxis, mode, isDark])
+  }, [selectedAxes, selectedTimeAxis, mode, isDark, showBaseline])
 
   useEffect(() => {
     const timeU = timeUplotInstanceRef.current
@@ -2209,6 +2263,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       }
     }
   }, [mode, fftData, fftDataX, fftDataY, fftDataZ, baseFftData, timeData, baseTimeData, showBaseline, selectedUnit, yScaleType, xScaleType, spectrumType, amplitudeScale, hpCutoffFreq, selectedAxis])
+  chartSeriesDataRef.current = chartSeriesData
 
   // Active Top Peaks for Dominant Peak Markers (Live Stream & Offline Checkpoint Mode)
   const activeTopPeaks = useMemo(() => {
@@ -2742,6 +2797,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     setFftAutoscaleY(true)
     setFftManualYMax(null)
     setFftManualYMin(null)
+    hasUserPannedLiveRef.current = false
+    fftAutoscaleYRef.current = true
+    fftManualYMaxRef.current = null
+    fftManualYMinRef.current = null
+    if (isLiveRef.current) {
+      hasInitializedLiveSliderRef.current = false
+    }
     if (uplotInstanceRef.current) {
       uplotInstanceRef.current.setScale("y", { auto: true } as any)
     }
@@ -2993,13 +3055,31 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               st.activeTopPeaks.length > 0
             ) {
               const xData = u.data[0] as number[] | undefined
-              const yData = u.data[1] as number[] | undefined
 
-              if (xData && yData && xData.length > 0) {
+              // Determine the active series dataset corresponding to the current visible/focused axis (1=X, 2=Y, 3=Z)
+              const prefAxis = selectedAxisRef.current || "z"
+              const prefIdx = prefAxis === "x" ? 1 : prefAxis === "y" ? 2 : 3
+              const activeSeriesIdx = (prefIdx === 1 && selectedAxesRef.current.x)
+                ? 1
+                : (prefIdx === 2 && selectedAxesRef.current.y)
+                  ? 2
+                  : (prefIdx === 3 && selectedAxesRef.current.z)
+                    ? 3
+                    : selectedAxesRef.current.z ? 3 : selectedAxesRef.current.x ? 1 : selectedAxesRef.current.y ? 2 : prefIdx
+
+              const fallbackYData = (u.data[activeSeriesIdx] as number[] | undefined) || (u.data[1] as number[] | undefined)
+
+              if (xData && fallbackYData && xData.length > 0) {
                 const peaksToPlot = st.activeTopPeaks.slice(
                   0,
                   Math.min(10, Math.max(1, st.dominantPeaksCount))
                 )
+
+                // Track visible series indices (1=X, 2=Y, 3=Z)
+                const visibleSeriesIndices: number[] = []
+                if (selectedAxesRef.current.x && u.data[1]) visibleSeriesIndices.push(1)
+                if (selectedAxesRef.current.y && u.data[2]) visibleSeriesIndices.push(2)
+                if (selectedAxesRef.current.z && u.data[3]) visibleSeriesIndices.push(3)
 
                 peaksToPlot.forEach((peak, idx) => {
                   if (peak.freq == null || isNaN(peak.freq)) return
@@ -3029,13 +3109,29 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     bestIdx = bestIdx + 1
                   }
 
-                  // Search tiny ±2 index neighborhood around bestIdx to land on true local maximum apex
-                  const searchStart = Math.max(0, bestIdx - 2)
-                  const searchEnd = Math.min(xData.length - 1, bestIdx + 2)
+                  // Pick the series whose amplitude best corresponds to this peak
+                  let targetYData = fallbackYData
+                  if (visibleSeriesIndices.length > 1 && peak.amp != null) {
+                    let bestDiff = Infinity
+                    for (const sIdx of visibleSeriesIndices) {
+                      const sArr = u.data[sIdx] as number[] | undefined
+                      if (!sArr) continue
+                      const sVal = sArr[bestIdx] ?? -Infinity
+                      const diff = Math.abs(sVal - peak.amp)
+                      if (diff < bestDiff) {
+                        bestDiff = diff
+                        targetYData = sArr
+                      }
+                    }
+                  }
+
+                  // Search small neighborhood around bestIdx to land on true local maximum apex
+                  const searchStart = Math.max(0, bestIdx - 3)
+                  const searchEnd = Math.min(xData.length - 1, bestIdx + 3)
                   let apexIdx = bestIdx
-                  let maxVal = yData[bestIdx] ?? -Infinity
+                  let maxVal = targetYData[bestIdx] ?? -Infinity
                   for (let s = searchStart; s <= searchEnd; s++) {
-                    const val = yData[s] ?? -Infinity
+                    const val = targetYData[s] ?? -Infinity
                     if (val > maxVal) {
                       maxVal = val
                       apexIdx = s
@@ -3043,7 +3139,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   }
 
                   const curveX = xData[apexIdx]
-                  const curveY = yData[apexIdx]
+                  const curveY = targetYData[apexIdx]
                   if (curveY == null || isNaN(curveY)) return
 
                   const xPos = u.valToPos(curveX, "x", true)
@@ -3521,7 +3617,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             {
               label: spectrumType === "psd" ? "Baseline PSD" : "Baseline Reference",
               stroke: isDark ? THEME.baseline : THEME.baselineLight,
-              width: isDark ? 0.55 : 0.4,
+              width: isDark ? 0.75 : 0.6,
+              show: true,
             },
           ]
           : []),
@@ -3531,13 +3628,15 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           label: `${selectedTimeAxis.toUpperCase()} Waveform`,
           stroke: isDark ? (AXIS_THEME[selectedTimeAxis]?.dark || THEME.accent) : (AXIS_THEME[selectedTimeAxis]?.light || THEME.accentLight),
           width: isDark ? 0.75 : 0.6,
+          show: true,
         },
         ...(showBaseline
           ? [
             {
               label: "Baseline Waveform",
               stroke: isDark ? THEME.baseline : THEME.baselineLight,
-              width: isDark ? 0.55 : 0.4,
+              width: isDark ? 0.75 : 0.6,
+              show: true,
             },
           ]
           : []),
@@ -3699,8 +3798,26 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       const h = Math.floor(rect.height)
       if (w > 0 && h > 0) {
         uplotInstanceRef.current.setSize({ width: w, height: h })
-        if (chartSeriesData?.series && chartSeriesData.series.length > 0) {
-          uplotInstanceRef.current.setData(chartSeriesData.series as any, true)
+        const curData = chartSeriesDataRef.current
+        if (curData?.series && curData.series.length > 0) {
+          let sData = curData.series
+          if (mode === "fft" || mode === "defects") {
+            if (showBaseline && sData.length === 4) {
+              sData = [...sData, new Array(sData[0]?.length || 0).fill(null)]
+            }
+          } else {
+            if (showBaseline && sData.length === 2) {
+              sData = [...sData, new Array(sData[0]?.length || 0).fill(null)]
+            }
+          }
+          uplotInstanceRef.current.setData(sData as any, false)
+        }
+        if (showBaseline) {
+          if ((mode === "fft" || mode === "defects") && uplotInstanceRef.current.series[4]) {
+            uplotInstanceRef.current.setSeries(4, { show: true })
+          } else if (mode === "timedomain" && uplotInstanceRef.current.series[2]) {
+            uplotInstanceRef.current.setSeries(2, { show: true })
+          }
         }
         uplotInstanceRef.current.redraw()
         syncPlotBounds(uplotInstanceRef.current)
@@ -3748,6 +3865,41 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       }
     }
 
+    if (isLiveRef.current) {
+      // Go Live Mode: preserve scales smoothly without snapping or jitter
+      if (isChartDraggingRef.current) {
+        // User is actively dragging - load new frame data without resetting or overriding scales
+        u.setData(sData as any, false)
+        u.setScale("x", { min: sliderMinRef.current, max: sliderMaxRef.current })
+        if (fftManualYMaxRef.current != null) {
+          u.setScale("y", { min: fftManualYMinRef.current ?? 0, max: fftManualYMaxRef.current })
+        }
+        u.redraw()
+        return
+      }
+
+      // Live streaming frame arrival (not dragging):
+      // Only reset scales if the user has NOT panned and autoscale is active
+      const shouldReset = !hasUserPannedLiveRef.current && fftAutoscaleYRef.current && fftManualYMaxRef.current == null
+      u.setData(sData as any, shouldReset)
+      if (sliderMaxRef.current > sliderMinRef.current) {
+        u.setScale("x", { min: sliderMinRef.current, max: sliderMaxRef.current })
+      }
+      if (!fftAutoscaleYRef.current && fftManualYMaxRef.current != null) {
+        u.setScale("y", { min: fftManualYMinRef.current ?? 0, max: fftManualYMaxRef.current })
+      }
+      if (showBaseline) {
+        if ((mode === "fft" || mode === "defects") && u.series[4]) {
+          u.setSeries(4, { show: true })
+        } else if (mode === "timedomain" && u.series[2]) {
+          u.setSeries(2, { show: true })
+        }
+      }
+      u.redraw()
+      return
+    }
+
+    // Standard Non-Live (Historical / Checkpoint) Mode: Original Behavior Preserved
     const resetScales = fftAutoscaleYRef.current || fftManualYMaxRef.current == null
     u.setData(sData as any, resetScales)
     if (sliderMaxRef.current > sliderMinRef.current) {
@@ -3756,8 +3908,15 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     if (!fftAutoscaleYRef.current && fftManualYMaxRef.current != null) {
       u.setScale("y", { min: fftManualYMinRef.current ?? 0, max: fftManualYMaxRef.current })
     }
+    if (showBaseline) {
+      if ((mode === "fft" || mode === "defects") && u.series[4]) {
+        u.setSeries(4, { show: true })
+      } else if (mode === "timedomain" && u.series[2]) {
+        u.setSeries(2, { show: true })
+      }
+    }
     u.redraw()
-  }, [chartSeriesData, showBaseline])
+  }, [chartSeriesData, showBaseline, mode])
 
   // In-Place X Scale Update Effect (Range Slider / Zoom Presets)
   useEffect(() => {
@@ -3826,6 +3985,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         setFftAutoscaleY(false)
         setFftManualYMin(newMin)
         setFftManualYMax(newMax)
+        if (isLiveRef.current) {
+          hasUserPannedLiveRef.current = true
+          fftAutoscaleYRef.current = false
+          fftManualYMinRef.current = newMin
+          fftManualYMaxRef.current = newMax
+        }
         u.setScale("y", { min: newMin, max: newMax })
         u.redraw()
       } else {
@@ -3872,6 +4037,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             const nextMax = Math.pow(10, targetLogMax)
             sliderMinRef.current = nextMin
             sliderMaxRef.current = nextMax
+            if (isLiveRef.current) {
+              hasUserPannedLiveRef.current = true
+            }
             u.setScale("x", { min: nextMin, max: nextMax })
             u.redraw()
             updateSliderDOM(nextMin, nextMax)
@@ -3903,6 +4071,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           if (targetMax > targetMin) {
             sliderMinRef.current = targetMin
             sliderMaxRef.current = targetMax
+            if (isLiveRef.current) {
+              hasUserPannedLiveRef.current = true
+            }
             u.setScale("x", { min: targetMin, max: targetMax })
             u.redraw()
             updateSliderDOM(targetMin, targetMax)
@@ -3918,6 +4089,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       setFftAutoscaleY(true)
       setFftManualYMax(null)
       setFftManualYMin(null)
+      hasUserPannedLiveRef.current = false
+      if (isLiveRef.current) {
+        hasInitializedLiveSliderRef.current = false
+      }
       if (uplotInstanceRef.current) {
         uplotInstanceRef.current.setScale("y", { auto: true } as any)
       }
@@ -3962,6 +4137,11 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       currentXMax = initXMax
       currentYMin = initYMin
       currentYMax = initYMax
+
+      if (isLiveRef.current) {
+        isChartDraggingRef.current = true
+        hasUserPannedLiveRef.current = true
+      }
 
       container.style.cursor = "grabbing"
       document.body.style.cursor = "grabbing"
@@ -4040,6 +4220,16 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       currentYMin = targetYMin
       currentYMax = targetYMax
 
+      if (isLiveRef.current) {
+        // Synchronously update bounds during drag in Go Live so incoming frames never snap
+        sliderMinRef.current = currentXMin
+        sliderMaxRef.current = currentXMax
+        fftAutoscaleYRef.current = false
+        fftManualYMinRef.current = currentYMin
+        fftManualYMaxRef.current = currentYMax
+        hasUserPannedLiveRef.current = true
+      }
+
       if (!rafId) {
         rafId = requestAnimationFrame(() => {
           rafId = null
@@ -4056,6 +4246,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     }
 
     const handleMouseUp = () => {
+      if (isLiveRef.current) {
+        isChartDraggingRef.current = false
+      }
       if (isDragging) {
         isDragging = false
         if (rafId) {
@@ -4072,6 +4265,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           setFftAutoscaleY(false)
           setFftManualYMin(currentYMin)
           setFftManualYMax(currentYMax)
+          if (isLiveRef.current) {
+            hasUserPannedLiveRef.current = true
+            fftAutoscaleYRef.current = false
+            fftManualYMinRef.current = currentYMin
+            fftManualYMaxRef.current = currentYMax
+          }
         }
       }
     }
@@ -4349,13 +4548,15 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           label: `${selectedTimeAxis.toUpperCase()} Waveform`,
           stroke: isDark ? (AXIS_THEME[selectedTimeAxis]?.dark || THEME.accent) : (AXIS_THEME[selectedTimeAxis]?.light || THEME.accentLight),
           width: isDark ? 0.75 : 0.6,
+          show: true,
         },
         ...(showBaseline
           ? [
             {
               label: "Baseline Reference",
               stroke: isDark ? THEME.baseline : THEME.baselineLight,
-              width: isDark ? 0.55 : 0.4,
+              width: isDark ? 0.75 : 0.6,
+              show: true,
             },
           ]
           : []),
@@ -4543,6 +4744,46 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     if (showBaseline && sData.length === 2) {
       sData = [sData[0], sData[1], new Array(sData[0]?.length || 0).fill(null)]
     }
+    if (isLiveRef.current) {
+      if (isTimeDraggingRef.current) {
+        u.setData(sData as any, false)
+        if (timeCurrentXMinRef.current != null && timeCurrentXMaxRef.current != null) {
+          u.setScale("x", { min: timeCurrentXMinRef.current, max: timeCurrentXMaxRef.current })
+        }
+        if (timeCurrentYMinRef.current != null && timeCurrentYMaxRef.current != null) {
+          u.setScale("y", { min: timeCurrentYMinRef.current, max: timeCurrentYMaxRef.current })
+        }
+        u.redraw()
+        return
+      }
+
+      u.setData(sData as any, false)
+      if (timeZoomRange != null) {
+        u.setScale("x", { min: timeZoomRange.min, max: timeZoomRange.max })
+      } else if (timeCurrentXMinRef.current != null && timeCurrentXMaxRef.current != null) {
+        u.setScale("x", { min: timeCurrentXMinRef.current, max: timeCurrentXMaxRef.current })
+      } else {
+        const xSeries = timeSeriesChartData.series[0] as number[]
+        if (xSeries && xSeries.length > 0) {
+          const minX = xSeries[0] ?? 0
+          const maxX = xSeries[xSeries.length - 1] ?? (timeSeriesChartData.duration || 1)
+          u.setScale("x", { min: minX, max: maxX > minX ? maxX : minX + 0.001 })
+        }
+      }
+
+      if (timeYScale != null) {
+        u.setScale("y", { min: timeYScale.min, max: timeYScale.max })
+      } else if (timeCurrentYMinRef.current != null && timeCurrentYMaxRef.current != null) {
+        u.setScale("y", { min: timeCurrentYMinRef.current, max: timeCurrentYMaxRef.current })
+      } else {
+        const [yMin, yMax] = computeTimeDomainYRange(timeSeriesChartData.series)
+        u.setScale("y", { min: yMin, max: yMax })
+      }
+
+      u.redraw()
+      return
+    }
+
     u.setData(sData as any, true)
 
     // Explicitly update X scale to data bounds if not in active manual zoom
@@ -4722,6 +4963,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       currentYMin = initYMin
       currentYMax = initYMax
 
+      if (isLiveRef.current) {
+        isTimeDraggingRef.current = true
+        timeCurrentXMinRef.current = currentXMin
+        timeCurrentXMaxRef.current = currentXMax
+        timeCurrentYMinRef.current = currentYMin
+        timeCurrentYMaxRef.current = currentYMax
+      }
+
       container.style.cursor = "grabbing"
       document.body.style.cursor = "grabbing"
       document.body.style.userSelect = "none"
@@ -4773,6 +5022,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       currentYMin = initYMin + deltaYVal
       currentYMax = initYMax + deltaYVal
 
+      if (isLiveRef.current) {
+        timeCurrentXMinRef.current = currentXMin
+        timeCurrentXMaxRef.current = currentXMax
+        timeCurrentYMinRef.current = currentYMin
+        timeCurrentYMaxRef.current = currentYMax
+      }
+
       if (!timeRafId) {
         timeRafId = requestAnimationFrame(() => {
           timeRafId = null
@@ -4785,6 +5041,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     }
 
     const handleMouseUp = () => {
+      if (isLiveRef.current) {
+        isTimeDraggingRef.current = false
+      }
       if (isDragging) {
         isDragging = false
         if (timeRafId) {
@@ -5036,7 +5295,8 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   formatTimestamp={formatTimestamp}
                   onSelectAllWaterfall={(select) => {
                     if (select) {
-                      setSelectedWaterfallIds(new Set(filteredCheckpoints.map((cp) => cp.id)))
+                      const withWaveform = filteredCheckpoints.filter((cp) => cp.has_waveform !== false)
+                      setSelectedWaterfallIds(new Set(withWaveform.map((cp) => cp.id)))
                     } else {
                       setSelectedWaterfallIds(new Set())
                     }

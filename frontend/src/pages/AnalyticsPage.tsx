@@ -90,7 +90,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   const [waterfallFreqMin, setWaterfallFreqMin] = useState<number>(0)
   const [waterfallFreqMax, setWaterfallFreqMax] = useState<number>(1000)
   const [waterfallCutoff, setWaterfallCutoff] = useState<number>(1000)
-  const [waterfallStyle, setWaterfallStyle] = useState<WaterfallStyle>("ribbons")
+  const [waterfallStyle, setWaterfallStyle] = useState<WaterfallStyle>("lines")
   const [waterfallColormap, setWaterfallColormap] = useState<ColormapTheme>("neon")
   const [waterfallHeightScale, setWaterfallHeightScale] = useState<number>(1.2)
   const [waterfallAmpScale, setWaterfallAmpScale] = useState<"linear" | "sqrt" | "log">("sqrt")
@@ -320,35 +320,43 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
     if (displayCheckpoints.length === 0) return
     if (!hasInitializedSelectionRef.current) {
       hasInitializedSelectionRef.current = true
-      const latest = displayCheckpoints.slice(0, 10)
+      const withWaveform = displayCheckpoints.filter((c) => c.has_waveform !== false)
+      const list = withWaveform.length > 0 ? withWaveform : displayCheckpoints
+      const latest = list.slice(0, 10)
       setSelectedCheckpointIds(new Set(latest.map((c) => c.id)))
     }
   }, [displayCheckpoints])
 
   // Quick checkpoint selection actions
   const handleSelectLatest = (count: number) => {
-    const subset = displayCheckpoints.slice(0, count)
+    const withWaveform = displayCheckpoints.filter((c) => c.has_waveform !== false)
+    const list = withWaveform.length > 0 ? withWaveform : displayCheckpoints
+    const subset = list.slice(0, count)
     setSelectedCheckpointIds(new Set(subset.map((c) => c.id)))
   }
 
   // Smart Spaced Sampling (Equidistant slices across history)
   const handleSelectSpaced = (count = 10) => {
-    if (displayCheckpoints.length <= count) {
-      setSelectedCheckpointIds(new Set(displayCheckpoints.map((c) => c.id)))
+    const withWaveform = displayCheckpoints.filter((c) => c.has_waveform !== false)
+    const list = withWaveform.length > 0 ? withWaveform : displayCheckpoints
+    if (list.length <= count) {
+      setSelectedCheckpointIds(new Set(list.map((c) => c.id)))
       return
     }
-    const n = displayCheckpoints.length
+    const n = list.length
     const step = (n - 1) / (count - 1)
     const selected = new Set<number>()
     for (let i = 0; i < count; i++) {
       const idx = Math.round(i * step)
-      selected.add(displayCheckpoints[idx].id)
+      selected.add(list[idx].id)
     }
     setSelectedCheckpointIds(selected)
   }
 
   const handleSelectAll = () => {
-    setSelectedCheckpointIds(new Set(displayCheckpoints.map((c) => c.id)))
+    const withWaveform = displayCheckpoints.filter((c) => c.has_waveform !== false)
+    const list = withWaveform.length > 0 ? withWaveform : displayCheckpoints
+    setSelectedCheckpointIds(new Set(list.map((c) => c.id)))
   }
 
   const handleClearSelection = () => {
@@ -418,6 +426,9 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
       try {
         const promises = ids.map(async (chkId) => {
           const chkInfo = allAvailableCheckpoints.find((c) => c.id === chkId)
+          if (chkInfo && chkInfo.has_waveform === false) {
+            return []
+          }
           const dateStr = chkInfo?.start
             ? new Date(chkInfo.start).toLocaleDateString(undefined, {
                 month: "short",

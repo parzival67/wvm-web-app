@@ -322,10 +322,18 @@ class LiveStreamSession:
         self.broadcast_thread.start()
 
         # 4. Dispatch hardware configuration & start sequence
-        self.send_command("SET_FS 4")
-        time.sleep(0.1)
-        self.send_command(f"START {gateway_ip}:{self.udp_port}")
-        logger.info(f"[LiveStream #{self.device_id}] Configured SET_FS 4, and dispatched START {gateway_ip}:{self.udp_port}")
+        self.trigger_node_stream()
+
+    def trigger_node_stream(self):
+        """Dispatches SET_FS 4 and START <gateway_ip>:<port> to node to trigger/refresh UDP stream."""
+        try:
+            gateway_ip = detect_local_ip(self.node_ip)
+            self.send_command("SET_FS 4")
+            time.sleep(0.05)
+            self.send_command(f"START {gateway_ip}:{self.udp_port}")
+            logger.info(f"[LiveStream #{self.device_id}] Dispatched START {gateway_ip}:{self.udp_port}")
+        except Exception as e:
+            logger.warning(f"[LiveStream #{self.device_id}] Error in trigger_node_stream: {e}")
 
     def stop(self):
         """Clean teardown: dispatches STOP command and terminates threads."""
@@ -1165,9 +1173,18 @@ class LiveStreamSession:
 
     def _broadcast_loop(self):
         """Broadcasts computed frames to active WebSocket clients at ~4-5 Hz."""
+        last_wake_trigger = 0.0
         while not self.stop_event.is_set():
             t0 = time.time()
             if not self.paused and self.subscribers:
+                now = time.time()
+                # If we have active subscribers but have not received packets within 2.5s,
+                # auto-retrigger wake-up command every 3 seconds to ensure node streams
+                if (now - self.last_packet_time > 2.5) and (now - last_wake_trigger > 3.0):
+                    last_wake_trigger = now
+                    logger.info(f"[LiveStream #{self.device_id}] Node dormant or no UDP packets received (packets={self.packet_count}, subscribers={len(self.subscribers)}). Sending wake trigger...")
+                    threading.Thread(target=self.trigger_node_stream, daemon=True).start()
+
                 try:
                     payload = self._compute_frame_payload()
                     if payload and self.loop:
@@ -1190,6 +1207,9 @@ class LiveStreamSession:
                 dead.append(ws)
         for ws in dead:
             self.subscribers.discard(ws)
+        if dead and not self.subscribers:
+            logger.info(f"[LiveStream #{self.device_id}] All subscribers disconnected. Cleaning up session.")
+            live_stream_manager.stop_session(self.device_id)
 
 
 class LiveStreamManager:
@@ -1198,18 +1218,32 @@ class LiveStreamManager:
         self._sessions: Dict[str, LiveStreamSession] = {}
         self._lock = threading.Lock()
 
+    def stop_session(self, device_id: str):
+        key = device_id.strip()
+        with self._lock:
+            if key in self._sessions:
+                session = self._sessions.pop(key)
+                session.stop()
+                logger.info(f"[LiveStreamManager] Session for '{key}' stopped and removed.")
+
     def get_or_create_session(self, device_id: str, axis: str = "z", loop: Optional[asyncio.AbstractEventLoop] = None) -> LiveStreamSession:
         key = device_id.strip()
         with self._lock:
-            if key not in self._sessions:
-                session = LiveStreamSession(device_id=key, axis=axis)
-                self._sessions[key] = session
-                if loop:
-                    session.start(loop)
-            else:
+            if key in self._sessions:
                 session = self._sessions[key]
-                if axis and session.axis.lower() != axis.lower():
-                    session.set_axis(axis)
+                if session.stop_event.is_set():
+                    del self._sessions[key]
+                else:
+                    if axis and session.axis.lower() != axis.lower():
+                        session.set_axis(axis)
+                    # When a new subscriber asks for an existing session, re-trigger stream to ensure node is awake!
+                    session.trigger_node_stream()
+                    return session
+
+            session = LiveStreamSession(device_id=key, axis=axis)
+            self._sessions[key] = session
+            if loop:
+                session.start(loop)
             return session
 
     def remove_subscriber(self, device_id: str, ws: WebSocket):

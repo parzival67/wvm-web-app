@@ -62,6 +62,11 @@ class MasterTable(Base):
     sample_duration_sec = Column(Integer, default=5, nullable=True)    # Burst duration (seconds)
     measurement_axis = Column(String(10), default="Z", nullable=True)  # Axis: "Z", "X", or "Y"
     accel_range_g = Column(Integer, default=4, nullable=True)          # Full-scale range: 2, 4, 8, 16 (±g)
+    calibration_status = Column(String(30), default="CALIBRATED", nullable=True)  # CALIBRATED, PENDING, etc.
+    calibration_offset_g = Column(Float, default=0.000, nullable=True)             # Net zero-offset in g
+    last_calibrated_at = Column(DateTime, nullable=True)
+    last_self_test_at = Column(DateTime, nullable=True)
+    last_self_test_result = Column(String(50), default="PASSED", nullable=True)
 
     # Triggering Configuration (Interval vs. Current Threshold vs. Machining vs. Manual)
     trigger_mode = Column(String(64), default="interval", nullable=True)  # Comma-separated multi-select: "interval,threshold,manual"
@@ -218,4 +223,60 @@ class DeviceOtaHistory(Base):
 
     # Relationships
     firmware = relationship("FirmwareBinary", back_populates="ota_histories")
+
+
+class EdgeGateway(Base):
+    """
+    Configurable Edge Data Aggregator gateway on plant network (Option 1 Distributed Topology).
+    Fully manageable from frontend UI with custom IPs, ports, subnets, and roles.
+    """
+    __tablename__ = 'edge_gateway'
+
+    id = Column(Integer, primary_key=True, index=True)
+    gateway_id = Column(String(64), unique=True, nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    role = Column(String(30), default="secondary", nullable=False)  # "primary" | "secondary"
+    host = Column(String(100), nullable=False)
+    http_port = Column(Integer, default=8000, nullable=False)
+    mqtt_port = Column(Integer, default=1883, nullable=False)
+    wifi_ap_ip = Column(String(50), default="10.42.0.1", nullable=True)
+    location = Column(String(150), nullable=True)
+    is_enabled = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, nullable=True)
+
+
+class SensorHardwareConfig(Base):
+    """
+    Persistent hardware telemetry & calibration configuration per sensor node.
+    Persists across OTA updates, device reboots, and network disconnects.
+    Authoritative store for transducer axis, range, sensitivity, zero-g calibration offset, and health tests.
+    """
+    __tablename__ = 'sensor_hardware_config'
+
+    id = Column(Integer, primary_key=True, index=True)
+    device_id = Column(String(64), unique=True, nullable=False, index=True)
+    measurement_axis = Column(String(10), default="Z", nullable=False)   # "X", "Y", "Z", "ALL"
+    accel_range_g = Column(Integer, default=4, nullable=False)          # 2, 4, 8, 16 (±g)
+    sampling_rate_hz = Column(Float, default=26666.67, nullable=False)
+    sensitivity_g_lsb = Column(Float, default=0.000122, nullable=False)
+    sample_duration_s = Column(Float, default=5.0, nullable=True)
+    sample_interval_s = Column(Integer, default=600, nullable=True)
+
+    # Calibration & Diagnostics persistence
+    calibration_status = Column(String(30), default="CALIBRATED", nullable=False)  # "CALIBRATED", "ZERO_OFFSET_APPLIED", "PENDING"
+    calibration_offset_g = Column(Float, default=0.000, nullable=False)           # Net zero-offset in g (e.g. 0.000 g)
+    cal_offset_x = Column(Float, default=0.000, nullable=True)
+    cal_offset_y = Column(Float, default=0.000, nullable=True)
+    cal_offset_z = Column(Float, default=0.000, nullable=True)
+    last_calibrated_at = Column(DateTime, nullable=True)
+    last_self_test_at = Column(DateTime, nullable=True)
+    last_self_test_result = Column(String(50), default="PASSED", nullable=True)
+
+    # Firmware & Sync state
+    firmware_version = Column(String(50), nullable=True)
+    last_sync_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, nullable=True)
+
 

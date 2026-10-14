@@ -7,6 +7,8 @@ import {
   LayoutGrid,
   RefreshCw,
   Table as TableIcon,
+  AlertTriangle,
+  AlertCircle,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -20,6 +22,7 @@ import {
 import {
   api,
   FactoryOverviewResponse,
+  InfrastructureStatusResponse,
   OverviewMachineItem,
   OverviewSensorItem,
   Machine,
@@ -31,6 +34,7 @@ interface FleetOverviewPageProps {
   masterTables: MasterTable[]
   onNavigateToConfig?: (machineId?: number) => void
   onNavigateToDiagnostics?: (machineId: number, checkpointId?: number) => void
+  onOpenInfrastructure?: () => void
 }
 
 type ViewMode = "grid" | "table"
@@ -40,19 +44,25 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
   masterTables: propMasterTables,
   onNavigateToConfig,
   onNavigateToDiagnostics,
+  onOpenInfrastructure,
 }) => {
   const [overview, setOverview] = useState<FactoryOverviewResponse | null>(null)
+  const [infraStatus, setInfraStatus] = useState<InfrastructureStatusResponse | null>(null)
   const [loading, setLoading] = useState<boolean>(true)
   const [refreshing, setRefreshing] = useState<boolean>(false)
   const [viewMode, setViewMode] = useState<ViewMode>("grid")
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date())
 
-  // Fetch live overview
+  // Fetch live overview & edge infrastructure status
   const fetchFleetData = useCallback(async (isBackground = false) => {
     if (!isBackground) setRefreshing(true)
     try {
-      const overviewData = await api.getOverview()
+      const [overviewData, infraData] = await Promise.all([
+        api.getOverview(),
+        api.getInfrastructureStatus().catch(() => null),
+      ])
       setOverview(overviewData)
+      if (infraData) setInfraStatus(infraData)
       setLastUpdated(new Date())
     } catch (err) {
       console.error("Failed to fetch fleet overview:", err)
@@ -181,15 +191,46 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
 
         {/* Right Section: Last Sync, MQTT Online, View Toggle & Refresh */}
         <div className="flex items-center gap-2">
-          {/* Last Sync & MQTT Status in Header */}
-          <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground px-2.5 py-1 rounded bg-muted/40 border border-border">
-            <span className="flex items-center gap-1.5 font-sans">
-              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="text-foreground font-medium text-[11px]">MQTT Online</span>
-            </span>
-            <span className="text-border">|</span>
-            <span className="text-[11px]">Sync: {lastUpdated.toLocaleTimeString()}</span>
-          </div>
+          {/* Last Sync & Gateways Status in Header */}
+          {(() => {
+            const aggregators = infraStatus?.aggregators || []
+            const onlineGws = aggregators.filter((g) => g.overall_status === "online" || g.http_online).length
+            const totalGws = aggregators.length > 0 ? aggregators.length : 2
+            const isBrokerDown = infraStatus?.broker?.status && infraStatus.broker.status !== "connected"
+            const isDbDown = infraStatus?.database?.status && infraStatus.database.status !== "healthy"
+            const hasError = isBrokerDown || isDbDown || (totalGws > 0 && onlineGws === 0)
+            const hasWarning = !hasError && onlineGws < totalGws
+
+            return (
+              <button
+                type="button"
+                onClick={onOpenInfrastructure}
+                className={`flex items-center gap-2 text-xs font-mono px-2.5 py-1 rounded border transition-colors cursor-pointer text-left ${
+                  hasError
+                    ? "bg-rose-500/10 border-rose-500/30 text-rose-400 hover:bg-rose-500/20"
+                    : hasWarning
+                    ? "bg-amber-500/10 border-amber-500/30 text-amber-400 hover:bg-amber-500/20"
+                    : "bg-muted/40 border-border text-muted-foreground hover:bg-muted/70"
+                }`}
+                title="View Edge Gateways & Infrastructure Status"
+              >
+                <span className="flex items-center gap-1.5 font-sans">
+                  {hasError ? (
+                    <AlertCircle className="h-3.5 w-3.5 text-rose-500 shrink-0 animate-pulse" />
+                  ) : hasWarning ? (
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0 animate-pulse" />
+                  ) : (
+                    <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.8)] animate-pulse" />
+                  )}
+                  <span className="text-foreground font-medium text-[11px]">
+                    Gateways {onlineGws}/{totalGws}
+                  </span>
+                </span>
+                <span className="text-border">|</span>
+                <span className="text-[11px]">Sync: {lastUpdated.toLocaleTimeString()}</span>
+              </button>
+            )
+          })()}
 
           {/* View Mode Toggle */}
           <div className="flex items-center p-0.5 rounded bg-muted/60 border border-border">

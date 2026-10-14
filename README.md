@@ -84,6 +84,7 @@ In the frequency domain, numerical integration is performed directly on FFT comp
 ```text
 wvm-web-app/
 ├── README.md                      # Detailed PRD & Reference
+├── MULTI_AGGREGATOR_ARCHITECTURE.md # Multi-Edge Gateway & Distributed Network Architecture
 ├── backend/                       # FastAPI Server (Python 3.10+)
 │   ├── app/
 │   │   ├── main.py                # Application entrypoint & CORS middleware

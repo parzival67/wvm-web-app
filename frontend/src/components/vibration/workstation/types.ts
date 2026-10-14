@@ -77,8 +77,8 @@ export const BEARING_DEFECT_THEMES = {
 export const THEME = {
   accent: "#38bdf8", // Refined Ice Cyan (Luminous, crisp, eliminates dark-mode blue clutter)
   accentLight: "#0ea5e9", // Precision Sky-500 for light mode (airy, clean)
-  baseline: "rgba(239, 68, 68, 0.45)", // Light-red, semi-transparent baseline (dark mode)
-  baselineLight: "rgba(239, 68, 68, 0.25)", // Soft delicate baseline for light mode
+  baseline: "rgba(255, 255, 255, 0.65)", // Crisp semi-transparent white baseline graph curve (dark mode)
+  baselineLight: "rgba(15, 23, 42, 0.55)", // Crisp slate baseline graph curve (light mode)
   dominant: "#f59e0b", // Amber-500 for Dominant Frequency / Harmonic Cursors (1X..10X)
 }
 

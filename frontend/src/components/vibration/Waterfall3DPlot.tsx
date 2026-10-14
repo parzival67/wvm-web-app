@@ -7,12 +7,9 @@ import {
   Box,
   Activity,
   GripHorizontal,
-  SlidersHorizontal,
-  ChevronLeft,
-  ChevronRight,
+  Home,
 } from "lucide-react"
 import { WaterfallCrossSection2D } from "./WaterfallCrossSection2D"
-import { Slider } from "@/components/ui/slider"
 
 function interpolateFreqAmp(freqs: number[], mags: number[], targetFreq: number): number {
   if (!freqs || freqs.length === 0 || !mags || mags.length === 0) return 0
@@ -319,7 +316,7 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
   slices = [],
   loading = false,
   loadingMessage = "Loading FFT spectra...",
-  style = "ribbons",
+  style = "lines",
   colormap = "neon",
   heightScale = 1.2,
   freqMin = 0,
@@ -355,9 +352,18 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
 
   const orthoCameraRef = useRef<THREE.OrthographicCamera | null>(null)
   const activeCameraRef = useRef<THREE.Camera | null>(null)
-  const isOrthoCameraRef = useRef<boolean>(false)
+  const isOrthoCameraRef = useRef<boolean>(true)
 
-  const [isOrthoCamera, setIsOrthoCamera] = useState<boolean>(false)
+  const [isOrthoCamera, setIsOrthoCamera] = useState<boolean>(true)
+
+  const calculateOrthoFSize = (w: number, h: number) => {
+    const aspect = w / Math.max(1, h)
+    // Balanced, comfortable framing: ~35.0 height and ~54.0/aspect width
+    // provides clean breathing room without over-zooming or excessive bottom void
+    const fitHeight = 35.0
+    const fitWidth = 54.0 / aspect
+    return Math.max(fitHeight, fitWidth)
+  }
 
   const switchToPerspective = () => {
     const ortho = orthoCameraRef.current
@@ -400,7 +406,7 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
     const w = container.clientWidth || 800
     const h = container.clientHeight || 450
     const aspect = w / h
-    const fSize = 38
+    const fSize = calculateOrthoFSize(w, h)
 
     ortho.left = (-fSize * aspect) / 2
     ortho.right = (fSize * aspect) / 2
@@ -437,14 +443,89 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
     }
   }
 
+  const homeAnimRef = useRef<number | null>(null)
+
+  const resetToHomeView = () => {
+    const controls = controlsRef.current
+    if (!controls) return
+
+    if (homeAnimRef.current !== null) {
+      cancelAnimationFrame(homeAnimRef.current)
+      homeAnimRef.current = null
+    }
+
+    const isOrtho = isOrthoCameraRef.current
+    const cam = isOrtho ? orthoCameraRef.current : cameraRef.current
+    if (!cam) return
+
+    const container = mountRef.current
+    const w = container?.clientWidth || 800
+    const h = container?.clientHeight || 450
+    const aspect = w / h
+    const fSize = calculateOrthoFSize(w, h)
+
+    const startPos = cam.position.clone()
+    const targetPos = new THREE.Vector3(30, 27.8, 34)
+
+    const startTarget = controls.target.clone()
+    const targetTarget = new THREE.Vector3(0, 5.8, 0)
+
+    const ortho = isOrtho ? orthoCameraRef.current : null
+    const startZoom = ortho ? ortho.zoom : 1
+    const targetZoom = 1
+
+    const startTime = performance.now()
+    const duration = 1000 // 1s smooth cinematic transition
+
+    const animateHome = (now: number) => {
+      const elapsed = now - startTime
+      const progress = Math.min(1, Math.max(0, elapsed / duration))
+      // Refined cubic easeInOut for buttery smooth camera transition
+      const t =
+        progress < 0.5
+          ? 4 * progress * progress * progress
+          : 1 - Math.pow(-2 * progress + 2, 3) / 2
+
+      cam.position.lerpVectors(startPos, targetPos, t)
+      controls.target.lerpVectors(startTarget, targetTarget, t)
+
+      if (ortho) {
+        ortho.zoom = startZoom + (targetZoom - startZoom) * t
+        ortho.updateProjectionMatrix()
+      } else if (cam instanceof THREE.PerspectiveCamera) {
+        cam.updateProjectionMatrix()
+      }
+
+      controls.update()
+
+      if (progress < 1) {
+        homeAnimRef.current = requestAnimationFrame(animateHome)
+      } else {
+        cam.position.copy(targetPos)
+        controls.target.copy(targetTarget)
+        if (ortho) {
+          ortho.left = (-fSize * aspect) / 2
+          ortho.right = (fSize * aspect) / 2
+          ortho.top = fSize / 2
+          ortho.bottom = -fSize / 2
+          ortho.zoom = targetZoom
+          ortho.updateProjectionMatrix()
+        }
+        controls.update()
+        homeAnimRef.current = null
+      }
+    }
+
+    homeAnimRef.current = requestAnimationFrame(animateHome)
+  }
+
   const [internalHoveredIdx, setInternalHoveredIdx] = useState<number | null>(null)
   const effectiveHoveredIdx =
     hoveredIndex !== undefined && hoveredIndex !== null ? hoveredIndex : internalHoveredIdx
   const setInternalHoveredIdxRef = useRef(setInternalHoveredIdx)
   setInternalHoveredIdxRef.current = setInternalHoveredIdx
 
-  const [crossSectionFreq, setCrossSectionFreq] = useState<number>(50)
-  const [showCrossSliceSlider, setShowCrossSliceSlider] = useState<boolean>(true)
+  const [crossSectionFreq, setCrossSectionFreq] = useState<number>(0)
 
   const fMin = Math.max(0, freqMin ?? 0)
   const fMax = Math.max(fMin + 1, freqMax ?? maxFreqCutoff ?? 1000)
@@ -452,7 +533,7 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
   const sanitizedSlicesRef = useRef<WaterfallSlice[]>([])
   const freqMinRef = useRef<number>(fMin)
   const freqMaxRef = useRef<number>(fMax)
-  const handleSelectSliceRef = useRef<(idx: number | null) => void>(() => {})
+  const handleSelectSliceRef = useRef<(idx: number | null) => void>(() => { })
   const onHoverIndexRef = useRef<((idx: number | null) => void) | undefined>(undefined)
   const boxDimsRef = useRef({ width: 34, depth: 28, height: 16, numSlices: 0 })
 
@@ -603,12 +684,13 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
     sceneRef.current = scene
 
     // 2. Camera (Tuned near/far ratio to maximize 24-bit Z-buffer precision & eliminate Z-fighting)
-    const camera = new THREE.PerspectiveCamera(38, width / height, 1.0, 300)
-    camera.position.set(30, 22, 34)
+    const aspect = width / height
+    const camera = new THREE.PerspectiveCamera(38, aspect, 1.0, 300)
+    camera.position.set(30, 27.8, 34)
+    camera.lookAt(0, 5.8, 0)
     cameraRef.current = camera
 
-    const fSize = 38
-    const aspect = width / height
+    const fSize = calculateOrthoFSize(width, height)
     const orthoCamera = new THREE.OrthographicCamera(
       (-fSize * aspect) / 2,
       (fSize * aspect) / 2,
@@ -617,13 +699,13 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       0.1,
       400
     )
-    orthoCamera.position.set(32, 24, 34)
-    orthoCamera.lookAt(0, 4, 0)
+    orthoCamera.position.set(30, 27.8, 34)
+    orthoCamera.lookAt(0, 5.8, 0)
     orthoCameraRef.current = orthoCamera
 
-    activeCameraRef.current = camera
-    isOrthoCameraRef.current = false
-    setIsOrthoCamera(false)
+    activeCameraRef.current = orthoCamera
+    isOrthoCameraRef.current = true
+    setIsOrthoCamera(true)
 
     // 3. Renderer
     const renderer = new THREE.WebGLRenderer({
@@ -638,17 +720,27 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
     rendererRef.current = renderer
 
     // 4. Smooth OrbitControls (Lower damping for buttery cinematic rotation, bounded polar angle)
-    const controls = new OrbitControls(camera, renderer.domElement)
+    const controls = new OrbitControls(orthoCamera, renderer.domElement)
     controls.enableDamping = true
     controls.dampingFactor = 0.05
-    controls.target.set(0, 4, 0)
+    controls.target.set(0, 5.8, 0)
     controls.maxPolarAngle = Math.PI / 2 - 0.02 // Prevent dipping below ground plane
     controls.minDistance = 10
     controls.maxDistance = 150
+    controls.minZoom = 0.4
+    controls.maxZoom = 4.0
     controls.rotateSpeed = 0.85
     controls.zoomSpeed = 0.85
     controls.panSpeed = 0.85
     controlsRef.current = controls
+
+    const onControlStart = () => {
+      if (homeAnimRef.current !== null) {
+        cancelAnimationFrame(homeAnimRef.current)
+        homeAnimRef.current = null
+      }
+    }
+    controls.addEventListener("start", onControlStart)
 
     // 5. Lighting (Balanced ambient and directional fill)
     const ambientLight = new THREE.AmbientLight(isDark ? 0xb0c4de : 0xffffff, isDark ? 0.95 : 1.2)
@@ -895,7 +987,7 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       }
       if (orthoCameraRef.current) {
         const aspect = w / h
-        const fSize = 38
+        const fSize = calculateOrthoFSize(w, h)
         orthoCameraRef.current.left = (-fSize * aspect) / 2
         orthoCameraRef.current.right = (fSize * aspect) / 2
         orthoCameraRef.current.top = fSize / 2
@@ -908,6 +1000,11 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
     observer.observe(container)
 
     return () => {
+      if (homeAnimRef.current !== null) {
+        cancelAnimationFrame(homeAnimRef.current)
+        homeAnimRef.current = null
+      }
+      controls.removeEventListener("start", onControlStart)
       domEl.removeEventListener("pointerdown", handlePointerDown)
       domEl.removeEventListener("pointerup", handlePointerUp)
       domEl.removeEventListener("pointermove", handlePointerMove)
@@ -924,26 +1021,22 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
   // Camera Preset Updates
   // -------------------------------------------------------------
   useEffect(() => {
-    const camera = cameraRef.current
     const controls = controlsRef.current
-    if (!camera || !controls) return
+    if (!controls) return
 
-    if (isOrthoCameraRef.current) {
-      isOrthoCameraRef.current = false
-      setIsOrthoCamera(false)
-      controls.object = camera
-      activeCameraRef.current = camera
-    }
+    controls.target.set(0, 5.8, 0)
+    const isOrtho = isOrthoCameraRef.current
+    const cam = isOrtho ? orthoCameraRef.current : cameraRef.current
+    if (!cam) return
 
-    controls.target.set(0, 4, 0)
     if (cameraPreset === "iso") {
-      camera.position.set(30, 22, 34)
+      cam.position.set(30, 27.8, 34)
     } else if (cameraPreset === "front") {
-      camera.position.set(0, 8, 42)
+      cam.position.set(0, 5.8, 48)
     } else if (cameraPreset === "top") {
-      camera.position.set(0, 48, 0.001)
+      cam.position.set(0, 52, 0.001)
     } else if (cameraPreset === "side") {
-      camera.position.set(44, 8, 0)
+      cam.position.set(48, 5.8, 0)
     }
     controls.update()
   }, [cameraPreset])
@@ -962,7 +1055,7 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
           cameraRef.current.updateProjectionMatrix()
           if (orthoCameraRef.current) {
             const aspect = w / h
-            const fSize = 38
+            const fSize = calculateOrthoFSize(w, h)
             orthoCameraRef.current.left = (-fSize * aspect) / 2
             orthoCameraRef.current.right = (fSize * aspect) / 2
             orthoCameraRef.current.top = fSize / 2
@@ -998,7 +1091,7 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       const child = meshGroup.children[0]
       meshGroup.remove(child)
       if ((child as THREE.Mesh).geometry) {
-        ;(child as THREE.Mesh).geometry.dispose()
+        ; (child as THREE.Mesh).geometry.dispose()
       }
       if ((child as THREE.Mesh).material) {
         const mat = (child as THREE.Mesh).material
@@ -1011,8 +1104,8 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       const child = textGroup.children[0]
       textGroup.remove(child)
       if ((child as THREE.Sprite).material) {
-        ;(child as THREE.Sprite).material.map?.dispose()
-        ;(child as THREE.Sprite).material.dispose()
+        ; (child as THREE.Sprite).material.map?.dispose()
+          ; (child as THREE.Sprite).material.dispose()
       }
     }
 
@@ -1025,7 +1118,7 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
     boxDimsRef.current = { width: boxWidth, depth: boxDepth, height: boxHeight, numSlices }
 
     const axisColor = isDark ? 0x475569 : 0x94a3b8
-    const gridColor = isDark ? 0x1e293b : 0xe2e8f0
+    const gridColor = isDark ? 0x334155 : 0xcbd5e1
     const wallColor = isDark ? 0x090e1a : 0xf1f5f9
 
     // =========================================================
@@ -1093,7 +1186,7 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       const gridMat = new THREE.LineBasicMaterial({
         color: gridColor,
         transparent: true,
-        opacity: isDark ? 0.6 : 0.75,
+        opacity: isDark ? 0.60 : 0.55,
         depthWrite: false,
       })
       const floorLine = new THREE.Line(floorLineGeo, gridMat)
@@ -1112,38 +1205,39 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       // Tick mark on front floor edge
       const tickGeo = new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(xPos, 0, boxDepth / 2),
-        new THREE.Vector3(xPos, 0, boxDepth / 2 + 0.35),
+        new THREE.Vector3(xPos, 0, boxDepth / 2 + 0.3),
       ])
       const tickMat = new THREE.LineBasicMaterial({
-        color: isDark ? axisColor : 0x64748b,
+        color: isDark ? 0x475569 : 0x94a3b8,
         depthWrite: false,
       })
       meshGroup.add(new THREE.Line(tickGeo, tickMat))
 
-      // Crisp scientific frequency number under tick
+      // Crisp scientific frequency number under tick (inset corner tick slightly to avoid collision)
       const freqVal = Math.round(fMin + frac * (fMax - fMin))
       const freqSprite = makeTextSprite({
         text: `${freqVal}`,
-        color: isDark ? "#cbd5e1" : "#1e293b",
+        color: isDark ? "#64748b" : "#64748b",
         isDark,
-        fontSize: 22,
-        scale: 0.75,
+        fontSize: 20,
+        scale: 0.62,
         fontWeight: "500",
       })
-      freqSprite.position.set(xPos, -0.6, boxDepth / 2 + 1.2)
+      const adjustedX = t === numFreqTicks ? xPos - 0.4 : xPos
+      freqSprite.position.set(adjustedX, -0.45, boxDepth / 2 + 0.9)
       textGroup.add(freqSprite)
     }
 
-    // Centered Frequency Axis Title
+    // Centered Frequency Axis Title (blue color, minimal typography)
     const freqTitle = makeTextSprite({
       text: "Frequency (Hz)",
       color: isDark ? "#38bdf8" : "#0284c7",
       isDark,
-      fontSize: 24,
-      scale: 0.92,
+      fontSize: 21,
+      scale: 0.75,
       fontWeight: "600",
     })
-    freqTitle.position.set(0, -1.6, boxDepth / 2 + 3.0)
+    freqTitle.position.set(0, -1.2, boxDepth / 2 + 2.5)
     textGroup.add(freqTitle)
 
     // =========================================================
@@ -1163,7 +1257,7 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       const gridMat = new THREE.LineBasicMaterial({
         color: gridColor,
         transparent: true,
-        opacity: isDark ? 0.6 : 0.65,
+        opacity: isDark ? 0.60 : 0.55,
         depthWrite: false,
       })
       const backLine = new THREE.Line(backLineGeo, gridMat)
@@ -1179,13 +1273,13 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       leftLine.renderOrder = -2
       meshGroup.add(leftLine)
 
-      // Tick mark on FRONT-LEFT vertical post (prominent, never obscured behind slices)
+      // Tick mark on FRONT-LEFT vertical post
       const tickGeo = new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(-boxWidth / 2, yVal, boxDepth / 2),
-        new THREE.Vector3(-boxWidth / 2 - 0.4, yVal, boxDepth / 2),
+        new THREE.Vector3(-boxWidth / 2 - 0.35, yVal, boxDepth / 2),
       ])
       const tickMat = new THREE.LineBasicMaterial({
-        color: isDark ? axisColor : 0x475569,
+        color: isDark ? 0x475569 : 0x94a3b8,
         depthWrite: false,
       })
       meshGroup.add(new THREE.Line(tickGeo, tickMat))
@@ -1193,32 +1287,32 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       // Amplitude number brought forward to front-left
       const ampSprite = makeTextSprite({
         text: ampLabelVal,
-        color: isDark ? "#cbd5e1" : "#1e293b",
+        color: isDark ? "#64748b" : "#64748b",
         isDark,
-        fontSize: 22,
-        scale: 0.72,
+        fontSize: 20,
+        scale: 0.62,
         fontWeight: "500",
       })
-      ampSprite.position.set(-boxWidth / 2 - 1.5, yVal, boxDepth / 2 + 0.2)
+      ampSprite.position.set(-boxWidth / 2 - 1.1, yVal, boxDepth / 2 + 0.2)
       textGroup.add(ampSprite)
     }
 
-    // Amplitude Axis Title (brought forward to front-left top)
+    // Amplitude Axis Title (blue color, minimal typography)
     const ampTitle = makeTextSprite({
       text: `Amplitude (${unitSuffix})`,
       color: isDark ? "#38bdf8" : "#0284c7",
       isDark,
-      fontSize: 24,
-      scale: 0.9,
+      fontSize: 21,
+      scale: 0.75,
       fontWeight: "600",
     })
-    ampTitle.position.set(-boxWidth / 2 - 2.0, boxHeight + 1.2, boxDepth / 2 + 0.4)
+    ampTitle.position.set(-boxWidth / 2 - 1.2, boxHeight + 0.8, boxDepth / 2 + 0.2)
     textGroup.add(ampTitle)
 
     // =========================================================
-    // 4. Timeline Z-Axis (Right Floor Edge)
+    // 4. Timeline Z-Axis (Right Floor Edge): Horizontal, Clean Ticks
     // =========================================================
-    const numTimeTicks = Math.min(numSlices, 5)
+    const numTimeTicks = Math.min(numSlices, 4)
     for (let k = 0; k < numTimeTicks; k++) {
       const frac = numTimeTicks > 1 ? k / (numTimeTicks - 1) : 0
       const zPos = (frac - 0.5) * boxDepth
@@ -1231,7 +1325,7 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       const gridMat = new THREE.LineBasicMaterial({
         color: gridColor,
         transparent: true,
-        opacity: isDark ? 0.6 : 0.65,
+        opacity: isDark ? 0.60 : 0.55,
         depthWrite: false,
       })
       const floorLine = new THREE.Line(floorLineGeo, gridMat)
@@ -1250,48 +1344,53 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       // Right edge tick mark
       const tickGeo = new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(boxWidth / 2, 0, zPos),
-        new THREE.Vector3(boxWidth / 2 + 0.35, 0, zPos),
+        new THREE.Vector3(boxWidth / 2 + 0.3, 0, zPos),
       ])
       const tickMat = new THREE.LineBasicMaterial({
-        color: isDark ? axisColor : 0x475569,
+        color: isDark ? 0x475569 : 0x94a3b8,
         depthWrite: false,
       })
       meshGroup.add(new THREE.Line(tickGeo, tickMat))
 
-      // Slice timestamp label on the right side
+      // Clean, compact horizontal slice timestamp label
       const sIdx = Math.round(frac * (numSlices - 1))
       const slice = sanitizedSlices[sIdx]
       if (slice) {
         let dateLabel = ""
         if (slice.timestamp) {
           const d = new Date(slice.timestamp)
-          dateLabel = `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`
+          const month = d.toLocaleDateString(undefined, { month: "short" })
+          const day = d.getDate()
+          const hours = String(d.getHours()).padStart(2, "0")
+          const mins = String(d.getMinutes()).padStart(2, "0")
+          dateLabel = `${month} ${day} ${hours}:${mins}`
         } else {
           dateLabel = `#${slice.checkpointId}`
         }
         const timeSprite = makeTextSprite({
           text: dateLabel,
-          color: isDark ? "#94a3b8" : "#334155",
+          color: isDark ? "#64748b" : "#64748b",
           isDark,
-          fontSize: 20,
-          scale: 0.68,
+          fontSize: 19,
+          scale: 0.58,
           fontWeight: "500",
         })
-        timeSprite.position.set(boxWidth / 2 + 2.2, 0, Math.min(zPos, boxDepth / 2 - 0.4))
+        const adjustedZ = k === numTimeTicks - 1 ? Math.min(zPos, boxDepth / 2 - 1.5) : zPos
+        timeSprite.position.set(boxWidth / 2 + 2.5, 0, adjustedZ)
         textGroup.add(timeSprite)
       }
     }
 
-    // Timeline Axis Title along right edge - centered at Z = 0 to prevent corner collisions
+    // Timeline Axis Title along right edge (blue color, minimal typography)
     const timeTitle = makeTextSprite({
-      text: "Timeline / Date →",
+      text: "Timeline",
       color: isDark ? "#38bdf8" : "#0284c7",
       isDark,
-      fontSize: 22,
-      scale: 0.88,
+      fontSize: 21,
+      scale: 0.75,
       fontWeight: "600",
     })
-    timeTitle.position.set(boxWidth / 2 + 4.8, 0, 0)
+    timeTitle.position.set(boxWidth / 2 + 4.0, 0, 0)
     textGroup.add(timeTitle)
 
     // =========================================================
@@ -1324,9 +1423,9 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       new THREE.Vector3(-boxWidth / 2, boxHeight, boxDepth / 2),
     ])
     const frameMat = new THREE.LineBasicMaterial({
-      color: isDark ? axisColor : 0x94a3b8,
+      color: isDark ? 0x475569 : 0x94a3b8,
       transparent: true,
-      opacity: isDark ? 0.5 : 0.65,
+      opacity: isDark ? 0.45 : 0.50,
       depthWrite: false,
     })
     const boundingFrame = new THREE.LineSegments(frameGeo, frameMat)
@@ -1670,7 +1769,7 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
       const child = highlightGroup.children[0]
       highlightGroup.remove(child)
       if ((child as THREE.Mesh).geometry) {
-        ;(child as THREE.Mesh).geometry.dispose()
+        ; (child as THREE.Mesh).geometry.dispose()
       }
       if ((child as THREE.Mesh).material) {
         const mat = (child as THREE.Mesh).material
@@ -1678,8 +1777,8 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
         else mat.dispose()
       }
       if ((child as THREE.Sprite).material) {
-        ;(child as THREE.Sprite).material.map?.dispose()
-        ;(child as THREE.Sprite).material.dispose()
+        ; (child as THREE.Sprite).material.map?.dispose()
+          ; (child as THREE.Sprite).material.dispose()
       }
     }
 
@@ -1980,9 +2079,9 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
 
   const currentHoveredSlice =
     slices.length > 0 &&
-    effectiveHoveredIdx != null &&
-    effectiveHoveredIdx >= 0 &&
-    effectiveHoveredIdx < slices.length
+      effectiveHoveredIdx != null &&
+      effectiveHoveredIdx >= 0 &&
+      effectiveHoveredIdx < slices.length
       ? slices[effectiveHoveredIdx]
       : null
 
@@ -1995,11 +2094,10 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
           <button
             type="button"
             onClick={() => setViewMode("split")}
-            className={`px-2 py-0.5 rounded font-medium flex items-center gap-1 cursor-pointer transition-all ${
-              activeViewMode === "split"
+            className={`px-2 py-0.5 rounded font-medium flex items-center gap-1 cursor-pointer transition-all ${activeViewMode === "split"
                 ? "bg-sky-500/15 text-sky-400 font-semibold shadow-2xs border border-sky-500/25"
                 : "text-muted-foreground hover:text-foreground hover:bg-muted/30"
-            }`}
+              }`}
             title="Split: 3D Waterfall + 2D Cross-Section"
           >
             <LayoutGrid className="h-3 w-3" />
@@ -2009,11 +2107,10 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
           <button
             type="button"
             onClick={() => setViewMode("3d")}
-            className={`px-2 py-0.5 rounded font-medium flex items-center gap-1 cursor-pointer transition-all ${
-              activeViewMode === "3d"
+            className={`px-2 py-0.5 rounded font-medium flex items-center gap-1 cursor-pointer transition-all ${activeViewMode === "3d"
                 ? "bg-sky-500/15 text-sky-400 font-semibold shadow-2xs border border-sky-500/25"
                 : "text-muted-foreground hover:text-foreground hover:bg-muted/30"
-            }`}
+              }`}
             title="Full 3D View"
           >
             <Box className="h-3 w-3" />
@@ -2023,11 +2120,10 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
           <button
             type="button"
             onClick={() => setViewMode("2d")}
-            className={`px-2 py-0.5 rounded font-medium flex items-center gap-1 cursor-pointer transition-all ${
-              activeViewMode === "2d"
+            className={`px-2 py-0.5 rounded font-medium flex items-center gap-1 cursor-pointer transition-all ${activeViewMode === "2d"
                 ? "bg-sky-500/15 text-sky-400 font-semibold shadow-2xs border border-sky-500/25"
                 : "text-muted-foreground hover:text-foreground hover:bg-muted/30"
-            }`}
+              }`}
             title="Full 2D Cross-Section View"
           >
             <Activity className="h-3 w-3" />
@@ -2048,29 +2144,27 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
               ? { height: `${splitTopPercent}%`, minHeight: 250 }
               : undefined
           }
-          className={`relative w-full overflow-hidden ${
-            activeViewMode === "2d"
+          className={`relative w-full overflow-hidden ${activeViewMode === "2d"
               ? "hidden"
               : activeViewMode === "split"
-              ? "shrink-0"
-              : "h-full"
-          }`}
+                ? "shrink-0"
+                : "h-full"
+            }`}
         >
           <div
             ref={mountRef}
             className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"
           />
 
-          {/* 3D Viewport Bottom Left HUD: Single Icon to Switch between Ortho and Persp */}
-          <div className="absolute bottom-2.5 left-3 z-20 flex items-center select-none">
+          {/* 3D Viewport Bottom Left HUD: Ortho/Persp Icon + Home View Reset Button */}
+          <div className="absolute bottom-2.5 left-3 z-20 flex items-center gap-1 select-none">
             <button
               type="button"
               onClick={toggleOrthoPersp}
-              className={`p-1.5 rounded-md border backdrop-blur-md transition-all cursor-pointer shadow-xs ${
-                isOrthoCamera
+              className={`p-1.5 rounded-md border backdrop-blur-md transition-all cursor-pointer shadow-xs ${isOrthoCamera
                   ? "bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/40 shadow-sky-500/10 hover:bg-sky-500/25"
                   : "bg-card/85 dark:bg-neutral-900/85 text-muted-foreground hover:text-foreground border-border/60 hover:bg-muted/40"
-              }`}
+                }`}
               title={
                 isOrthoCamera
                   ? "Orthographic View active (Click to switch to Perspective)"
@@ -2080,86 +2174,17 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
             >
               <Box className="h-3.5 w-3.5" />
             </button>
+
+            <button
+              type="button"
+              onClick={resetToHomeView}
+              className="p-1.5 rounded-md border backdrop-blur-md transition-all cursor-pointer shadow-xs bg-card/85 dark:bg-neutral-900/85 text-muted-foreground hover:text-foreground border-border/60 hover:bg-muted/40 hover:text-sky-400"
+              title="Reset camera to default home view"
+              aria-label="Reset Camera to Home View"
+            >
+              <Home className="h-3.5 w-3.5" />
+            </button>
           </div>
-
-          {/* 3D Viewport Controls Column: Spectral Slice (before) + Cross Slice (after), dense and minimal */}
-          {activeViewMode !== "2d" && (
-            <div className="absolute bottom-2.5 right-3 z-20 flex flex-col items-end gap-1.5 select-none transition-all">
-              {/* 1. Spectral Slice Control (Dense & Minimal) */}
-              {totalSlices > 0 && (
-                <div className="flex items-center gap-1.5 bg-card/90 dark:bg-neutral-950/90 backdrop-blur-md px-2 py-0.5 rounded-full border border-sky-500/30 text-sky-600 dark:text-sky-300 shadow-xs">
-                  <span className="text-[10px] font-mono font-medium text-sky-600 dark:text-sky-400 uppercase tracking-wider pl-0.5">
-                    Spectral Slice
-                  </span>
-                  <div className="flex items-center">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectSlice(Math.max(0, activeSliceIdx - 1))}
-                      disabled={activeSliceIdx <= 0}
-                      className="w-4 h-4 flex items-center justify-center rounded-full hover:bg-muted text-sky-600/70 dark:text-sky-400/70 hover:text-sky-700 dark:hover:text-sky-200 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-                      title="Previous slice"
-                    >
-                      <ChevronLeft className="h-3 w-3" />
-                    </button>
-                    <span className="font-mono text-[10px] text-muted-foreground px-0.5 min-w-[28px] text-center">
-                      <strong className="text-sky-600 dark:text-sky-400 font-semibold">{activeSliceIdx + 1}</strong>
-                      <span className="opacity-40">/{totalSlices}</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectSlice(Math.min(totalSlices - 1, activeSliceIdx + 1))}
-                      disabled={activeSliceIdx >= totalSlices - 1}
-                      className="w-4 h-4 flex items-center justify-center rounded-full hover:bg-muted text-sky-600/70 dark:text-sky-400/70 hover:text-sky-700 dark:hover:text-sky-200 disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-                      title="Next slice"
-                    >
-                      <ChevronRight className="h-3 w-3" />
-                    </button>
-                  </div>
-                  {totalSlices > 1 && (
-                    <div className="w-20 sm:w-24 md:w-28 flex items-center">
-                      <Slider
-                        value={[activeSliceIdx]}
-                        min={0}
-                        max={totalSlices - 1}
-                        step={1}
-                        onValueChange={(vals) => handleSelectSlice(vals[0] ?? 0)}
-                        className="py-0 cursor-pointer"
-                        trackClassName="h-1 bg-muted dark:bg-neutral-800 border-none"
-                        rangeClassName="bg-sky-500"
-                        thumbClassName="h-2.5 w-2.5 border-2 border-sky-500 bg-white ring-0 hover:scale-125 transition-transform"
-                      />
-                    </div>
-                  )}
-                  <span className="font-mono font-bold text-sky-600 dark:text-sky-400 text-[10.5px] min-w-[36px] text-right pr-0.5">
-                    #{sanitizedSlices[activeSliceIdx]?.checkpointId ?? activeSliceIdx + 1}
-                  </span>
-                </div>
-              )}
-
-              {/* 2. Cross Slice Control (Dense & Minimal) */}
-              <div className="flex items-center gap-1.5 bg-card/90 dark:bg-neutral-950/90 backdrop-blur-md px-2 py-0.5 rounded-full border border-rose-500/30 text-rose-600 dark:text-rose-300 shadow-xs">
-                <span className="text-[10px] font-mono font-medium text-rose-600 dark:text-rose-400 uppercase tracking-wider pl-0.5">
-                  Cross Slice
-                </span>
-                <div className="w-20 sm:w-24 md:w-28 flex items-center">
-                  <Slider
-                    value={[crossSectionFreq]}
-                    min={fMin}
-                    max={fMax}
-                    step={0.5}
-                    onValueChange={(vals) => setCrossSectionFreq(vals[0] ?? fMin)}
-                    className="py-0 cursor-pointer"
-                    trackClassName="h-1 bg-muted dark:bg-neutral-800 border-none"
-                    rangeClassName="bg-rose-500"
-                    thumbClassName="h-2.5 w-2.5 border-2 border-rose-500 bg-white ring-0 hover:scale-125 transition-transform"
-                  />
-                </div>
-                <span className="font-mono font-bold text-rose-600 dark:text-rose-400 text-[10.5px] min-w-[50px] text-right pr-0.5">
-                  {crossSectionFreq.toFixed(1)} Hz
-                </span>
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Resizable Divider between 3D Waterfall & 2D Cross-Section (Split View) */}
@@ -2182,13 +2207,12 @@ export const Waterfall3DPlot: React.FC<Waterfall3DPlotProps> = ({
               ? { height: `calc(${100 - splitTopPercent}% - 6px)`, minHeight: 180 }
               : undefined
           }
-          className={`w-full overflow-hidden ${
-            activeViewMode === "3d"
+          className={`w-full overflow-hidden ${activeViewMode === "3d"
               ? "hidden"
               : activeViewMode === "split"
-              ? "flex-1"
-              : "h-full"
-          }`}
+                ? "flex-1"
+                : "h-full"
+            }`}
         >
           <WaterfallCrossSection2D
             slice={currentActiveSlice}

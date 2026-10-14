@@ -18,6 +18,7 @@ export interface CrossSectionSliceChartProps {
   unitSuffix?: string
   isDark?: boolean
   onSelectIndex?: (idx: number) => void
+  onHoverPoint?: (pt: CrossSectionSlicePoint | null) => void
   className?: string
 }
 
@@ -29,6 +30,7 @@ export const CrossSectionSliceChart: React.FC<CrossSectionSliceChartProps> = ({
   unitSuffix = "mm/s",
   isDark = true,
   onSelectIndex,
+  onHoverPoint,
   className = "",
 }) => {
   const chartContainerRef = useRef<HTMLDivElement>(null)
@@ -42,6 +44,9 @@ export const CrossSectionSliceChart: React.FC<CrossSectionSliceChartProps> = ({
 
   const onSelectIndexRef = useRef<((idx: number) => void) | undefined>(onSelectIndex)
   onSelectIndexRef.current = onSelectIndex
+
+  const onHoverPointRef = useRef<((pt: CrossSectionSlicePoint | null) => void) | undefined>(onHoverPoint)
+  onHoverPointRef.current = onHoverPoint
 
   const isDarkRef = useRef<boolean>(isDark)
   isDarkRef.current = isDark
@@ -259,6 +264,22 @@ export const CrossSectionSliceChart: React.FC<CrossSectionSliceChartProps> = ({
           },
         },
       ],
+      hooks: {
+        setCursor: [
+          (u) => {
+            if (!onHoverPointRef.current) return
+            const idx = u.cursor.idx
+            if (idx != null && idx >= 0 && idx < dataRef.current.length) {
+              const pt = dataRef.current[idx]
+              if (pt) {
+                onHoverPointRef.current(pt)
+                return
+              }
+            }
+            onHoverPointRef.current(null)
+          },
+        ],
+      },
     }
 
     const plotData: uPlot.AlignedData = [xValues, yValues]
@@ -275,7 +296,12 @@ export const CrossSectionSliceChart: React.FC<CrossSectionSliceChartProps> = ({
       onSelectIndexRef.current(clampedIdx)
     }
 
+    const handleMouseLeave = () => {
+      onHoverPointRef.current?.(null)
+    }
+
     container.addEventListener("click", handleCanvasClick)
+    container.addEventListener("mouseleave", handleMouseLeave)
 
     // Resize observer
     const ro = new ResizeObserver((entries) => {
@@ -290,6 +316,7 @@ export const CrossSectionSliceChart: React.FC<CrossSectionSliceChartProps> = ({
 
     return () => {
       container.removeEventListener("click", handleCanvasClick)
+      container.removeEventListener("mouseleave", handleMouseLeave)
       ro.disconnect()
       uplot.destroy()
       uplotInstanceRef.current = null

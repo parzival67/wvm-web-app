@@ -158,6 +158,9 @@ export const WorkstationWaterfallView: React.FC<WorkstationWaterfallProps> = ({
       try {
         const promises = ids.map(async (chkId) => {
           const chkInfo = availableCheckpoints.find((c) => c.id === chkId)
+          if (chkInfo && chkInfo.has_waveform === false) {
+            return []
+          }
           const dateStr = chkInfo?.start
             ? new Date(chkInfo.start).toLocaleDateString(undefined, {
                 month: "short",
@@ -443,29 +446,37 @@ export const WorkstationWaterfallSettings: React.FC<WorkstationWaterfallSettings
     setCollapsed((p) => ({ ...p, [k]: !p[k] }))
   }
 
-  // Quick sampling helpers
+  // Quick sampling helpers (filter for checkpoints with waveform data)
+  const validCheckpoints = useMemo(
+    () => availableCheckpoints.filter((c) => c.has_waveform !== false),
+    [availableCheckpoints]
+  )
+
   const handleSelectLatest = (count: number) => {
-    const subset = availableCheckpoints.slice(0, count)
+    const list = validCheckpoints.length > 0 ? validCheckpoints : availableCheckpoints
+    const subset = list.slice(0, count)
     onSelectWaterfallIds(new Set(subset.map((c) => c.id)))
   }
 
   const handleSelectSpaced = (count = 10) => {
-    if (availableCheckpoints.length <= count) {
-      onSelectWaterfallIds(new Set(availableCheckpoints.map((c) => c.id)))
+    const list = validCheckpoints.length > 0 ? validCheckpoints : availableCheckpoints
+    if (list.length <= count) {
+      onSelectWaterfallIds(new Set(list.map((c) => c.id)))
       return
     }
-    const n = availableCheckpoints.length
+    const n = list.length
     const step = (n - 1) / (count - 1)
     const set = new Set<number>()
     for (let i = 0; i < count; i++) {
       const idx = Math.round(i * step)
-      set.add(availableCheckpoints[idx].id)
+      set.add(list[idx].id)
     }
     onSelectWaterfallIds(set)
   }
 
   const handleSelectAll = () => {
-    onSelectWaterfallIds(new Set(availableCheckpoints.map((c) => c.id)))
+    const list = validCheckpoints.length > 0 ? validCheckpoints : availableCheckpoints
+    onSelectWaterfallIds(new Set(list.map((c) => c.id)))
   }
 
   const handleClear = () => {

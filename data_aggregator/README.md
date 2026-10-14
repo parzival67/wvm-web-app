@@ -2,6 +2,8 @@
 
 A high-performance edge daemon designed to run on industrial Raspberry Pi / Edge Linux gateways. It orchestrates automated cyclic burst sampling across wireless vibration sensors (WVM Nodes), ingests high-frequency raw accelerometer streams over UDP, computes real-time ISO 10816 velocity severity & bearing kinematics, manages tiered PostgreSQL time-series storage, and exposes REST and WebSocket APIs for frontend monitoring dashboards.
 
+> 📖 **Deploying multiple aggregators across shopfloor bays?** See the [Multi-Aggregator Edge Architecture Guide](../MULTI_AGGREGATOR_ARCHITECTURE.md) for network topology, Mosquitto bridging, and multi-gateway scaling.
+
 ---
 
 ## 🚀 Key Features

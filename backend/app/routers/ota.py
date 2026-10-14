@@ -7,12 +7,12 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from loguru import logger
 
 from app.config import MQTT_BROKER, PORT
 from app.db import get_db, SessionLocal
-from app.models.models import FirmwareBinary, DeviceOtaHistory
+from app.models.models import FirmwareBinary, DeviceOtaHistory, SensorHardwareConfig, MasterTable, Machine
 from app.routers.devices import get_scanner
 
 router = APIRouter(prefix="/devices/ota", tags=["devices-ota"])
@@ -115,6 +115,17 @@ def sync_device_ota_telemetry(
                     active_job.status = "IN_PROGRESS"
 
                 db.commit()
+
+            # Ensure SensorHardwareConfig persists device firmware and stays synced across reboot
+            try:
+                hw_cfg = db.query(SensorHardwareConfig).filter(SensorHardwareConfig.device_id == device_id).first()
+                if hw_cfg:
+                    if firmware_reported:
+                        hw_cfg.firmware_version = firmware_reported
+                    hw_cfg.last_sync_at = now_utc
+                    db.commit()
+            except Exception:
+                db.rollback()
     except Exception as e:
         logger.debug(f"[OTA DB Sync] Error syncing telemetry for {device_id}: {e}")
 
@@ -364,7 +375,27 @@ def get_fleet_ota_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
                     "completed_at": h.completed_at.isoformat() if h.completed_at else None,
                 }
 
+    # Query persistent SensorHardwareConfig and Machine mappings from PostgreSQL
+    hw_configs: Dict[str, SensorHardwareConfig] = {}
+    machine_mappings: Dict[str, str] = {}
+    if device_names:
+        for c in db.query(SensorHardwareConfig).filter(SensorHardwareConfig.device_id.in_(device_names)).all():
+            hw_configs[c.device_id] = c
+
+        masters = (
+            db.query(MasterTable)
+            .options(joinedload(MasterTable.machine))
+            .filter(MasterTable.device_id.in_(device_names))
+            .all()
+        )
+        for m in masters:
+            if m.device_id and m.device_id not in machine_mappings and m.machine:
+                parts = [m.machine.make, m.machine.model]
+                name_str = " ".join([p for p in parts if p]).strip()
+                machine_mappings[m.device_id] = name_str if name_str else (m.machine.type or f"Machine #{m.machine_id}")
+
     fleet_summary = []
+    SENSITIVITIES = {2: 0.000061, 4: 0.000122, 8: 0.000244, 16: 0.000488}
     for n in nodes:
         dev_id = n["device_id"]
         last_hist = last_updates.get(dev_id)
@@ -373,6 +404,18 @@ def get_fleet_ota_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
         live_progress = n.get("ota_progress", 0)
         if last_hist and last_hist["status"] == "IN_PROGRESS" and live_progress > 0:
             last_hist["progress_pct"] = live_progress
+
+        hw_cfg = hw_configs.get(dev_id)
+        current_axis = hw_cfg.measurement_axis if hw_cfg else n.get("measurement_axis", "Z")
+        current_range = hw_cfg.accel_range_g if hw_cfg else n.get("accel_range_g", 4)
+        cal_status = hw_cfg.calibration_status if hw_cfg else "CALIBRATED"
+        cal_offset = hw_cfg.calibration_offset_g if hw_cfg else 0.000
+        cal_x = hw_cfg.cal_offset_x if (hw_cfg and hw_cfg.cal_offset_x is not None) else None
+        cal_y = hw_cfg.cal_offset_y if (hw_cfg and hw_cfg.cal_offset_y is not None) else None
+        cal_z = hw_cfg.cal_offset_z if (hw_cfg and hw_cfg.cal_offset_z is not None) else None
+        last_cal = hw_cfg.last_calibrated_at.isoformat() if (hw_cfg and hw_cfg.last_calibrated_at) else None
+        last_test = hw_cfg.last_self_test_at.isoformat() if (hw_cfg and hw_cfg.last_self_test_at) else None
+        last_test_res = hw_cfg.last_self_test_result if hw_cfg else "PASSED"
 
         fleet_summary.append({
             "device_id": dev_id,
@@ -383,8 +426,19 @@ def get_fleet_ota_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "battery_v": n.get("battery_v", 0.0),
             "current_firmware": n.get("firmware", "—"),
             "ota_progress": live_progress,
-            "accel_range_g": n.get("accel_range_g", 4),
-            "measurement_axis": n.get("measurement_axis", "Z"),
+            "accel_range_g": current_range,
+            "measurement_axis": current_axis,
+            "sensitivity_g_lsb": SENSITIVITIES.get(current_range, 0.000122),
+            "calibration_status": cal_status,
+            "calibration_offset_g": cal_offset,
+            "cal_offset_x": cal_x,
+            "cal_offset_y": cal_y,
+            "cal_offset_z": cal_z,
+            "machine_name": machine_mappings.get(dev_id),
+            "last_calibrated_at": last_cal,
+            "last_self_test_at": last_test,
+            "last_self_test_result": last_test_res,
+            "db_persisted": True,
             "port": n.get("port", 12345),
             "last_seen": n.get("last_seen"),
             "last_seen_sec_ago": n.get("last_seen_sec_ago"),

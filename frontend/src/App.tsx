@@ -7,6 +7,7 @@ import { VibrationWorkstation } from "@/components/vibration/VibrationWorkstatio
 import { MachineModal } from "@/components/config/MachineModal"
 import { SensorModal } from "@/components/config/SensorModal"
 import { EngineeringHelpModal } from "@/components/vibration/EngineeringHelpModal"
+import { InfrastructureStatusModal } from "@/components/infrastructure/InfrastructureStatusModal"
 import {
   api,
   Machine,
@@ -93,6 +94,7 @@ export const AppContent: React.FC = () => {
   const [editingSensor, setEditingSensor] = useState<MasterTable | null>(null)
   const [preselectedMachineId, setPreselectedMachineId] = useState<number | undefined>(undefined)
   const [helpModalOpen, setHelpModalOpen] = useState<boolean>(false)
+  const [infraModalOpen, setInfraModalOpen] = useState<boolean>(false)
 
   // Synchronized route navigation handler
   const navigate = useCallback(
@@ -263,6 +265,7 @@ export const AppContent: React.FC = () => {
         activeNav={activeNav}
         onSelectNav={(id) => navigate(id as NavSection)}
         onOpenHelp={() => setHelpModalOpen(true)}
+        onOpenInfrastructure={() => setInfraModalOpen(true)}
       />
 
       {/* Main Workspace Area (Each section hosts its own top toolbar) */}
@@ -294,6 +297,7 @@ export const AppContent: React.FC = () => {
             <FleetOverviewPage
               machines={machines}
               masterTables={masterTables}
+              onOpenInfrastructure={() => setInfraModalOpen(true)}
               onNavigateToConfig={(machineId) => {
                 if (machineId) {
                   const m = machines.find((x) => x.id === machineId)
@@ -342,6 +346,12 @@ export const AppContent: React.FC = () => {
       <EngineeringHelpModal
         open={helpModalOpen}
         onOpenChange={setHelpModalOpen}
+      />
+
+      {/* Industrial Edge Infrastructure & Multi-Aggregator Modal */}
+      <InfrastructureStatusModal
+        open={infraModalOpen}
+        onOpenChange={setInfraModalOpen}
       />
     </div>
   )

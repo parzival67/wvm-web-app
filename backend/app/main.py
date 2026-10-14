@@ -5,7 +5,7 @@ from loguru import logger
 
 from sqlalchemy import text
 from app.db import engine, Base
-from app.models.models import Machine, MasterTable, Checkpoint, TrendMetric, WaveformChunk, StateNode, FirmwareBinary, DeviceOtaHistory
+from app.models.models import Machine, MasterTable, Checkpoint, TrendMetric, WaveformChunk, StateNode, FirmwareBinary, DeviceOtaHistory, EdgeGateway, SensorHardwareConfig
 from app.routers import (
     machine,
     master_table,
@@ -20,7 +20,8 @@ from app.routers import (
     timedomain,
     state_nodes,
     live_ws,
-    ota
+    ota,
+    infrastructure
 )
 from app.services.state_node_manager import get_state_node_manager
 
@@ -54,6 +55,11 @@ def startup_event():
             conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_current_max DOUBLE PRECISION DEFAULT 4.5"))
             conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS idle_dwell_sec DOUBLE PRECISION DEFAULT 3.0"))
             conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS cooldown_sec INTEGER DEFAULT 300"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS calibration_status VARCHAR(30) DEFAULT 'CALIBRATED'"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS calibration_offset_g DOUBLE PRECISION DEFAULT 0.000"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS last_calibrated_at TIMESTAMP"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS last_self_test_at TIMESTAMP"))
+            conn.execute(text("ALTER TABLE master_table ADD COLUMN IF NOT EXISTS last_self_test_result VARCHAR(50) DEFAULT 'PASSED'"))
 
             # Checkpoint trigger columns
             conn.execute(text("ALTER TABLE checkpoint ADD COLUMN IF NOT EXISTS trigger_type VARCHAR(20) DEFAULT 'interval'"))
@@ -70,6 +76,18 @@ def startup_event():
             logger.info("DeviceScanner initialized on startup.")
         except Exception as err:
             logger.warning(f"DeviceScanner startup init note: {err}")
+
+        # Seed edge gateways in DB if empty
+        try:
+            from app.db import SessionLocal
+            from app.routers.infrastructure import ensure_default_gateways
+            _db = SessionLocal()
+            try:
+                ensure_default_gateways(_db)
+            finally:
+                _db.close()
+        except Exception as seed_err:
+            logger.warning(f"EdgeGateway seed error: {seed_err}")
     except Exception as e:
         logger.warning(f"Database schema initialization note: {e}")
 
@@ -98,6 +116,7 @@ app.include_router(timedomain.router)
 app.include_router(state_nodes.router)
 app.include_router(live_ws.router)
 app.include_router(ota.router)
+app.include_router(infrastructure.router)
 
 
 @app.get("/")
