@@ -10,6 +10,7 @@ import time
 import socket
 import urllib.request
 import json
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
@@ -142,7 +143,7 @@ def check_tcp_port(host: str, port: int, timeout: float = 1.0) -> Dict[str, Any]
             pass
 
 
-def check_http_endpoint(url: str, timeout: float = 1.5) -> Dict[str, Any]:
+def check_http_endpoint(url: str, timeout: float = 1.2) -> Dict[str, Any]:
     """Check HTTP API endpoint and measure round-trip response time."""
     t0 = time.perf_counter()
     try:
@@ -152,18 +153,18 @@ def check_http_endpoint(url: str, timeout: float = 1.5) -> Dict[str, Any]:
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+            is_online = resp.status in (200, 301, 302, 307, 308)
             return {
-                "online": resp.status in (200, 301, 302, 307, 308),
+                "online": is_online,
                 "status_code": resp.status,
-                "latency_ms": latency_ms,
+                "latency_ms": latency_ms if is_online else None,
                 "error": None,
             }
     except Exception as e:
-        latency_ms = round((time.perf_counter() - t0) * 1000, 2)
         return {
             "online": False,
             "status_code": None,
-            "latency_ms": latency_ms,
+            "latency_ms": None,
             "error": str(e),
         }
 
@@ -306,121 +307,159 @@ def test_edge_gateway(gateway_id: str, db: Session = Depends(get_db)) -> Dict[st
 # Dynamic Infrastructure Status (Queries All Registered Gateways)
 # ---------------------------------------------------------------------------
 
+def _probe_single_gateway(gw_info: Dict[str, Any], bridge_reports: Dict[str, Any]) -> Dict[str, Any]:
+    """Test HTTP and MQTT connectivity for a single gateway in worker thread."""
+    if not gw_info.get("is_enabled", True):
+        return {
+            "id": gw_info["gateway_id"],
+            "name": gw_info["name"],
+            "role": gw_info["role"],
+            "host": gw_info["host"],
+            "location": gw_info.get("location") or "",
+            "wifi_ap_ip": gw_info.get("wifi_ap_ip") or "10.42.0.1",
+            "http_url": f"http://{gw_info['host']}:{gw_info['http_port']}",
+            "http_online": False,
+            "http_latency_ms": None,
+            "mqtt_port": gw_info["mqtt_port"],
+            "mqtt_online": False,
+            "mqtt_latency_ms": None,
+            "bridge_status": "disabled",
+            "overall_status": "disabled",
+        }
+
+    http_check = check_http_endpoint(f"http://{gw_info['host']}:{gw_info['http_port']}/docs", timeout=1.2)
+    mqtt_check = check_tcp_port(gw_info["host"], gw_info["mqtt_port"], timeout=1.0)
+
+    bridge_info = bridge_reports.get(gw_info["gateway_id"])
+    if gw_info["role"] == "primary":
+        bridge_state = "primary_broker"
+    else:
+        if bridge_info and bridge_info.get("online"):
+            bridge_state = "active"
+        elif mqtt_check["open"]:
+            bridge_state = "active"
+        else:
+            bridge_state = "disconnected"
+
+    is_online = http_check["online"] and mqtt_check["open"]
+    is_degraded = (http_check["online"] or mqtt_check["open"]) and not is_online
+    overall_status = "online" if is_online else ("degraded" if is_degraded else "offline")
+
+    best_latency = http_check["latency_ms"] if http_check["online"] else (mqtt_check["latency_ms"] if mqtt_check["open"] else None)
+
+    return {
+        "id": gw_info["gateway_id"],
+        "name": gw_info["name"],
+        "role": gw_info["role"],
+        "host": gw_info["host"],
+        "location": gw_info.get("location") or "",
+        "wifi_ap_ip": gw_info.get("wifi_ap_ip") or "10.42.0.1",
+        "http_url": f"http://{gw_info['host']}:{gw_info['http_port']}",
+        "http_online": http_check["online"],
+        "http_latency_ms": http_check["latency_ms"],
+        "mqtt_port": gw_info["mqtt_port"],
+        "mqtt_online": mqtt_check["open"],
+        "mqtt_latency_ms": mqtt_check["latency_ms"],
+        "latency_ms": best_latency,
+        "bridge_status": bridge_state,
+        "overall_status": overall_status,
+    }
+
+
 @router.get("/status")
 def get_infrastructure_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
     """
     Comprehensive infrastructure telemetry and diagnostics endpoint.
-    Dynamically tests all registered edge gateways in DB, Mosquitto LAN bridges, and TimescaleDB.
+    Dynamically tests all registered edge gateways in DB, Mosquitto LAN bridges, and TimescaleDB in parallel.
     """
     ensure_default_gateways(db)
     gateways = db.query(EdgeGateway).order_by(EdgeGateway.id.asc()).all()
+
+    # Snapshot data for thread safety
+    gw_snapshots = [
+        {
+            "gateway_id": g.gateway_id,
+            "name": g.name,
+            "role": g.role,
+            "host": g.host,
+            "http_port": g.http_port,
+            "mqtt_port": g.mqtt_port,
+            "wifi_ap_ip": g.wifi_ap_ip,
+            "location": g.location,
+            "is_enabled": g.is_enabled,
+        }
+        for g in gateways
+    ]
 
     scanner = get_scanner()
     bridge_reports = scanner.get_bridge_statuses()
     discovered_nodes = scanner.get_discovered_nodes()
 
-    # 1. Database Health Check
-    db_status: Dict[str, Any] = {
-        "host": "172.18.7.91:5432",
-        "database": "wvm_vibration_db",
-        "status": "offline",
-        "latency_ms": None,
-        "timescaledb": False,
-        "error": None,
-    }
-    t0_db = time.perf_counter()
+    # Dynamic DB host and database name from SQLAlchemy engine
     try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-            db_status["latency_ms"] = round((time.perf_counter() - t0_db) * 1000, 2)
-            db_status["status"] = "healthy"
-            try:
-                ht_check = conn.execute(text(
-                    "SELECT count(*) FROM timescaledb_information.hypertables WHERE hypertable_name = 'trend_metric'"
-                )).scalar()
-                db_status["timescaledb"] = bool(ht_check and ht_check > 0)
-            except Exception:
-                db_status["timescaledb"] = False
-    except Exception as e:
-        db_status["error"] = str(e)
-        logger.warning(f"[Infrastructure] DB health check failed: {e}")
+        db_host = f"{engine.url.host}:{engine.url.port}" if engine.url.port else str(engine.url.host or "127.0.0.1")
+        db_name = str(engine.url.database or "wvm_vibration_db")
+    except Exception:
+        db_host = "172.18.7.91:5432"
+        db_name = "wvm_vibration_db"
 
-    # 2. Dynamic Aggregators Check
-    aggregators_result: List[Dict[str, Any]] = []
-    total_aggregators = len(gateways)
-    online_aggregators = 0
+    def check_db() -> Dict[str, Any]:
+        res: Dict[str, Any] = {
+            "host": db_host,
+            "database": db_name,
+            "status": "offline",
+            "latency_ms": None,
+            "timescaledb": False,
+            "error": None,
+        }
+        t0_db = time.perf_counter()
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+                res["latency_ms"] = round((time.perf_counter() - t0_db) * 1000, 2)
+                res["status"] = "healthy"
+                try:
+                    ht_check = conn.execute(text(
+                        "SELECT count(*) FROM timescaledb_information.hypertables WHERE hypertable_name = 'trend_metric'"
+                    )).scalar()
+                    res["timescaledb"] = bool(ht_check and ht_check > 0)
+                except Exception:
+                    res["timescaledb"] = False
+        except Exception as e:
+            res["error"] = str(e)
+            logger.warning(f"[Infrastructure] DB health check failed: {e}")
+        return res
 
-    for gw in gateways:
-        if not gw.is_enabled:
-            aggregators_result.append({
-                "id": gw.gateway_id,
-                "name": gw.name,
-                "role": gw.role,
-                "host": gw.host,
-                "location": gw.location or "",
-                "wifi_ap_ip": gw.wifi_ap_ip or "10.42.0.1",
-                "http_url": f"http://{gw.host}:{gw.http_port}",
-                "http_online": False,
-                "http_latency_ms": None,
-                "mqtt_port": gw.mqtt_port,
-                "mqtt_online": False,
-                "mqtt_latency_ms": None,
-                "bridge_status": "disabled",
-                "overall_status": "disabled",
-            })
-            continue
+    def check_broker() -> Dict[str, Any]:
+        return check_tcp_port(scanner.broker, scanner.port, timeout=1.0)
 
-        http_check = check_http_endpoint(f"http://{gw.host}:{gw.http_port}/docs", timeout=1.2)
-        mqtt_check = check_tcp_port(gw.host, gw.mqtt_port, timeout=1.0)
+    # Execute DB, Broker, and all Gateway probes in parallel
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        future_db = executor.submit(check_db)
+        future_broker = executor.submit(check_broker)
+        futures_gw = [executor.submit(_probe_single_gateway, gw, bridge_reports) for gw in gw_snapshots]
 
-        bridge_info = bridge_reports.get(gw.gateway_id)
-        if gw.role == "primary":
-            bridge_state = "primary_broker"
-        else:
-            if bridge_info and bridge_info.get("online"):
-                bridge_state = "active"
-            elif mqtt_check["open"]:
-                bridge_state = "active"
-            else:
-                bridge_state = "disconnected"
+        db_status = future_db.result()
+        broker_check = future_broker.result()
+        aggregators_result = [f.result() for f in futures_gw]
 
-        is_agg_online = http_check["online"] and mqtt_check["open"]
-        if is_agg_online:
-            online_aggregators += 1
+    total_aggregators = len(aggregators_result)
+    online_aggregators = sum(1 for a in aggregators_result if a["overall_status"] == "online")
 
-        aggregators_result.append({
-            "id": gw.gateway_id,
-            "name": gw.name,
-            "role": gw.role,
-            "host": gw.host,
-            "location": gw.location or "",
-            "wifi_ap_ip": gw.wifi_ap_ip or "10.42.0.1",
-            "http_url": f"http://{gw.host}:{gw.http_port}",
-            "http_online": http_check["online"],
-            "http_latency_ms": http_check["latency_ms"],
-            "mqtt_port": gw.mqtt_port,
-            "mqtt_online": mqtt_check["open"],
-            "mqtt_latency_ms": mqtt_check["latency_ms"],
-            "bridge_status": bridge_state,
-            "overall_status": "online" if is_agg_online else ("degraded" if (http_check["online"] or mqtt_check["open"]) else "offline"),
-        })
-
-    # 3. Central MQTT Broker Status
-    broker_check = check_tcp_port(scanner.broker, scanner.port, timeout=1.0)
     broker_result = {
         "host": f"{scanner.broker}:{scanner.port}",
         "primary_host": scanner.broker,
         "primary_port": scanner.port,
         "backend_client_connected": scanner.is_connected,
         "socket_open": broker_check["open"],
-        "latency_ms": broker_check["latency_ms"],
+        "latency_ms": broker_check["latency_ms"] if broker_check["open"] else None,
         "bridge_count": len([a for a in aggregators_result if a["role"] != "primary"]),
         "active_bridges": len([a for a in aggregators_result if a["role"] != "primary" and a["bridge_status"] == "active"]),
         "bridge_reports": bridge_reports,
         "status": "connected" if (scanner.is_connected and broker_check["open"]) else "disconnected",
     }
 
-    # 4. Overall Health Assessment
+    # Overall Health Assessment
     is_fully_healthy = (
         db_status["status"] == "healthy"
         and broker_result["status"] == "connected"
@@ -428,8 +467,7 @@ def get_infrastructure_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
     )
     is_degraded = (
         db_status["status"] == "healthy"
-        and broker_result["status"] == "connected"
-        and online_aggregators > 0
+        and (broker_result["status"] == "connected" or online_aggregators > 0)
     )
 
     system_status = "healthy" if is_fully_healthy else ("degraded" if is_degraded else "critical")

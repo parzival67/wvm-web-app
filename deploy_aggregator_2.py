@@ -4,6 +4,12 @@ import time
 import posixpath
 import paramiko
 
+if sys.stdout.encoding != 'utf-8':
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
+
 REMOTE_HOST = "172.18.100.206"
 REMOTE_USER = "op"
 REMOTE_PASS = "Cmti-cmf-24"

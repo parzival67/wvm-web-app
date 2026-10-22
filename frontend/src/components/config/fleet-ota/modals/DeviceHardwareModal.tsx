@@ -113,25 +113,25 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
       }}
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-background/80 backdrop-blur-xs animate-in fade-in duration-150"
     >
-      <div className="w-full max-w-[620px] bg-card text-card-foreground border border-border/80 rounded-2xl shadow-2xl overflow-hidden flex flex-col font-sans">
+      <div
+        className={`w-full ${
+          hwModalTab === "diagnostics" ? "max-w-[640px]" : "max-w-[460px]"
+        } bg-card text-card-foreground border border-border/80 rounded-xl shadow-2xl overflow-hidden flex flex-col font-sans transition-[max-width] duration-150 ease-out`}
+      >
         {/* Modal Header */}
-        <div className="px-5 py-3.5 border-b border-border/70 bg-muted/20">
+        <div className="px-4 py-3 border-b border-border/70 bg-muted/20">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="p-1.5 rounded-lg bg-primary/10 text-primary border border-primary/20">
-                <SlidersHorizontal className="h-4 w-4" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-sm text-foreground tracking-tight">
-                  Transducer Hardware &amp; Calibration
-                </h3>
-              </div>
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal className="h-4 w-4 text-foreground/80" />
+              <h3 className="font-semibold text-sm text-foreground tracking-tight">
+                Transducer Hardware &amp; Calibration
+              </h3>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer border border-transparent hover:border-border/60"
-              title="Close modal (Esc)"
+              className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+              title="Close dialog (Esc)"
               aria-label="Close dialog"
             >
               <X className="h-4 w-4" />
@@ -139,46 +139,41 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
           </div>
 
           {/* Node Meta Bar */}
-          <div className="flex items-center justify-between mt-2.5 px-3 py-2 rounded-xl bg-background border border-border/70 text-xs font-mono">
-            <div className="flex items-center gap-2.5 truncate">
+          <div className="flex items-center justify-between mt-2.5 px-3 py-1.5 rounded-lg bg-muted/30 border border-border/70 text-xs font-mono">
+            <div className="flex items-center gap-2 truncate">
               <span
-                className={`h-2.5 w-2.5 rounded-full shrink-0 ${
-                  activeHwDevice.online
-                    ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]"
-                    : "bg-muted-foreground/40"
+                className={`h-2 w-2 rounded-full shrink-0 ${
+                  activeHwDevice.online ? "bg-emerald-500" : "bg-muted-foreground/40"
                 }`}
               />
               <span className="font-semibold text-foreground truncate">{activeHwDevice.device_id}</span>
-              <span className="text-muted-foreground/60">•</span>
+              <span className="text-muted-foreground/50">•</span>
               <span className="text-muted-foreground">{activeHwDevice.ip || "No IP"}</span>
             </div>
             <div className="flex items-center gap-2 shrink-0 text-xs">
-              <span className="text-muted-foreground">
-                FW: <strong className="text-foreground">{activeHwDevice.current_firmware || "—"}</strong>
+              <span className="text-muted-foreground font-mono">
+                FW: <strong className="text-foreground font-semibold">{activeHwDevice.current_firmware || "—"}</strong>
               </span>
-              {activeHwDevice.machine_name ? (
+              {activeHwDevice.machine_name && (
                 <>
-                  <span className="text-muted-foreground/40">|</span>
-                  <span
-                    className="text-primary font-medium font-sans truncate max-w-[200px]"
-                    title={`Mapped to ${activeHwDevice.machine_name}`}
-                  >
+                  <span className="text-muted-foreground/30">|</span>
+                  <span className="text-muted-foreground font-sans truncate max-w-[180px]">
                     {activeHwDevice.machine_name}
                   </span>
                 </>
-              ) : null}
+              )}
             </div>
           </div>
 
           {/* 3-Tab Segmented Switcher */}
-          <div className="flex items-center gap-1 mt-2.5 p-1 rounded-xl bg-muted/60 border border-border/60 text-xs">
+          <div className="flex items-center gap-1 mt-2.5 p-0.5 rounded-lg bg-muted/50 border border-border/60 text-xs">
             <button
               type="button"
               onClick={() => onChangeHwModalTab("config")}
-              className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-medium transition-all text-center cursor-pointer ${
+              className={`flex-1 py-1 px-1.5 sm:px-2 rounded-md text-xs font-medium transition-all text-center cursor-pointer truncate ${
                 hwModalTab === "config"
-                  ? "bg-card text-foreground font-semibold shadow-xs border border-border/60"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                  ? "bg-background text-foreground font-semibold shadow-2xs border border-border/70"
+                  : "text-muted-foreground hover:text-foreground hover:bg-background/40"
               }`}
             >
               Hardware Config
@@ -186,21 +181,21 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
             <button
               type="button"
               onClick={() => onChangeHwModalTab("diagnostics")}
-              className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-medium transition-all text-center cursor-pointer ${
+              className={`flex-1 py-1 px-1.5 sm:px-2 rounded-md text-xs font-medium transition-all text-center cursor-pointer truncate ${
                 hwModalTab === "diagnostics"
-                  ? "bg-card text-foreground font-semibold shadow-xs border border-border/60"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                  ? "bg-background text-foreground font-semibold shadow-2xs border border-border/70"
+                  : "text-muted-foreground hover:text-foreground hover:bg-background/40"
               }`}
             >
-              Calibration &amp; Health Tests
+              Calibration &amp; Tests
             </button>
             <button
               type="button"
               onClick={() => onChangeHwModalTab("console")}
-              className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-medium transition-all text-center cursor-pointer ${
+              className={`flex-1 py-1 px-1.5 sm:px-2 rounded-md text-xs font-medium transition-all text-center cursor-pointer truncate ${
                 hwModalTab === "console"
-                  ? "bg-card text-foreground font-semibold shadow-xs border border-border/60"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                  ? "bg-background text-foreground font-semibold shadow-2xs border border-border/70"
+                  : "text-muted-foreground hover:text-foreground hover:bg-background/40"
               }`}
             >
               Command Console
@@ -209,32 +204,23 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
         </div>
 
         {/* Modal Body */}
-        <div className="p-4 sm:p-5 overflow-y-auto space-y-3.5 text-xs max-h-[70vh]">
+        <div className="p-4 overflow-y-auto space-y-3.5 text-xs max-h-[70vh]">
           {/* TAB 1: Hardware Configuration */}
           {hwModalTab === "config" && (
-            <div className="space-y-4">
-              <div className="rounded-xl border border-border/80 overflow-hidden bg-card/60 shadow-xs">
-                <table className="w-full text-xs text-left border-collapse">
-                  <thead className="bg-muted/40 text-[11px] text-muted-foreground border-b border-border/70 font-semibold tracking-wider uppercase">
-                    <tr>
-                      <th className="py-3 px-4">Parameter</th>
-                      <th className="py-3 px-4">Active Specification</th>
-                      <th className="py-3 px-4 text-right">Selection / Setting</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/60 text-xs">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground font-sans px-0.5">
+                <span>Transducer Settings</span>
+              </div>
+              <div className="overflow-hidden rounded border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xs">
+                <table className="w-full text-xs border-collapse">
+                  <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
                     {/* Measurement Axis */}
-                    <tr className="hover:bg-muted/15 transition-colors">
-                      <td className="py-3.5 px-4 font-semibold text-xs text-foreground">
+                    <tr>
+                      <td className="py-1.5 px-3 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
                         Measurement Axis
                       </td>
-                      <td className="py-3.5 px-4 font-mono text-xs text-muted-foreground">
-                        <span className="px-2 py-0.5 rounded-md bg-muted/60 border border-border/60 text-foreground font-medium">
-                          {devAxis === "ALL" ? "Tri-Axial (X, Y, Z)" : `${devAxis}-Axis Single`}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center rounded-lg p-0.5 bg-muted/60 border border-border/70">
+                      <td className="py-1.5 px-3 text-right">
+                        <div className="inline-flex items-center rounded-md p-0.5 bg-muted/60 border border-border/70">
                           {AXIS_OPTIONS.map((opt) => {
                             const isSelected = devAxis === opt.id
                             return (
@@ -242,9 +228,9 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
                                 key={opt.id}
                                 type="button"
                                 onClick={() => onChangeDevAxis(opt.id)}
-                                className={`px-2.5 py-1 text-xs rounded-md font-medium transition-all cursor-pointer ${
+                                className={`px-2 py-0.5 text-xs rounded font-medium transition-all cursor-pointer ${
                                   isSelected
-                                    ? "bg-primary text-primary-foreground font-semibold shadow-xs"
+                                    ? "bg-primary text-primary-foreground font-semibold shadow-2xs"
                                     : "text-muted-foreground hover:text-foreground hover:bg-background/40"
                                 }`}
                               >
@@ -257,17 +243,12 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
                     </tr>
 
                     {/* Full-Scale Range */}
-                    <tr className="hover:bg-muted/15 transition-colors">
-                      <td className="py-3.5 px-4 font-semibold text-xs text-foreground">
+                    <tr>
+                      <td className="py-1.5 px-3 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
                         Full-Scale Range
                       </td>
-                      <td className="py-3.5 px-4 font-mono text-xs text-muted-foreground">
-                        <span className="px-2 py-0.5 rounded-md bg-muted/60 border border-border/60 text-foreground font-medium">
-                          {SENSITIVITY_BY_RANGE[devRange]?.label}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center rounded-lg p-0.5 bg-muted/60 border border-border/70">
+                      <td className="py-1.5 px-3 text-right">
+                        <div className="inline-flex items-center rounded-md p-0.5 bg-muted/60 border border-border/70">
                           {[2, 4, 8, 16].map((scale) => {
                             const isSelected = devRange === scale
                             return (
@@ -275,9 +256,9 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
                                 key={scale}
                                 type="button"
                                 onClick={() => onChangeDevRange(scale)}
-                                className={`px-2.5 py-1 text-xs font-mono rounded-md font-medium transition-all cursor-pointer ${
+                                className={`px-2 py-0.5 text-xs font-mono rounded font-medium transition-all cursor-pointer ${
                                   isSelected
-                                    ? "bg-primary text-primary-foreground font-semibold shadow-xs"
+                                    ? "bg-primary text-primary-foreground font-semibold shadow-2xs"
                                     : "text-muted-foreground hover:text-foreground hover:bg-background/40"
                                 }`}
                               >
@@ -288,118 +269,170 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
                         </div>
                       </td>
                     </tr>
+
+                    {/* Digital Sensitivity */}
+                    <tr>
+                      <td className="py-1.5 px-3 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                        Digital Sensitivity
+                      </td>
+                      <td className="py-1.5 px-3 text-right font-mono text-xs text-foreground font-medium tabular-nums">
+                        {SENSITIVITY_BY_RANGE[devRange]?.label || "0.000122 g/LSB"}
+                      </td>
+                    </tr>
                   </tbody>
                 </table>
               </div>
             </div>
           )}
 
-          {/* TAB 2: Calibration & Health Tests */}
+          {/* TAB 2: Calibration & Health Tests (Redesigned like Ball Bearing Kinematics in SensorModal) */}
           {hwModalTab === "diagnostics" && (
-            <div className="space-y-3">
-              {/* Zero-G Calibration Row */}
-              <div className="p-4 rounded-xl border border-border/80 bg-card/60 hover:bg-muted/10 transition-colors flex items-center justify-between gap-4 shadow-xs">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-500 shrink-0">
-                    <Compass className="h-4.5 w-4.5" />
-                  </div>
-                  <div>
-                    <span className="font-semibold text-xs text-foreground block">Zero-G Calibration</span>
-                    <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-muted-foreground font-mono">
-                      <Clock className="h-3 w-3 text-muted-foreground/60 shrink-0" />
-                      <span>{formatDate(activeHwDevice.last_calibrated_at)}</span>
-                    </div>
-                  </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Left: Zero-G Bias Calibration Table */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground font-sans px-0.5">
+                  <span className="font-semibold text-foreground text-xs">Zero-G Calibration</span>
+                  <button
+                    type="button"
+                    onClick={() => onCalibrateDevice(activeHwDevice.device_id)}
+                    disabled={calibratingHw}
+                    className="h-6 px-2.5 text-[11px] font-medium rounded border border-border/80 bg-background hover:bg-muted text-foreground hover:border-border transition-all cursor-pointer shadow-2xs inline-flex items-center gap-1.5 disabled:opacity-50 disabled:pointer-events-none"
+                  >
+                    {calibratingHw ? (
+                      <>
+                        <RotateCw className="h-3 w-3 animate-spin text-muted-foreground" />
+                        <span>Calibrating...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Compass className="h-3 w-3 text-muted-foreground" />
+                        <span>Calibrate</span>
+                      </>
+                    )}
+                  </button>
                 </div>
 
-                {/* Zero-G Calibration Values */}
-                <div className="flex items-center gap-1.5 font-mono text-xs">
-                  <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-muted/70 border border-border/70">
-                    <span className="text-muted-foreground mr-1.5 text-[11px]">X:</span>
-                    <span className="text-foreground font-semibold">{xVal ?? "0.000g"}</span>
-                  </span>
-                  <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-muted/70 border border-border/70">
-                    <span className="text-muted-foreground mr-1.5 text-[11px]">Y:</span>
-                    <span className="text-foreground font-semibold">{yVal ?? "0.000g"}</span>
-                  </span>
-                  <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-muted/70 border border-border/70">
-                    <span className="text-muted-foreground mr-1.5 text-[11px]">Z:</span>
-                    <span className="text-foreground font-semibold">{zVal ?? "0.000g"}</span>
-                  </span>
+                <div className="overflow-hidden rounded border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xs">
+                  <table className="w-full text-xs border-collapse">
+                    <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
+                      <tr>
+                        <td className="py-1.5 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                          Last Calibrated
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-mono text-xs text-foreground tabular-nums">
+                          {formatDate(activeHwDevice.last_calibrated_at)}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-1.5 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                          Status
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-mono text-xs">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                            {calStatus}
+                          </span>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-1.5 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                          X-Axis Bias
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-mono text-xs text-foreground font-semibold tabular-nums">
+                          {xVal ?? "0.000g"}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-1.5 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                          Y-Axis Bias
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-mono text-xs text-foreground font-semibold tabular-nums">
+                          {yVal ?? "0.000g"}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-1.5 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                          Z-Axis Bias
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-mono text-xs text-foreground font-semibold tabular-nums">
+                          {zVal ?? "0.000g"}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
-
-                {/* Calibrate Action */}
-                <button
-                  type="button"
-                  onClick={() => onCalibrateDevice(activeHwDevice.device_id)}
-                  disabled={calibratingHw}
-                  className="h-8 px-3.5 text-xs font-semibold rounded-lg bg-amber-500/15 hover:bg-amber-500/25 active:scale-[0.98] text-amber-400 border border-amber-500/35 hover:border-amber-500/60 cursor-pointer shadow-xs gap-1.5 transition-all shrink-0 inline-flex items-center justify-center whitespace-nowrap disabled:opacity-50 disabled:pointer-events-none"
-                >
-                  {calibratingHw ? (
-                    <>
-                      <RotateCw className="h-3.5 w-3.5 animate-spin text-amber-400" />
-                      <span>Calibrating...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Compass className="h-3.5 w-3.5 text-amber-400" />
-                      <span>Calibrate</span>
-                    </>
-                  )}
-                </button>
               </div>
 
-              {/* Hardware Self-Test Row */}
-              <div className="p-3.5 sm:p-4 rounded-xl border border-border/80 bg-card/60 hover:bg-muted/10 transition-colors flex items-center justify-between gap-4 shadow-xs">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-sky-500/10 border border-sky-500/20 text-sky-400 shrink-0">
-                    <Activity className="h-4.5 w-4.5" />
-                  </div>
-                  <div>
-                    <span className="font-semibold text-xs text-foreground block">Self-Test</span>
-                    <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-muted-foreground font-mono">
-                      <Clock className="h-3 w-3 text-muted-foreground/60 shrink-0" />
-                      <span>{formatDate(activeHwDevice.last_self_test_at)}</span>
-                    </div>
-                  </div>
+              {/* Right: Hardware Self-Test Table */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground font-sans px-0.5">
+                  <span className="font-semibold text-foreground text-xs">Hardware Self-Test</span>
+                  <button
+                    type="button"
+                    onClick={() => onSelfTestDevice(activeHwDevice.device_id)}
+                    disabled={testingHw}
+                    className="h-6 px-2.5 text-[11px] font-medium rounded border border-border/80 bg-background hover:bg-muted text-foreground hover:border-border transition-all cursor-pointer shadow-2xs inline-flex items-center gap-1.5 disabled:opacity-50 disabled:pointer-events-none"
+                  >
+                    {testingHw ? (
+                      <>
+                        <RotateCw className="h-3 w-3 animate-spin text-muted-foreground" />
+                        <span>Testing...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Activity className="h-3 w-3 text-muted-foreground" />
+                        <span>Run Self-Test</span>
+                      </>
+                    )}
+                  </button>
                 </div>
 
-                {/* Self-Test Status */}
-                <div className="flex items-center">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono font-semibold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20">
-                    <span className="h-1.5 w-1.5 rounded-full bg-purple-500" />
-                    {activeHwDevice.last_self_test_result || "PASSED"}
-                  </span>
+                <div className="overflow-hidden rounded border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xs">
+                  <table className="w-full text-xs border-collapse">
+                    <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
+                      <tr>
+                        <td className="py-1.5 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                          Last Executed
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-mono text-xs text-foreground tabular-nums">
+                          {formatDate(activeHwDevice.last_self_test_at)}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-1.5 px-2.5 text-xs text-muted-foreground font-medium border-r border-slate-200 dark:border-zinc-700/60 whitespace-nowrap">
+                          Diagnostic Result
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-mono text-xs">
+                          <span
+                            className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
+                              (activeHwDevice.last_self_test_result || "PASSED").toUpperCase() === "PASSED"
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-amber-600 dark:text-amber-400"
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                (activeHwDevice.last_self_test_result || "PASSED").toUpperCase() === "PASSED"
+                                  ? "bg-emerald-500"
+                                  : "bg-amber-500"
+                              }`}
+                            />
+                            {activeHwDevice.last_self_test_result || "PASSED"}
+                          </span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
-
-                {/* Separate Run Self-Test Button */}
-                <button
-                  type="button"
-                  onClick={() => onSelfTestDevice(activeHwDevice.device_id)}
-                  disabled={testingHw}
-                  className="h-8 px-3.5 text-xs font-semibold rounded-lg bg-sky-500/15 hover:bg-sky-500/25 active:scale-[0.98] text-sky-400 border border-sky-500/35 hover:border-sky-500/60 cursor-pointer shadow-xs gap-1.5 transition-all shrink-0 inline-flex items-center justify-center whitespace-nowrap disabled:opacity-50 disabled:pointer-events-none"
-                >
-                  {testingHw ? (
-                    <>
-                      <RotateCw className="h-3.5 w-3.5 animate-spin text-sky-400" />
-                      <span>Testing...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Activity className="h-3.5 w-3.5 text-sky-400" />
-                      <span>Run Self-Test</span>
-                    </>
-                  )}
-                </button>
               </div>
             </div>
           )}
 
           {/* TAB 3: Command Console */}
           {hwModalTab === "console" && (
-            <div className="space-y-4">
-              <div className="space-y-2">
-                <span className="text-xs font-semibold text-foreground block">
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-medium text-muted-foreground font-sans px-0.5 block">
                   MQTT Direct Transducer Command
                 </span>
                 <div className="flex items-center gap-2">
@@ -411,16 +444,16 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
                     onKeyDown={(e) => {
                       if (e.key === "Enter") onSendCustomCommand(activeHwDevice.device_id)
                     }}
-                    className="h-9 text-xs font-mono bg-background"
+                    className="h-8 text-xs font-mono bg-background"
                   />
                   <Button
                     type="button"
                     size="sm"
                     onClick={() => onSendCustomCommand(activeHwDevice.device_id)}
                     disabled={executingCmd || !customCommand.trim()}
-                    className="h-9 px-4 text-xs shrink-0 cursor-pointer gap-1.5 font-semibold rounded-lg"
+                    className="h-8 px-3 text-xs shrink-0 cursor-pointer gap-1.5 font-medium rounded-md"
                   >
-                    <Send className="h-3.5 w-3.5" />
+                    <Send className="h-3 w-3" />
                     <span>Send</span>
                   </Button>
                 </div>
@@ -428,13 +461,13 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
 
               {/* Quick Command Chips */}
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[11px] text-muted-foreground mr-1">Quick:</span>
+                <span className="text-[11px] text-muted-foreground mr-0.5">Quick:</span>
                 {["CALIBRATE", "SELF_TEST", "REBOOT", "PING", "SET_FS 4", "SET_AXIS Z"].map((cmd) => (
                   <button
                     key={cmd}
                     type="button"
                     onClick={() => onChangeCustomCommand(cmd)}
-                    className="text-[11px] px-2.5 py-1 rounded-md bg-muted/60 hover:bg-muted text-foreground/80 hover:text-foreground font-mono transition-all cursor-pointer border border-border/70 hover:border-border active:scale-[0.98]"
+                    className="text-[11px] px-2 py-0.5 rounded bg-muted/60 hover:bg-muted text-foreground/80 hover:text-foreground font-mono transition-all cursor-pointer border border-border/70 hover:border-border"
                   >
                     {cmd}
                   </button>
@@ -443,18 +476,12 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
 
               {/* Console Output */}
               {lastCmdResult && (
-                <div
-                  className={`p-3.5 rounded-xl border text-xs font-mono space-y-1.5 ${
-                    lastCmdResult.success
-                      ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400"
-                      : "bg-rose-500/10 border-rose-500/20 text-rose-600 dark:text-rose-400"
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-[11px] opacity-80">
+                <div className="p-3 rounded-lg border border-border bg-muted/30 text-xs font-mono space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                     <span>Sent: {lastCmdResult.cmd}</span>
                     <span>{lastCmdResult.time}</span>
                   </div>
-                  <p className="font-sans leading-relaxed">{lastCmdResult.msg}</p>
+                  <p className="font-sans leading-relaxed text-foreground">{lastCmdResult.msg}</p>
                 </div>
               )}
             </div>
@@ -462,13 +489,13 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
         </div>
 
         {/* Modal Dedicated Bottom Footer */}
-        <div className="px-5 py-3 border-t border-border/70 bg-muted/20 flex items-center justify-end gap-2">
+        <div className="px-4 py-2.5 border-t border-border/70 bg-muted/20 flex items-center justify-end gap-2">
           {hwModalTab === "config" ? (
             <>
               <button
                 type="button"
                 onClick={onClose}
-                className="h-8 px-3.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/70 rounded-lg transition-colors cursor-pointer"
+                className="h-7 px-3 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/70 rounded transition-colors cursor-pointer"
               >
                 Cancel
               </button>
@@ -476,16 +503,16 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
                 type="button"
                 onClick={() => onSaveHwConfig(activeHwDevice.device_id)}
                 disabled={savingHwConfig}
-                className="h-8 px-4 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer shadow-xs gap-1.5 rounded-lg transition-all active:scale-[0.98] inline-flex items-center justify-center disabled:opacity-50 disabled:pointer-events-none"
+                className="h-7 px-3 text-xs font-medium bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer shadow-2xs gap-1.5 rounded transition-all active:scale-[0.98] inline-flex items-center justify-center disabled:opacity-50 disabled:pointer-events-none"
               >
                 {savingHwConfig ? (
                   <>
-                    <RotateCw className="h-3.5 w-3.5 animate-spin" />
+                    <RotateCw className="h-3 w-3 animate-spin" />
                     <span>Saving...</span>
                   </>
                 ) : (
                   <>
-                    <Check className="h-3.5 w-3.5" />
+                    <Check className="h-3 w-3" />
                     <span>Save &amp; Apply</span>
                   </>
                 )}
@@ -495,7 +522,7 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="h-8 px-4 text-xs font-medium rounded-lg border border-border/80 bg-muted/50 hover:bg-muted text-foreground hover:border-border transition-all cursor-pointer shadow-2xs active:scale-[0.98] inline-flex items-center justify-center"
+              className="h-7 px-3.5 text-xs font-medium rounded border border-border/80 bg-background hover:bg-muted text-foreground hover:border-border transition-all cursor-pointer shadow-2xs active:scale-[0.98] inline-flex items-center justify-center"
             >
               Close
             </button>

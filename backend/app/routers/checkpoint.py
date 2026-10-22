@@ -22,6 +22,7 @@ def get_checkpoints(
     master_id: Optional[int] = Query(None, description="Filter by master_table ID"),
     machine_id: Optional[int] = Query(None, description="Filter by machine ID"),
     trigger_type: Optional[str] = Query(None, description="Filter by trigger type (interval, threshold, machining, manual)"),
+    exclude_empty: bool = Query(True, description="Exclude empty checkpoints with no measurement samples/RMS"),
     skip: int = Query(0, ge=0),
     limit: Optional[int] = Query(None, ge=1, le=10000, description="Max rows to fetch, None for all"),
     start_time: Optional[str] = Query(None, description="ISO start datetime"),
@@ -29,6 +30,8 @@ def get_checkpoints(
     db: Session = Depends(get_db)
 ):
     query = db.query(CheckpointModel)
+    if exclude_empty:
+        query = query.filter(CheckpointModel.accel_rms.isnot(None))
     if master_id is not None:
         query = query.filter(CheckpointModel.master_id == master_id)
     elif machine_id is not None:

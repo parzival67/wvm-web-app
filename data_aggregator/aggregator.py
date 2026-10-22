@@ -5,6 +5,7 @@ import struct
 import threading
 import json
 import zlib
+import ipaddress
 from collections import deque
 from datetime import datetime, timezone, timedelta
 from typing import Dict, List, Optional, Any
@@ -64,10 +65,8 @@ PACKET_STRUCT_2060 = struct.Struct("<I1024hBQB")
 PACKET_SIZE_2060 = struct.calcsize("<I1024hBQB")
 
 
-def detect_local_ip(target_ip: str) -> str:
-    """Auto-detect which local IP interface (e.g. 10.42.0.1 or 172.18.x.x) routes to the target node."""
-    if GATEWAY_IP:
-        return GATEWAY_IP
+def get_interface_ip_for_target(target_ip: str) -> str:
+    """Query OS routing table to determine which local interface IP routes to target_ip."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect((target_ip, 1))
@@ -77,6 +76,32 @@ def detect_local_ip(target_ip: str) -> str:
         return "127.0.0.1"
     finally:
         s.close()
+
+
+def detect_local_ip(target_ip: str) -> str:
+    """Auto-detect which local IP interface (e.g. 10.42.0.1 or 172.18.x.x) routes to the target node."""
+    if GATEWAY_IP:
+        return GATEWAY_IP
+    return get_interface_ip_for_target(target_ip)
+
+
+def is_node_on_local_subnet(node_ip: str) -> bool:
+    """
+    Verify if the sensor node IP is directly attached to this aggregator's local network/subnet.
+    Prevents cross-aggregator ingestion across bridged MQTT brokers.
+    """
+    try:
+        if not node_ip or node_ip.startswith("127."):
+            return False
+        local_ip = get_interface_ip_for_target(node_ip)
+        if local_ip.startswith("127."):
+            return False
+        net_node = ipaddress.ip_network(f"{node_ip}/24", strict=False)
+        net_local = ipaddress.ip_network(f"{local_ip}/24", strict=False)
+        return net_node == net_local
+    except Exception as e:
+        logger.warning(f"[AGGREGATOR] Subnet check failed for {node_ip}: {e}")
+        return False
 
 
 class UDPStreamIngester:
@@ -780,8 +805,10 @@ class VibrationDataAggregator:
         with self.nodes_lock:
             for name, info in self.discovered_nodes.items():
                 if (now - info.get("last_seen", 0)) < 30.0:
-                    port = self.port_manager.lease_port(name)
-                    online_nodes.append((name, info.get("ip"), port))
+                    node_ip = info.get("ip")
+                    if node_ip and is_node_on_local_subnet(node_ip):
+                        port = self.port_manager.lease_port(name)
+                        online_nodes.append((name, node_ip, port))
                     
         for name, ip, port in online_nodes:
             with self._meta_lock:
@@ -907,6 +934,11 @@ class VibrationDataAggregator:
 
                     if not dev_info:
                         continue  # Skip offline nodes until they heartbeat
+
+                    # Only schedule bursts for nodes on our local subnet
+                    target_ip = dev_info.get("ip")
+                    if not target_ip or not is_node_on_local_subnet(target_ip):
+                        continue
 
                     # Check if periodic interval triggering is enabled for this point
                     t_mode = (master.trigger_mode or "interval").lower()
@@ -1038,11 +1070,17 @@ class VibrationDataAggregator:
                 if port and port >= 13000:
                     logger.info(f"[AGGREGATOR] Device '{device_name}' is STREAMING on live ephemeral port {port}. Bypassing persistent database ingestion.")
                     return
+                # Verify that node is physically attached to this aggregator's local subnet
+                if not is_node_on_local_subnet(ip):
+                    logger.debug(f"[AGGREGATOR] Device '{device_name}' ({ip}) is not on local subnet. Ignoring foreign stream.")
+                    return
                 self._start_device_ingestion(device_name, ip, port)
             elif state in ("STOPPED", "IDLE"):
                 if port and port >= 13000:
                     return
-                self._stop_device_ingestion(device_name)
+                with self.streams_lock:
+                    if device_name in self.active_streams:
+                        self._stop_device_ingestion(device_name)
                 
         except Exception as e:
             logger.error(f"MQTT message parsing error: {e}")
@@ -1140,12 +1178,14 @@ class VibrationDataAggregator:
                                 except Exception:
                                     pass
 
-                                # Check if node is online
+                                # Check if node is online and on local subnet
                                 dev_info = None
                                 with self.nodes_lock:
                                     info = self.discovered_nodes.get(vibration_dev_id)
                                     if info and (now - info.get("last_seen", 0)) < 30.0:
-                                        dev_info = info
+                                        target_ip = info.get("ip")
+                                        if target_ip and is_node_on_local_subnet(target_ip):
+                                            dev_info = info
 
                                 if not is_streaming and dev_info:
                                     sustained = round(now - tracker["in_window_since"], 1)
@@ -1373,11 +1413,9 @@ class VibrationDataAggregator:
                             f"Accel RMS={checkpoint.accel_rms:.4f}g, Velocity RMS={checkpoint.velocity_rms:.2f}mm/s, ISO={checkpoint.iso_zone}"
                         )
                     else:
-                        if checkpoint.start:
-                            checkpoint.duration = round((end_time - checkpoint.start).total_seconds(), 2)
-                        checkpoint.axis = ingester.axis or self.axis or 'Z'
+                        logger.warning(f"Discarding empty Checkpoint ID {checkpoint_id} (0 samples received).")
+                        db.delete(checkpoint)
                         db.commit()
-                        logger.info(f"Finalized Checkpoint ID {checkpoint_id} (0 samples received)")
         except Exception as e:
             logger.error(f"Failed to close Checkpoint ID {checkpoint_id}: {e}")
         finally:

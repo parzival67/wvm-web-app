@@ -1,0 +1,11 @@
+[Unit]
+Description=WVM Legacy MQTT IP Redirection (192.168.137.1:1883 -> Local 1883)
+After=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash -c "/usr/sbin/iptables -t nat -C PREROUTING -d 192.168.137.1 -p tcp --dport 1883 -j REDIRECT --to-ports 1883 2>/dev/null || /usr/sbin/iptables -t nat -A PREROUTING -d 192.168.137.1 -p tcp --dport 1883 -j REDIRECT --to-ports 1883"
+
+[Install]
+WantedBy=multi-user.target

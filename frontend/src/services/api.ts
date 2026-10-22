@@ -1363,7 +1363,9 @@ export const api = {
   },
 
   getInfrastructureStatus: async (): Promise<InfrastructureStatusResponse> => {
-    const res = await apiClient.get<InfrastructureStatusResponse>("/infrastructure/status")
+    const res = await apiClient.get<InfrastructureStatusResponse>("/infrastructure/status", {
+      timeout: 8000,
+    })
     return res.data
   },
 
@@ -1423,6 +1425,7 @@ export interface InfrastructureAggregatorItem {
   mqtt_port: number
   mqtt_online: boolean
   mqtt_latency_ms: number | null
+  latency_ms?: number | null
   bridge_status: "primary_broker" | "active" | "disconnected" | string
   overall_status: "online" | "degraded" | "offline"
 }

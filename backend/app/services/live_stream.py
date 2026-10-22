@@ -550,33 +550,38 @@ class LiveStreamSession:
         try:
             cp = db.query(CheckpointModel).filter(CheckpointModel.id == cid).first()
             if cp:
-                cp.end = datetime.now()
-                cp.duration = duration_sec
-                cp.axis = "3-Axis"
-                cp.accel_rms = active_metrics.get("accel_rms")
-                cp.accel_peak = active_metrics.get("accel_peak")
-                cp.accel_p2p = active_metrics.get("accel_p2p")
-                cp.crest_factor = active_metrics.get("crest_factor")
-                cp.kurtosis = active_metrics.get("kurtosis")
-                cp.velocity_rms = active_metrics.get("velocity_rms")
-                cp.iso_zone = active_metrics.get("iso_zone")
-                cp.trigger_details = {
-                    "source": "live_recording",
-                    "mode": "3_axis_simultaneous",
-                    "triaxial": {
-                        "x": metrics_x,
-                        "y": metrics_y,
-                        "z": metrics_z,
-                        "resultant_accel_rms": tri_resultant_rms,
-                        "resultant_velocity_rms": tri_resultant_vel
+                if total_pts == 0:
+                    logger.warning(f"[LiveStream #{self.device_id}] Discarding empty live recording Checkpoint #{cid} (0 points).")
+                    db.delete(cp)
+                    db.commit()
+                else:
+                    cp.end = datetime.now()
+                    cp.duration = duration_sec
+                    cp.axis = "3-Axis"
+                    cp.accel_rms = active_metrics.get("accel_rms")
+                    cp.accel_peak = active_metrics.get("accel_peak")
+                    cp.accel_p2p = active_metrics.get("accel_p2p")
+                    cp.crest_factor = active_metrics.get("crest_factor")
+                    cp.kurtosis = active_metrics.get("kurtosis")
+                    cp.velocity_rms = active_metrics.get("velocity_rms")
+                    cp.iso_zone = active_metrics.get("iso_zone")
+                    cp.trigger_details = {
+                        "source": "live_recording",
+                        "mode": "3_axis_simultaneous",
+                        "triaxial": {
+                            "x": metrics_x,
+                            "y": metrics_y,
+                            "z": metrics_z,
+                            "resultant_accel_rms": tri_resultant_rms,
+                            "resultant_velocity_rms": tri_resultant_vel
+                        }
                     }
-                }
-                db.commit()
-                logger.info(
-                    f"[LiveStream #{self.device_id}] Finalized 3-Axis Checkpoint #{cid} "
-                    f"({total_pts} triplets, {duration_sec}s, Resultant RMS={tri_resultant_rms:.3f}g, "
-                    f"Vel RMS={tri_resultant_vel:.2f}mm/s)"
-                )
+                    db.commit()
+                    logger.info(
+                        f"[LiveStream #{self.device_id}] Finalized 3-Axis Checkpoint #{cid} "
+                        f"({total_pts} triplets, {duration_sec}s, Resultant RMS={tri_resultant_rms:.3f}g, "
+                        f"Vel RMS={tri_resultant_vel:.2f}mm/s)"
+                    )
         except Exception as e:
             logger.error(f"[LiveStream #{self.device_id}] Failed to finalize 3-Axis Checkpoint #{cid}: {e}")
             db.rollback()

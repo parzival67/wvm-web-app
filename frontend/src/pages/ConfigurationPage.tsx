@@ -55,9 +55,6 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
             <h1 className="text-xl font-bold text-foreground tracking-tight">
               Configuration Studio
             </h1>
-            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-primary/10 text-primary border border-primary/20">
-              Fleet &amp; Kinematics
-            </span>
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">
             Machinery fleet asset registry, sensor checkpoint mapping, firmware OTA lifecycle, and bearing kinematics

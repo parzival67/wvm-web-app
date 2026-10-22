@@ -10,7 +10,6 @@ import {
   X,
   Radio,
   RadioTower,
-  Database,
   ArrowRightLeft,
   RotateCw,
   Check,
@@ -205,35 +204,30 @@ export const GatewayManagerModal: React.FC<GatewayManagerModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-background/80 backdrop-blur-xs animate-in fade-in duration-150 font-sans">
-      <div className="w-full max-w-lg bg-card/95 border border-border/80 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Minimal Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-border/60 bg-muted/20">
-          <div className="flex items-center gap-2">
-            <div className="p-1.5 rounded-md bg-primary/10 text-primary border border-primary/20">
-              <Server className="h-3.5 w-3.5" />
-            </div>
-            <div>
-              <h3 className="font-semibold text-xs text-foreground tracking-tight">
+      <div className="w-full max-w-[680px] bg-card text-card-foreground border border-border/80 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        {/* Modal Header */}
+        <div className="px-4 py-3 border-b border-border/70 bg-muted/20">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Server className="h-4 w-4 text-foreground/80" />
+              <h3 className="font-semibold text-sm text-foreground tracking-tight">
                 Network &amp; Edge Infrastructure
               </h3>
-              <p className="text-[10.5px] text-muted-foreground font-mono">
-                Distributed edge gateways &amp; central MQTT broker
-              </p>
             </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+              title="Close modal"
+              aria-label="Close modal"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
-            title="Close modal"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
         </div>
 
-        {/* Flat Segmented Tab Switcher */}
-        <div className="flex items-center gap-1 p-0.5 mx-4 mt-3 rounded-lg bg-muted/50 border border-border/50 text-xs">
+        {/* Segmented Tab Switcher */}
+        <div className="flex items-center gap-1 p-0.5 mx-4 mt-3 rounded-lg bg-muted/50 border border-border/60 text-xs">
           <button
             type="button"
             onClick={() => {
@@ -242,8 +236,8 @@ export const GatewayManagerModal: React.FC<GatewayManagerModalProps> = ({
             }}
             className={`flex-1 py-1 px-3 rounded-md text-xs font-medium transition-all text-center cursor-pointer ${
               tab === "gateways"
-                ? "bg-background text-foreground font-semibold shadow-2xs"
-                : "text-muted-foreground hover:text-foreground"
+                ? "bg-background text-foreground font-semibold shadow-2xs border border-border/70"
+                : "text-muted-foreground hover:text-foreground hover:bg-background/40"
             }`}
           >
             Edge Gateways ({gateways.length})
@@ -256,8 +250,8 @@ export const GatewayManagerModal: React.FC<GatewayManagerModalProps> = ({
             }}
             className={`flex-1 py-1 px-3 rounded-md text-xs font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
               tab === "broker"
-                ? "bg-background text-foreground font-semibold shadow-2xs"
-                : "text-muted-foreground hover:text-foreground"
+                ? "bg-background text-foreground font-semibold shadow-2xs border border-border/70"
+                : "text-muted-foreground hover:text-foreground hover:bg-background/40"
             }`}
           >
             <span>MQTT Broker</span>
@@ -422,108 +416,137 @@ export const GatewayManagerModal: React.FC<GatewayManagerModalProps> = ({
                   </div>
                 </form>
               ) : (
-                /* Flat Gateway List */
+                /* Minimal Gateway List Table */
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex items-center justify-between text-xs px-0.5">
                     <span className="text-[11px] text-muted-foreground font-medium">
                       Configured Gateways ({gateways.length})
                     </span>
-                    <Button
+                    <button
                       type="button"
-                      variant="outline"
-                      size="sm"
                       onClick={handleStartCreate}
-                      className="h-6.5 px-2 text-[11px] gap-1 font-medium bg-background/80 border-border/70 hover:bg-muted cursor-pointer"
+                      className="h-6.5 px-2.5 text-xs gap-1 font-medium bg-background hover:bg-muted text-foreground border border-border/70 rounded transition-all cursor-pointer inline-flex items-center shadow-2xs"
                     >
                       <Plus className="h-3 w-3 text-primary" />
                       <span>Add Gateway</span>
-                    </Button>
+                    </button>
                   </div>
 
-                  <div className="space-y-1.5">
-                    {gateways.map((gw) => {
-                      const testInfo = testResults[gw.gateway_id]
-                      const liveInfo = infraStatus?.aggregators?.find((a) => a.id === gw.gateway_id)
-                      const isLive = testInfo ? testInfo.online : liveInfo?.http_online ?? true
+                  <div className="overflow-x-auto rounded border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xs">
+                    <table className="w-full text-xs border-collapse">
+                      <thead className="bg-slate-50/80 dark:bg-zinc-800/60 text-[11px] text-muted-foreground border-b border-slate-200 dark:border-zinc-700 font-medium">
+                        <tr>
+                          <th className="py-2 px-3 text-left font-medium">Gateway</th>
+                          <th className="py-2 px-2.5 text-left font-medium">Role</th>
+                          <th className="py-2 px-2.5 text-left font-medium">Endpoint</th>
+                          <th className="py-2 px-2.5 text-center font-medium">Latency</th>
+                          <th className="py-2 px-3 text-right font-medium">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
+                        {gateways.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="py-6 text-center text-xs text-muted-foreground">
+                              No edge gateways configured.
+                            </td>
+                          </tr>
+                        ) : (
+                          gateways.map((gw) => {
+                            const testInfo = testResults[gw.gateway_id]
+                            const liveInfo = infraStatus?.aggregators?.find((a) => a.id === gw.gateway_id)
+                            const isLive = testInfo ? testInfo.online : liveInfo?.http_online ?? true
+                            const latency = testInfo?.latency ?? liveInfo?.http_latency_ms
 
-                      return (
-                        <div
-                          key={gw.id}
-                          className="p-2.5 rounded-lg border border-border/60 bg-muted/20 hover:bg-muted/30 transition-all flex items-center justify-between gap-2.5"
-                        >
-                          <div className="flex items-center gap-2.5 truncate">
-                            <span
-                              className={`h-2 w-2 rounded-full shrink-0 ${
-                                isLive
-                                  ? "bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.8)]"
-                                  : "bg-rose-500"
-                              }`}
-                            />
-                            <div className="truncate">
-                              <div className="flex items-center gap-1.5 truncate">
-                                <span className="font-semibold text-xs text-foreground truncate">{gw.name}</span>
-                                <span className="text-[9.5px] font-mono px-1 py-0 rounded bg-muted text-muted-foreground">
-                                  {gw.gateway_id}
-                                </span>
-                                <span
-                                  className={`text-[9px] px-1 py-0 rounded font-mono ${
-                                    gw.role === "primary"
-                                      ? "bg-sky-500/10 text-sky-400"
-                                      : "bg-purple-500/10 text-purple-400"
-                                  }`}
-                                >
+                            return (
+                              <tr key={gw.id} className="hover:bg-slate-50/50 dark:hover:bg-zinc-800/40 transition-colors">
+                                <td className="py-2 px-3 whitespace-nowrap">
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      className={`h-2 w-2 rounded-full shrink-0 ${
+                                        isLive
+                                          ? "bg-emerald-500 shadow-[0_0_5px_rgba(16,185,129,0.8)]"
+                                          : "bg-rose-500"
+                                      }`}
+                                      title={isLive ? "Online" : "Offline"}
+                                    />
+                                    <span className="font-medium text-xs text-foreground">{gw.name}</span>
+                                  </div>
+                                  {gw.location && (
+                                    <div className="text-[10px] text-muted-foreground pl-3.5 leading-tight mt-0.5">
+                                      {gw.location}
+                                    </div>
+                                  )}
+                                </td>
+
+                                <td className="py-2 px-2.5 text-xs text-muted-foreground font-medium whitespace-nowrap">
                                   {gw.role === "primary" ? "Primary" : "Bridged"}
-                                </span>
-                              </div>
-                              <p className="font-mono text-[10px] text-muted-foreground mt-0.5 truncate">
-                                {gw.host} • HTTP :{gw.http_port} • AP {gw.wifi_ap_ip}
-                                {gw.location ? ` • ${gw.location}` : ""}
-                              </p>
-                            </div>
-                          </div>
+                                </td>
 
-                          <div className="flex items-center gap-1 shrink-0">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleTestGateway(gw)}
-                              disabled={testingId === gw.gateway_id}
-                              className="h-6 px-1.5 text-[10px] gap-1 text-muted-foreground hover:text-foreground cursor-pointer"
-                              title="Test live connectivity"
-                            >
-                              <Activity className={`h-2.5 w-2.5 ${testingId === gw.gateway_id ? "animate-spin text-sky-400" : ""}`} />
-                              <span>{testingId === gw.gateway_id ? "..." : testInfo?.latency != null ? `${testInfo.latency}ms` : "Test"}</span>
-                            </Button>
+                                <td className="py-2 px-2.5 font-mono whitespace-nowrap">
+                                  <div className="text-foreground text-[11px] leading-tight">
+                                    {gw.host}:{gw.http_port}
+                                  </div>
+                                  <div className="text-muted-foreground text-[10px] leading-tight mt-0.5">
+                                    AP {gw.wifi_ap_ip}
+                                  </div>
+                                </td>
 
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleStartEdit(gw)}
-                              className="h-6 px-1.5 text-[10px] gap-1 text-muted-foreground hover:text-foreground cursor-pointer"
-                              title="Edit gateway"
-                            >
-                              <Edit2 className="h-2.5 w-2.5" />
-                              <span>Edit</span>
-                            </Button>
+                                <td className="py-2 px-2.5 text-center font-mono text-[11px] whitespace-nowrap">
+                                  {testingId === gw.gateway_id ? (
+                                    <span className="text-sky-500 inline-flex items-center gap-1 text-[10.5px]">
+                                      <Activity className="h-3 w-3 animate-spin" />
+                                      <span>probing</span>
+                                    </span>
+                                  ) : latency != null ? (
+                                    <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                                      {latency}ms
+                                    </span>
+                                  ) : (
+                                    <span className="text-muted-foreground/50">—</span>
+                                  )}
+                                </td>
 
-                            {gateways.length > 1 && (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleDeleteGateway(gw)}
-                                className="h-6 w-6 p-0 text-muted-foreground hover:text-rose-400 cursor-pointer"
-                                title="Remove gateway"
-                              >
-                                <Trash2 className="h-2.5 w-2.5" />
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                      )
-                    })}
+                                <td className="py-2 px-3 text-right whitespace-nowrap">
+                                  <div className="inline-flex items-center gap-1 justify-end">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTestGateway(gw)}
+                                      disabled={testingId === gw.gateway_id}
+                                      className="h-6 px-2 text-[10.5px] rounded border border-border/70 bg-background hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer inline-flex items-center gap-1 font-medium shadow-2xs disabled:opacity-50"
+                                      title="Test live connectivity"
+                                    >
+                                      <Activity className={`h-2.5 w-2.5 ${testingId === gw.gateway_id ? "animate-spin text-sky-500" : ""}`} />
+                                      <span>Test</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartEdit(gw)}
+                                      className="h-6 px-2 text-[10.5px] rounded border border-border/70 bg-background hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer inline-flex items-center gap-1 font-medium shadow-2xs"
+                                      title="Edit gateway configuration"
+                                    >
+                                      <Edit2 className="h-2.5 w-2.5" />
+                                      <span>Edit</span>
+                                    </button>
+
+                                    {gateways.length > 1 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteGateway(gw)}
+                                        className="h-6 w-6 rounded border border-border/70 bg-background hover:bg-rose-50 dark:hover:bg-rose-950/40 text-muted-foreground hover:text-rose-600 transition-all cursor-pointer inline-flex items-center justify-center shadow-2xs"
+                                        title="Remove gateway"
+                                      >
+                                        <Trash2 className="h-2.5 w-2.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            )
+                          })
+                        )}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}
@@ -633,22 +656,16 @@ export const GatewayManagerModal: React.FC<GatewayManagerModalProps> = ({
           )}
         </div>
 
-        {/* Flat Bottom Strip (Only in gateways list view) */}
+        {/* Clean Bottom Footer (Only in gateways list view) */}
         {tab === "gateways" && !isEditing && (
-          <div className="px-4 py-2 border-t border-border/60 bg-muted/20 flex items-center justify-between text-[10.5px] text-muted-foreground">
-            <span className="flex items-center gap-1">
-              <Database className="h-3 w-3 text-emerald-400" />
-              <span>Persisted in PostgreSQL</span>
-            </span>
-            <Button
+          <div className="px-4 py-2.5 border-t border-border/70 bg-muted/20 flex items-center justify-end">
+            <button
               type="button"
-              variant="outline"
-              size="sm"
               onClick={onClose}
-              className="h-6 px-2.5 text-xs bg-background/80 border-border/70 text-foreground cursor-pointer"
+              className="h-7 px-3 text-xs font-medium bg-background hover:bg-muted text-foreground border border-border/70 rounded transition-colors cursor-pointer shadow-2xs"
             >
               Close
-            </Button>
+            </button>
           </div>
         )}
       </div>
