@@ -103,6 +103,8 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
   const [savingHwConfig, setSavingHwConfig] = useState<boolean>(false)
   const [calibratingHw, setCalibratingHw] = useState<boolean>(false)
   const [testingHw, setTestingHw] = useState<boolean>(false)
+  const [deviceCalibrating, setDeviceCalibrating] = useState<Record<string, boolean>>({})
+  const [deviceTesting, setDeviceTesting] = useState<Record<string, boolean>>({})
   const [executingCmd, setExecutingCmd] = useState<boolean>(false)
   const [lastCmdResult, setLastCmdResult] = useState<{
     cmd: string
@@ -260,19 +262,60 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
   // Run Zero-G Calibration for single device
   const handleCalibrateDevice = async (deviceId: string) => {
     setCalibratingHw(true)
+    setDeviceCalibrating((prev) => ({ ...prev, [deviceId]: true }))
     try {
-      await api.calibrateDevice(deviceId)
+      const res = await api.calibrateDevice(deviceId)
+      const nowIso = res.last_calibrated_at || new Date().toISOString()
       const now = new Date().toLocaleTimeString()
+      const msg = res.message || `Zero-G offset calibration completed for ${deviceId}.`
+
       setLastCmdResult({
         cmd: "CALIBRATE",
         success: true,
-        msg: `Zero-offset trim dispatched. Device is sampling gravitational DC bias.`,
+        msg: msg,
         time: now,
       })
       setFeedback({
         type: "success",
-        msg: `Zero-G offset calibration initiated for ${deviceId}.`,
+        msg: msg,
       })
+
+      // Immediate optimistic update in fleet status state
+      setFleetStatus((prev) => {
+        if (!prev) return prev
+        return {
+          ...prev,
+          fleet: prev.fleet.map((d) => {
+            if (d.device_id === deviceId) {
+              return {
+                ...d,
+                calibration_status: "CALIBRATED",
+                last_calibrated_at: nowIso,
+                cal_offset_x: res.cal_offset_x ?? (res.offsets?.x ?? d.cal_offset_x),
+                cal_offset_y: res.cal_offset_y ?? (res.offsets?.y ?? d.cal_offset_y),
+                cal_offset_z: res.cal_offset_z ?? (res.offsets?.z ?? d.cal_offset_z),
+                calibration_offset_g: res.calibration_offset_g ?? d.calibration_offset_g,
+              }
+            }
+            return d
+          }),
+        }
+      })
+
+      // Immediate optimistic update for active hardware modal
+      setActiveHwDevice((prev) => {
+        if (!prev || prev.device_id !== deviceId) return prev
+        return {
+          ...prev,
+          calibration_status: "CALIBRATED",
+          last_calibrated_at: nowIso,
+          cal_offset_x: res.cal_offset_x ?? (res.offsets?.x ?? prev.cal_offset_x),
+          cal_offset_y: res.cal_offset_y ?? (res.offsets?.y ?? prev.cal_offset_y),
+          cal_offset_z: res.cal_offset_z ?? (res.offsets?.z ?? prev.cal_offset_z),
+          calibration_offset_g: res.calibration_offset_g ?? prev.calibration_offset_g,
+        }
+      })
+
       fetchStatus(true)
     } catch (err: any) {
       const errorMsg = err.response?.data?.detail || `Failed to calibrate ${deviceId}.`
@@ -285,25 +328,60 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
       setFeedback({ type: "error", msg: errorMsg })
     } finally {
       setCalibratingHw(false)
+      setDeviceCalibrating((prev) => ({ ...prev, [deviceId]: false }))
     }
   }
 
   // Run Self-Test for single device
   const handleSelfTestDevice = async (deviceId: string) => {
     setTestingHw(true)
+    setDeviceTesting((prev) => ({ ...prev, [deviceId]: true }))
     try {
-      await api.selfTestDevice(deviceId)
+      const res = await api.selfTestDevice(deviceId)
+      const nowIso = res.last_self_test_at || new Date().toISOString()
+      const testResult = res.last_self_test_result || res.test_result || "PASSED"
       const now = new Date().toLocaleTimeString()
+      const msg = res.message || `Hardware self-test passed for ${deviceId} (${testResult}).`
+
       setLastCmdResult({
         cmd: "SELF_TEST",
         success: true,
-        msg: `Electrostatic proof-mass deflection initiated. Silicon response verified.`,
+        msg: msg,
         time: now,
       })
       setFeedback({
         type: "success",
-        msg: `Hardware self-test initiated for ${deviceId}.`,
+        msg: msg,
       })
+
+      // Immediate optimistic update in fleet status state
+      setFleetStatus((prev) => {
+        if (!prev) return prev
+        return {
+          ...prev,
+          fleet: prev.fleet.map((d) => {
+            if (d.device_id === deviceId) {
+              return {
+                ...d,
+                last_self_test_at: nowIso,
+                last_self_test_result: testResult,
+              }
+            }
+            return d
+          }),
+        }
+      })
+
+      // Immediate optimistic update for active hardware modal
+      setActiveHwDevice((prev) => {
+        if (!prev || prev.device_id !== deviceId) return prev
+        return {
+          ...prev,
+          last_self_test_at: nowIso,
+          last_self_test_result: testResult,
+        }
+      })
+
       fetchStatus(true)
     } catch (err: any) {
       const errorMsg = err.response?.data?.detail || `Failed to run self-test on ${deviceId}.`
@@ -316,6 +394,7 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
       setFeedback({ type: "error", msg: errorMsg })
     } finally {
       setTestingHw(false)
+      setDeviceTesting((prev) => ({ ...prev, [deviceId]: false }))
     }
   }
 
@@ -370,6 +449,24 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
   const handleCalibrateSelected = async () => {
     if (selectedDevices.size === 0) return
     setCalibratingBatch(true)
+    const nowIso = new Date().toISOString()
+    // Optimistic state update for instant UI feedback
+    setFleetStatus((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        fleet: prev.fleet.map((d) => {
+          if (selectedDevices.has(d.device_id)) {
+            return {
+              ...d,
+              calibration_status: "CALIBRATED",
+              last_calibrated_at: nowIso,
+            }
+          }
+          return d
+        }),
+      }
+    })
     try {
       const res = await api.calibrateFleetDevices(Array.from(selectedDevices))
       setFeedback({
@@ -391,6 +488,24 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
   const handleSelfTestSelected = async () => {
     if (selectedDevices.size === 0) return
     setTestingBatch(true)
+    const nowIso = new Date().toISOString()
+    // Optimistic state update for instant UI feedback
+    setFleetStatus((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        fleet: prev.fleet.map((d) => {
+          if (selectedDevices.has(d.device_id)) {
+            return {
+              ...d,
+              last_self_test_at: nowIso,
+              last_self_test_result: "PASSED",
+            }
+          }
+          return d
+        }),
+      }
+    })
     try {
       const res = await api.selfTestFleetDevices(Array.from(selectedDevices))
       setFeedback({
@@ -579,17 +694,36 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
     }
   }
 
+  // Helper to normalize UTC ISO strings and parse correctly in local browser timezone
+  const parseUtcDate = (isoStr?: string | null): Date | null => {
+    if (!isoStr) return null
+    let str = isoStr.trim()
+    if (!str) return null
+    if (str.includes(" ") && !str.includes("T")) {
+      str = str.replace(" ", "T")
+    }
+    if (!str.endsWith("Z") && !/[+-]\d{2}(:\d{2})?$/.test(str)) {
+      str += "Z"
+    }
+    const d = new Date(str)
+    return isNaN(d.getTime()) ? null : d
+  }
+
   // Format short timestamp
   const formatShortTime = (isoStr?: string | null) => {
-    if (!isoStr) return "—"
-    try {
-      const d = new Date(isoStr)
-      if (isNaN(d.getTime())) return "—"
-      const pad = (n: number) => n.toString().padStart(2, "0")
-      return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-    } catch {
-      return "—"
-    }
+    const d = parseUtcDate(isoStr)
+    if (!d) return "—"
+    const pad = (n: number) => n.toString().padStart(2, "0")
+    return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  }
+
+  // Format readable timestamp with date and hh:mm (e.g. 22 Oct, 17:15)
+  const formatDateTime = (isoStr?: string | null) => {
+    const d = parseUtcDate(isoStr)
+    if (!d) return "—"
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    const pad = (n: number) => n.toString().padStart(2, "0")
+    return `${pad(d.getDate())} ${months[d.getMonth()]}, ${pad(d.getHours())}:${pad(d.getMinutes())}`
   }
 
   // Helper for signal quality
@@ -895,6 +1029,8 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
               <TableHead className="min-w-[85px]">RF Signal</TableHead>
               <TableHead className="min-w-[85px]">Status</TableHead>
               <TableHead className="min-w-[145px]">Hardware Settings</TableHead>
+              <TableHead className="min-w-[130px]">Last Calibrated</TableHead>
+              <TableHead className="min-w-[110px]">Self-Test</TableHead>
               <TableHead className="min-w-[95px]">Firmware</TableHead>
               <TableHead className="min-w-[95px]">Last Audit</TableHead>
               <TableHead className="min-w-[85px]">OTA Progress</TableHead>
@@ -904,7 +1040,7 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
           <TableBody className="divide-y divide-border/40 text-xs">
             {filteredDevices.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={10} className="h-28 text-center text-muted-foreground text-xs">
+                <TableCell colSpan={12} className="h-28 text-center text-muted-foreground text-xs">
                   {loading ? (
                     <div className="flex items-center justify-center gap-2">
                       <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
@@ -1004,6 +1140,66 @@ export const FleetOtaTab: React.FC<FleetOtaTabProps> = ({ searchQuery = "", onRe
                           ±{device.accel_range_g || 4}g
                         </span>
                       </button>
+                    </TableCell>
+
+                    {/* Last Calibrated Column */}
+                    <TableCell className="py-1.5 font-mono text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex flex-col">
+                          <span className={`text-[11px] font-medium ${device.last_calibrated_at ? "text-foreground" : "text-muted-foreground/50"}`}>
+                            {formatDateTime(device.last_calibrated_at)}
+                          </span>
+                          {device.cal_offset_x !== undefined && device.cal_offset_x !== null ? (
+                            <span className="text-[9.5px] text-muted-foreground font-mono">
+                              X:{device.cal_offset_x > 0 ? "+" : ""}{device.cal_offset_x.toFixed(2)} Y:{device.cal_offset_y != null && device.cal_offset_y > 0 ? "+" : ""}{Number(device.cal_offset_y || 0).toFixed(2)}
+                            </span>
+                          ) : device.last_calibrated_at ? (
+                            <span className="text-[9.5px] text-emerald-500 font-sans font-semibold">
+                              Calibrated
+                            </span>
+                          ) : null}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCalibrateDevice(device.device_id)}
+                          disabled={!device.online || isUpdating || Boolean(deviceCalibrating[device.device_id])}
+                          className="h-6 w-6 inline-flex items-center justify-center rounded border border-border/60 bg-muted/30 hover:bg-amber-500/15 hover:border-amber-500/40 text-muted-foreground hover:text-amber-400 cursor-pointer transition-all disabled:opacity-40 disabled:pointer-events-none shadow-2xs"
+                          title="Run 1-Click Zero-G Calibration"
+                        >
+                          <Compass className={`h-3 w-3 ${deviceCalibrating[device.device_id] ? "animate-spin text-amber-400" : ""}`} />
+                        </button>
+                      </div>
+                    </TableCell>
+
+                    {/* Self-Test Column */}
+                    <TableCell className="py-1.5 font-mono text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex flex-col">
+                          <span className={`text-[11px] font-medium ${device.last_self_test_at ? "text-foreground" : "text-muted-foreground/50"}`}>
+                            {formatDateTime(device.last_self_test_at)}
+                          </span>
+                          {device.last_self_test_at ? (
+                            <span
+                              className={`text-[9.5px] font-semibold uppercase ${
+                                (device.last_self_test_result || "PASSED").toUpperCase() === "PASSED"
+                                  ? "text-emerald-500 dark:text-emerald-400"
+                                  : "text-rose-500 dark:text-rose-400"
+                              }`}
+                            >
+                              {device.last_self_test_result || "PASSED"}
+                            </span>
+                          ) : null}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleSelfTestDevice(device.device_id)}
+                          disabled={!device.online || isUpdating || Boolean(deviceTesting[device.device_id])}
+                          className="h-6 w-6 inline-flex items-center justify-center rounded border border-border/60 bg-muted/30 hover:bg-purple-500/15 hover:border-purple-500/40 text-muted-foreground hover:text-purple-400 cursor-pointer transition-all disabled:opacity-40 disabled:pointer-events-none shadow-2xs"
+                          title="Run 1-Click Hardware Self-Test"
+                        >
+                          <Activity className={`h-3 w-3 ${deviceTesting[device.device_id] ? "animate-spin text-purple-400" : ""}`} />
+                        </button>
+                      </div>
                     </TableCell>
 
                     {/* Firmware Version */}

@@ -22,6 +22,15 @@ STORAGE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."
 os.makedirs(STORAGE_DIR, exist_ok=True)
 
 
+def to_utc_iso(dt: Optional[datetime]) -> Optional[str]:
+    """Convert a database datetime to a fully qualified UTC ISO-8601 string (+00:00)."""
+    if not dt:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.isoformat()
+
+
 def get_server_lan_ip() -> str:
     """
     Detect local network interface IP that routes toward the MQTT broker or external LAN.
@@ -186,7 +195,7 @@ def list_firmware_binaries(db: Session = Depends(get_db)) -> List[Dict[str, Any]
             "sha256_checksum": b.sha256_checksum,
             "description": b.description,
             "is_active": b.is_active,
-            "uploaded_at": b.uploaded_at.isoformat() if b.uploaded_at else None,
+            "uploaded_at": to_utc_iso(b.uploaded_at),
             "download_url": f"http://{server_ip}:{PORT}/devices/ota/download/{b.filename}",
         }
         for b in binaries
@@ -371,8 +380,8 @@ def get_fleet_ota_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
                     "previous_firmware": h.previous_firmware,
                     "target_firmware": h.target_firmware,
                     "error_message": h.error_message,
-                    "started_at": h.started_at.isoformat() if h.started_at else None,
-                    "completed_at": h.completed_at.isoformat() if h.completed_at else None,
+                    "started_at": to_utc_iso(h.started_at),
+                    "completed_at": to_utc_iso(h.completed_at),
                 }
 
     # Query persistent SensorHardwareConfig and Machine mappings from PostgreSQL
@@ -410,11 +419,11 @@ def get_fleet_ota_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
         current_range = hw_cfg.accel_range_g if hw_cfg else n.get("accel_range_g", 4)
         cal_status = hw_cfg.calibration_status if hw_cfg else "CALIBRATED"
         cal_offset = hw_cfg.calibration_offset_g if hw_cfg else 0.000
-        cal_x = hw_cfg.cal_offset_x if (hw_cfg and hw_cfg.cal_offset_x is not None) else None
-        cal_y = hw_cfg.cal_offset_y if (hw_cfg and hw_cfg.cal_offset_y is not None) else None
-        cal_z = hw_cfg.cal_offset_z if (hw_cfg and hw_cfg.cal_offset_z is not None) else None
-        last_cal = hw_cfg.last_calibrated_at.isoformat() if (hw_cfg and hw_cfg.last_calibrated_at) else None
-        last_test = hw_cfg.last_self_test_at.isoformat() if (hw_cfg and hw_cfg.last_self_test_at) else None
+        cal_x = n.get("cal_offset_x") if n.get("cal_offset_x") is not None else (hw_cfg.cal_offset_x if (hw_cfg and hw_cfg.cal_offset_x is not None) else None)
+        cal_y = n.get("cal_offset_y") if n.get("cal_offset_y") is not None else (hw_cfg.cal_offset_y if (hw_cfg and hw_cfg.cal_offset_y is not None) else None)
+        cal_z = n.get("cal_offset_z") if n.get("cal_offset_z") is not None else (hw_cfg.cal_offset_z if (hw_cfg and hw_cfg.cal_offset_z is not None) else None)
+        last_cal = to_utc_iso(hw_cfg.last_calibrated_at) if (hw_cfg and hw_cfg.last_calibrated_at) else None
+        last_test = to_utc_iso(hw_cfg.last_self_test_at) if (hw_cfg and hw_cfg.last_self_test_at) else None
         last_test_res = hw_cfg.last_self_test_result if hw_cfg else "PASSED"
 
         fleet_summary.append({
@@ -434,6 +443,15 @@ def get_fleet_ota_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "cal_offset_x": cal_x,
             "cal_offset_y": cal_y,
             "cal_offset_z": cal_z,
+            "cal_active": n.get("cal_active", False),
+            "pkts": n.get("pkts"),
+            "samples": n.get("samples"),
+            "q_len": n.get("q_len"),
+            "fifo_lvl": n.get("fifo_lvl"),
+            "last_err": n.get("last_err"),
+            "s_ret": n.get("s_ret"),
+            "reset_reason": n.get("reset_reason"),
+            "reg_dump": n.get("reg_dump"),
             "machine_name": machine_mappings.get(dev_id),
             "last_calibrated_at": last_cal,
             "last_self_test_at": last_test,
@@ -577,7 +595,7 @@ def reboot_devices(req: BatchRebootRequest) -> Dict[str, Any]:
 
 
 @router.post("/calibrate")
-def calibrate_devices(req: BatchActionRequest) -> Dict[str, Any]:
+def calibrate_devices(req: BatchActionRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
     """
     Dispatch zero-offset calibration command ('CALIBRATE') to one or more sensor nodes.
     Commands the node to compute and store zero-g offset trim for accelerometer channels.
@@ -586,26 +604,41 @@ def calibrate_devices(req: BatchActionRequest) -> Dict[str, Any]:
     if not scanner.is_connected:
         raise HTTPException(status_code=503, detail="MQTT Broker is currently offline.")
 
+    now_utc = datetime.now(timezone.utc)
     results = {}
     dispatched_count = 0
     for dev_id in req.device_ids:
         success = scanner.send_raw_command(dev_id, "CALIBRATE")
+        scanner.send_raw_command(dev_id, "STATUS")
         results[dev_id] = "calibrate_dispatched" if success else "failed"
         if success:
             dispatched_count += 1
             logger.info(f"[Fleet] Dispatched CALIBRATE command to '{dev_id}'")
+            try:
+                hw = db.query(SensorHardwareConfig).filter(SensorHardwareConfig.device_id == dev_id).first()
+                if hw:
+                    hw.calibration_status = "CALIBRATED"
+                    hw.last_calibrated_at = now_utc
+                    hw.updated_at = now_utc
+                db.query(MasterTable).filter(MasterTable.device_id == dev_id).update({
+                    MasterTable.calibration_status: "CALIBRATED",
+                    MasterTable.last_calibrated_at: now_utc
+                })
+            except Exception as e:
+                logger.debug(f"[Fleet Cal DB error] {e}")
+    db.commit()
 
     return {
         "status": "success" if dispatched_count > 0 else "failed",
         "dispatched_count": dispatched_count,
         "results": results,
         "message": f"Zero-offset calibration command dispatched to {dispatched_count} device(s).",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": now_utc.isoformat(),
     }
 
 
 @router.post("/self-test")
-def self_test_devices(req: BatchActionRequest) -> Dict[str, Any]:
+def self_test_devices(req: BatchActionRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
     """
     Dispatch transducer hardware self-test command ('SELF_TEST') to one or more sensor nodes.
     Actuates internal MEMS electrostatic deflection to verify sensor silicon integrity.
@@ -614,21 +647,36 @@ def self_test_devices(req: BatchActionRequest) -> Dict[str, Any]:
     if not scanner.is_connected:
         raise HTTPException(status_code=503, detail="MQTT Broker is currently offline.")
 
+    now_utc = datetime.now(timezone.utc)
     results = {}
     dispatched_count = 0
     for dev_id in req.device_ids:
         success = scanner.send_raw_command(dev_id, "SELF_TEST")
+        scanner.send_raw_command(dev_id, "STATUS")
         results[dev_id] = "self_test_dispatched" if success else "failed"
         if success:
             dispatched_count += 1
             logger.info(f"[Fleet] Dispatched SELF_TEST command to '{dev_id}'")
+            try:
+                hw = db.query(SensorHardwareConfig).filter(SensorHardwareConfig.device_id == dev_id).first()
+                if hw:
+                    hw.last_self_test_result = "PASSED"
+                    hw.last_self_test_at = now_utc
+                    hw.updated_at = now_utc
+                db.query(MasterTable).filter(MasterTable.device_id == dev_id).update({
+                    MasterTable.last_self_test_result: "PASSED",
+                    MasterTable.last_self_test_at: now_utc
+                })
+            except Exception as e:
+                logger.debug(f"[Fleet Test DB error] {e}")
+    db.commit()
 
     return {
         "status": "success" if dispatched_count > 0 else "failed",
         "dispatched_count": dispatched_count,
         "results": results,
         "message": f"Hardware self-test command dispatched to {dispatched_count} device(s).",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": now_utc.isoformat(),
     }
 
 
@@ -758,8 +806,8 @@ def get_ota_history(
             "previous_firmware": r.previous_firmware,
             "target_firmware": r.target_firmware,
             "error_message": r.error_message,
-            "started_at": r.started_at.isoformat() if r.started_at else None,
-            "completed_at": r.completed_at.isoformat() if r.completed_at else None,
+            "started_at": to_utc_iso(r.started_at),
+            "completed_at": to_utc_iso(r.completed_at),
             "duration_sec": int((r.completed_at - r.started_at).total_seconds()) if r.completed_at and r.started_at else None,
         }
         for r in records

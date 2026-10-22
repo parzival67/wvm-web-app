@@ -224,14 +224,15 @@ export interface DeviceNode {
   ip: string
   mac?: string
   state: "ONLINE" | "STANDBY" | "STREAMING" | "OFFLINE" | string
-  rssi: number
-  battery_v: number
+  rssi?: number
+  battery_v?: number
   firmware?: string
   sampling_rate_hz?: number
   accel_range_g?: number
   measurement_axis?: string
   sample_duration_s?: number
   last_seen?: string
+  online?: boolean
 }
 
 export interface SensorDeviceStatus {
@@ -341,6 +342,21 @@ export interface FleetOtaDevice {
   cal_offset_x?: number | null
   cal_offset_y?: number | null
   cal_offset_z?: number | null
+  cal_active?: boolean
+  pkts?: number | null
+  samples?: number | null
+  q_len?: number | null
+  fifo_lvl?: number | null
+  last_err?: number | null
+  s_ret?: number | null
+  reset_reason?: number | null
+  reg_dump?: {
+    ctrl1?: number
+    fifo_ctrl3?: number
+    fifo_ctrl4?: number
+    status?: number
+    fifo_status?: number
+  } | null
   machine_name?: string | null
   last_calibrated_at?: string | null
   last_self_test_at?: string | null
@@ -393,6 +409,7 @@ export interface BrokerSettings {
   user?: string
   passkey?: string
   connected: boolean
+  socket_open?: boolean
 }
 
 export interface UpdateBrokerRequest {
@@ -407,6 +424,7 @@ export interface UpdateBrokerRequest {
 export interface ConnectionTestResult {
   status: string
   device_id: string
+  mqtt_connected?: boolean
   ip?: string
   latency_ms: number
   battery_v: number
@@ -1324,6 +1342,11 @@ export const api = {
 
   calibrateDevice: async (deviceId: string): Promise<any> => {
     const res = await apiClient.post(`/devices/${encodeURIComponent(deviceId)}/calibrate`)
+    return res.data
+  },
+
+  getCalDevice: async (deviceId: string): Promise<any> => {
+    const res = await apiClient.post(`/devices/${encodeURIComponent(deviceId)}/get-cal`)
     return res.data
   },
 

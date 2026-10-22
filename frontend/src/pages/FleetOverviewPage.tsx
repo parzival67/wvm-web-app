@@ -673,7 +673,7 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
 
                           {/* Measure Point */}
                           <TableCell className="py-1.5 px-3 text-foreground text-xs font-medium whitespace-nowrap border-r border-border/50 truncate">
-                            {sensor.measurement_point || ""}
+                            {sensor.measurement_point || "—"}
                           </TableCell>
 
                           {/* Vel RMS */}
@@ -689,7 +689,9 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
                               >
                                 {velRms.parameter_value.toFixed(2)}
                               </span>
-                            ) : null}
+                            ) : (
+                              <span className="text-muted-foreground/40">—</span>
+                            )}
                           </TableCell>
 
                           {/* ISO Zone */}
@@ -705,35 +707,45 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
                               >
                                 {zone}
                               </span>
-                            ) : null}
+                            ) : (
+                              <span className="text-muted-foreground/40">—</span>
+                            )}
                           </TableCell>
 
                           {/* Peak (g) */}
                           <TableCell className="py-1.5 px-2.5 text-right font-mono text-xs text-foreground border-r border-border/50 whitespace-nowrap">
-                            {accelPeak?.parameter_value != null
-                              ? accelPeak.parameter_value.toFixed(2)
-                              : null}
+                            {accelPeak?.parameter_value != null ? (
+                              accelPeak.parameter_value.toFixed(2)
+                            ) : (
+                              <span className="text-muted-foreground/40">—</span>
+                            )}
                           </TableCell>
 
                           {/* P-P (g) */}
                           <TableCell className="py-1.5 px-2.5 text-right font-mono text-xs text-foreground border-r border-border/50 whitespace-nowrap">
-                            {accelP2p?.parameter_value != null
-                              ? accelP2p.parameter_value.toFixed(2)
-                              : null}
+                            {accelP2p?.parameter_value != null ? (
+                              accelP2p.parameter_value.toFixed(2)
+                            ) : (
+                              <span className="text-muted-foreground/40">—</span>
+                            )}
                           </TableCell>
 
                           {/* Accel RMS (g) */}
                           <TableCell className="py-1.5 px-2.5 text-right font-mono text-xs text-foreground border-r border-border/50 whitespace-nowrap">
-                            {accelRms?.parameter_value != null
-                              ? accelRms.parameter_value.toFixed(3)
-                              : null}
+                            {accelRms?.parameter_value != null ? (
+                              accelRms.parameter_value.toFixed(3)
+                            ) : (
+                              <span className="text-muted-foreground/40">—</span>
+                            )}
                           </TableCell>
 
                           {/* Crest Factor */}
                           <TableCell className="py-1.5 px-2 text-right font-mono text-xs text-foreground border-r border-border/50 whitespace-nowrap">
-                            {crest?.parameter_value != null
-                              ? crest.parameter_value.toFixed(2)
-                              : null}
+                            {crest?.parameter_value != null ? (
+                              crest.parameter_value.toFixed(2)
+                            ) : (
+                              <span className="text-muted-foreground/40">—</span>
+                            )}
                           </TableCell>
 
                           {/* Kurtosis */}
@@ -750,14 +762,16 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
                               >
                                 {kurt.parameter_value.toFixed(2)}
                               </span>
-                            ) : null}
+                            ) : (
+                              <span className="text-muted-foreground/40">—</span>
+                            )}
                           </TableCell>
 
                           {/* Updated */}
                           <TableCell className="py-1.5 px-2.5 text-right font-mono text-[11px] text-muted-foreground border-r border-border/50 whitespace-nowrap">
                             {formatDateTime(
                               sensor.latest_timestamp || m.latest_timestamp,
-                              ""
+                              "—"
                             )}
                           </TableCell>
 

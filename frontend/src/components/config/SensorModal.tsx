@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from "react"
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react"
 import {
   Dialog,
   DialogContent,
@@ -35,6 +35,7 @@ import {
   Clock,
   Check,
   Zap,
+  X,
 } from "lucide-react"
 
 interface SensorModalProps {
@@ -272,6 +273,22 @@ export const SensorModal: React.FC<SensorModalProps> = ({
   } | null>(null)
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  // Floating popup error for MQTT & node communication failures
+  const [popError, setPopError] = useState<string | null>(null)
+  const popErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [brokerAddress, setBrokerAddress] = useState<string>("172.18.101.64:1883")
+
+  const triggerPopError = useCallback((msg: string, durationMs = 4500) => {
+    if (popErrorTimerRef.current) {
+      clearTimeout(popErrorTimerRef.current)
+    }
+    setPopError(msg)
+    popErrorTimerRef.current = setTimeout(() => {
+      setPopError(null)
+      popErrorTimerRef.current = null
+    }, durationMs)
+  }, [])
+
   const showSettingsFeedback = (
     feedback: { type: "success" | "error" | "info"; message: string },
     durationMs = 3000
@@ -291,46 +308,90 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       if (feedbackTimerRef.current) {
         clearTimeout(feedbackTimerRef.current)
       }
+      if (popErrorTimerRef.current) {
+        clearTimeout(popErrorTimerRef.current)
+      }
     }
   }, [])
 
   const [submitting, setSubmitting] = useState(false)
+
+  // Check MQTT broker reachability
+  const checkMqttStatus = useCallback(async (): Promise<boolean> => {
+    try {
+      const settings = await api.getBrokerSettings()
+      if (settings?.broker) {
+        setBrokerAddress(`${settings.broker}:${settings.port || 1883}`)
+      }
+      const isUp = Boolean(settings?.connected && (settings?.socket_open ?? true))
+      setMqttConnected(isUp)
+      return isUp
+    } catch {
+      setMqttConnected(false)
+      return false
+    }
+  }, [])
 
   const displayedDevices = useMemo(() => {
     const list = [...availableDevices]
     if (deviceId && !list.some((d) => d.device_id === deviceId)) {
       list.unshift({
         device_id: deviceId,
-        state: "ONLINE",
+        state: mqttConnected === false ? "OFFLINE" : "ONLINE",
         ip: "10.42.0.64",
-        online: true,
-        rssi: -53,
+        online: mqttConnected !== false,
+        rssi: mqttConnected !== false ? -53 : undefined,
       } as any)
     }
     return list
+  }, [availableDevices, deviceId, mqttConnected])
+
+  const currentDeviceNode = useMemo(() => {
+    return availableDevices.find((d) => d.device_id === deviceId)
   }, [availableDevices, deviceId])
+
+  const isSensorOnline = useMemo(() => {
+    if (mqttConnected === false) return false
+    if (testResult) {
+      return testResult.status === "connected" && testResult.state !== "OFFLINE"
+    }
+    if (!currentDeviceNode) return false
+    return (
+      currentDeviceNode.state === "ONLINE" ||
+      currentDeviceNode.state === "ACTIVE" ||
+      Boolean(currentDeviceNode.online)
+    )
+  }, [mqttConnected, testResult, currentDeviceNode])
 
   // Load available devices, state nodes, and auto-sync settings when modal opens
   useEffect(() => {
     if (isOpen) {
-      loadAvailableDevices()
+      checkMqttStatus().then((isMqttUp) => {
+        loadAvailableDevices(isMqttUp)
+      })
       api.getStateNodes().then((res) => setAvailableStateNodes(res || [])).catch(() => { })
       // Auto-sync sensor settings if a device is already assigned
       if (initialData?.device_id) {
         handleRefreshSensorSettings()
       }
+    } else {
+      setPopError(null)
+      if (popErrorTimerRef.current) {
+        clearTimeout(popErrorTimerRef.current)
+        popErrorTimerRef.current = null
+      }
     }
-  }, [isOpen])
+  }, [isOpen, checkMqttStatus])
 
-  const loadAvailableDevices = async () => {
+  const loadAvailableDevices = async (isMqttUp?: boolean) => {
     try {
       const devs = await api.getAvailableDevices(initialData?.id)
       if (initialData?.device_id && !devs.some((d) => d.device_id === initialData.device_id)) {
         devs.unshift({
           device_id: initialData.device_id,
-          state: "ONLINE",
+          state: isMqttUp === false ? "OFFLINE" : "ONLINE",
           ip: "10.42.0.64",
-          rssi: -53,
+          rssi: isMqttUp === false ? undefined : -53,
           battery_v: 3.7,
         })
       }
@@ -345,16 +406,20 @@ export const SensorModal: React.FC<SensorModalProps> = ({
     setScanDone(false)
     setTestResult(null)
     try {
+      const isUp = await checkMqttStatus()
+      if (!isUp) {
+        triggerPopError(`MQTT broker (${brokerAddress}) is unreachable. Cannot discover nodes on the network.`)
+      }
       const res = await api.discoverDevices(3.0)
-      setMqttConnected(res.mqtt_connected ?? null)
+      setMqttConnected(res.mqtt_connected ?? isUp)
 
       const devs = await api.getAvailableDevices(initialData?.id)
       if (initialData?.device_id && !devs.some((d) => d.device_id === initialData.device_id)) {
         devs.unshift({
           device_id: initialData.device_id,
-          state: "ONLINE",
+          state: isUp ? "ONLINE" : "OFFLINE",
           ip: "10.42.0.64",
-          rssi: -53,
+          rssi: isUp ? -53 : undefined,
           battery_v: 3.7,
         })
       }
@@ -362,6 +427,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       setScanDone(true)
     } catch (err) {
       console.error("Discovery scan error:", err)
+      triggerPopError(`MQTT broker error during scan: ${err instanceof Error ? err.message : String(err)}`)
       setScanDone(true)
     } finally {
       setScanning(false)
@@ -372,9 +438,29 @@ export const SensorModal: React.FC<SensorModalProps> = ({
     if (!deviceId) return
     setTestingConnection(true)
     try {
+      const isUp = await checkMqttStatus()
+      if (!isUp) {
+        triggerPopError(`MQTT broker is unreachable (${brokerAddress}). Cannot ping sensor node.`)
+        setTestResult({
+          status: "error",
+          device_id: deviceId,
+          latency_ms: 0,
+          battery_v: 0,
+          battery_percent: 0,
+          rssi: 0,
+          signal_quality: "Broker Unreachable",
+          message: `MQTT broker (${brokerAddress}) is unreachable. Cannot ping node '${deviceId}'.`,
+        })
+        return
+      }
+
       const res = await api.testDeviceConnection(deviceId)
       setTestResult(res)
+      if (res.status === "error" || res.mqtt_connected === false) {
+        triggerPopError(res.message || `MQTT broker is unreachable (${brokerAddress}). Cannot ping node '${deviceId}'.`)
+      }
     } catch {
+      triggerPopError(`MQTT broker is unreachable (${brokerAddress}). Unable to ping node '${deviceId}'.`)
       setTestResult({
         status: "error",
         device_id: deviceId,
@@ -388,6 +474,15 @@ export const SensorModal: React.FC<SensorModalProps> = ({
     } finally {
       setTestingConnection(false)
     }
+  }
+
+  const handleChangeDeviceClick = async () => {
+    const isUp = await checkMqttStatus()
+    if (!isUp) {
+      triggerPopError(`MQTT broker is unreachable (${brokerAddress}). Cannot discover or change sensor nodes.`)
+      return
+    }
+    setShowFleetPicker(true)
   }
 
   const handleRefreshSensorSettings = async () => {
@@ -624,6 +719,24 @@ export const SensorModal: React.FC<SensorModalProps> = ({
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-[800px] gap-0 p-0 overflow-hidden border-0 bg-white dark:bg-zinc-950 shadow-2xl sm:rounded-xl">
+        {/* Floating Pop Error Banner */}
+        {popError && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-50 max-w-[92%] w-auto animate-in fade-in slide-in-from-top-2 duration-200 pointer-events-auto">
+            <div className="flex items-center gap-2.5 px-3.5 py-2 rounded-lg text-xs font-sans shadow-2xl border bg-rose-950/95 text-rose-200 border-rose-500/50 backdrop-blur-md">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+              <span className="font-medium text-xs leading-snug">{popError}</span>
+              <button
+                type="button"
+                onClick={() => setPopError(null)}
+                className="text-rose-400 hover:text-white p-0.5 rounded cursor-pointer ml-1"
+                aria-label="Dismiss error"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Header */}
         <DialogHeader className="px-5 py-3.5 bg-white dark:bg-zinc-950 border-b border-slate-100 dark:border-zinc-800/80 flex flex-row items-center justify-between space-y-0">
           <div className="flex items-center gap-2">
@@ -953,7 +1066,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => setShowFleetPicker(true)}
+                        onClick={handleChangeDeviceClick}
                         className="h-6 px-2.5 text-xs rounded border-slate-200 dark:border-zinc-700 text-muted-foreground hover:text-foreground cursor-pointer font-sans"
                       >
                         Change
@@ -1066,37 +1179,62 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                       {/* Selected sensor card */}
                       <div className="px-3 py-2.5 rounded border border-slate-200 dark:border-zinc-700 flex items-center justify-between gap-3">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="relative flex h-2 w-2 shrink-0">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                          </span>
+                          {isSensorOnline ? (
+                            <span className="relative flex h-2 w-2 shrink-0" title="Sensor Online">
+                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                            </span>
+                          ) : (
+                            <span
+                              className="relative flex h-2 w-2 shrink-0"
+                              title={mqttConnected === false ? "MQTT Broker Unreachable" : "Sensor Offline"}
+                            >
+                              <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.6)]"></span>
+                            </span>
+                          )}
                           <div className="min-w-0">
                             <span className="font-sans text-xs font-bold text-foreground tracking-tight">
                               {deviceId}
                             </span>
-                            {availableDevices.find((d) => d.device_id === deviceId)?.ip && (
+                            {currentDeviceNode?.ip && (
                               <span className="text-[10px] font-sans tabular-nums text-muted-foreground ml-2">
-                                {availableDevices.find((d) => d.device_id === deviceId)?.ip}
+                                {currentDeviceNode.ip}
                               </span>
                             )}
                           </div>
                         </div>
 
                         <div className="flex items-center gap-2.5 shrink-0">
-                          {availableDevices.find((d) => d.device_id === deviceId)?.rssi != null && (
+                          {currentDeviceNode?.rssi != null && (
                             <span className="text-[10px] font-sans tabular-nums text-muted-foreground flex items-center gap-1">
-                              <Wifi className="h-3 w-3 text-emerald-500" />
-                              {availableDevices.find((d) => d.device_id === deviceId)?.rssi} dBm
+                              {isSensorOnline ? (
+                                <Wifi className="h-3 w-3 text-emerald-500" />
+                              ) : (
+                                <WifiOff className="h-3 w-3 text-rose-400" />
+                              )}
+                              {isSensorOnline ? `${currentDeviceNode.rssi} dBm` : "No Signal"}
                             </span>
                           )}
-                          {testResult && (
+                          {mqttConnected === false ? (
+                            <span className="text-[10px] font-sans text-rose-500 font-medium">
+                              MQTT Offline
+                            </span>
+                          ) : testResult ? (
                             <span
-                              className={`text-[10px] font-sans tabular-nums ${testResult.status === "connected" ? "text-muted-foreground" : "text-rose-500"
+                              className={`text-[10px] font-sans tabular-nums ${testResult.status === "connected" && testResult.state !== "OFFLINE"
+                                ? "text-muted-foreground"
+                                : "text-rose-500 font-medium"
                                 }`}
                             >
-                              {testResult.status === "connected" ? `${testResult.latency_ms}ms` : "Offline"}
+                              {testResult.status === "connected" && testResult.state !== "OFFLINE"
+                                ? `${testResult.latency_ms}ms`
+                                : "Offline"}
                             </span>
-                          )}
+                          ) : !isSensorOnline ? (
+                            <span className="text-[10px] font-sans text-rose-500 font-medium">
+                              Offline
+                            </span>
+                          ) : null}
                           <Button
                             type="button"
                             variant="outline"

@@ -34,18 +34,28 @@ def get_factory_overview(db: Session = Depends(get_db)):
         latest_machine_ts = None
         
         for master in masters:
+            # Query the latest checkpoint with calculated telemetry metrics first
             latest_checkpoint = db.query(CheckpointModel).filter(
-                CheckpointModel.master_id == master.id
+                CheckpointModel.master_id == master.id,
+                CheckpointModel.accel_rms.isnot(None)
             ).order_by(CheckpointModel.id.desc()).first()
-            
+
+            # If no completed metric checkpoint exists, fall back to any latest checkpoint
+            if not latest_checkpoint:
+                latest_checkpoint = db.query(CheckpointModel).filter(
+                    CheckpointModel.master_id == master.id
+                ).order_by(CheckpointModel.id.desc()).first()
+
             params = []
             sensor_state = "DISCONNECTED"
             sensor_ts = None
-            
-            if latest_checkpoint and latest_checkpoint.accel_rms is not None:
+
+            if latest_checkpoint:
                 sensor_ts = latest_checkpoint.end or latest_checkpoint.start
-                if latest_machine_ts is None or (sensor_ts and sensor_ts > latest_machine_ts):
+                if sensor_ts and (latest_machine_ts is None or sensor_ts > latest_machine_ts):
                     latest_machine_ts = sensor_ts
+
+            if latest_checkpoint and latest_checkpoint.accel_rms is not None:
                 
                 # 1. Velocity RMS (ISO 10816)
                 vel_val = latest_checkpoint.velocity_rms or 0.0

@@ -90,12 +90,23 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
   const formatDate = (dateStr?: string | null) => {
     if (!dateStr) return "—"
     try {
-      const d = new Date(dateStr)
+      let str = dateStr.trim()
+      if (!str) return "—"
+      if (str.includes(" ") && !str.includes("T")) {
+        str = str.replace(" ", "T")
+      }
+      if (!str.endsWith("Z") && !/[+-]\d{2}(:\d{2})?$/.test(str)) {
+        str += "Z"
+      }
+      const d = new Date(str)
       if (isNaN(d.getTime())) return "—"
-      return d.toLocaleDateString(undefined, {
+      return d.toLocaleString(undefined, {
         month: "short",
         day: "numeric",
         year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
       })
     } catch {
       return "—"
@@ -425,6 +436,59 @@ export const DeviceHardwareModal: React.FC<DeviceHardwareModalProps> = ({
                   </table>
                 </div>
               </div>
+
+              {/* Live Firmware Runtime & Hardware Telemetry */}
+              {(activeHwDevice.pkts != null || activeHwDevice.samples != null || activeHwDevice.reg_dump != null || activeHwDevice.reset_reason != null) && (
+                <div className="col-span-1 sm:col-span-2 space-y-1.5 mt-1">
+                  <div className="text-[11px] font-semibold text-foreground font-sans px-0.5">
+                    Live Transducer Telemetry (Firmware v1.1)
+                  </div>
+                  <div className="overflow-hidden rounded border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xs p-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
+                      <div className="bg-muted/40 p-1.5 rounded border border-border/50">
+                        <div className="text-[10px] text-muted-foreground uppercase">Packets TX</div>
+                        <div className="font-semibold text-foreground">{activeHwDevice.pkts?.toLocaleString() ?? "0"}</div>
+                      </div>
+                      <div className="bg-muted/40 p-1.5 rounded border border-border/50">
+                        <div className="text-[10px] text-muted-foreground uppercase">Samples Read</div>
+                        <div className="font-semibold text-foreground">{activeHwDevice.samples?.toLocaleString() ?? "0"}</div>
+                      </div>
+                      <div className="bg-muted/40 p-1.5 rounded border border-border/50">
+                        <div className="text-[10px] text-muted-foreground uppercase">FIFO Queue / Lvl</div>
+                        <div className="font-semibold text-foreground">
+                          {activeHwDevice.q_len ?? 0} / {activeHwDevice.fifo_lvl ?? 0}
+                        </div>
+                      </div>
+                      <div className="bg-muted/40 p-1.5 rounded border border-border/50">
+                        <div className="text-[10px] text-muted-foreground uppercase">Reset Reason</div>
+                        <div className="font-semibold text-foreground">
+                          {activeHwDevice.reset_reason === 1
+                            ? "Power-On (1)"
+                            : activeHwDevice.reset_reason === 3
+                            ? "SW Reset (3)"
+                            : activeHwDevice.reset_reason === 4
+                            ? "Panic (4)"
+                            : activeHwDevice.reset_reason === 9
+                            ? "Brownout (9)"
+                            : activeHwDevice.reset_reason != null
+                            ? `Code ${activeHwDevice.reset_reason}`
+                            : "—"}
+                        </div>
+                      </div>
+                    </div>
+
+                    {activeHwDevice.reg_dump && (
+                      <div className="mt-2 pt-2 border-t border-border/40 flex items-center justify-between text-[11px] text-muted-foreground font-mono">
+                        <span>CTRL1: 0x{activeHwDevice.reg_dump.ctrl1?.toString(16).padStart(2, "0") || "00"}</span>
+                        <span>FIFO_CTRL3: 0x{activeHwDevice.reg_dump.fifo_ctrl3?.toString(16).padStart(2, "0") || "00"}</span>
+                        <span>FIFO_CTRL4: 0x{activeHwDevice.reg_dump.fifo_ctrl4?.toString(16).padStart(2, "0") || "00"}</span>
+                        <span>STATUS: 0x{activeHwDevice.reg_dump.status?.toString(16).padStart(2, "0") || "00"}</span>
+                        <span>FIFO_STAT: 0x{activeHwDevice.reg_dump.fifo_status?.toString(16).padStart(4, "0") || "0000"}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
