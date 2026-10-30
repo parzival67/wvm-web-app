@@ -1,4 +1,6 @@
 import os
+import sys
+import subprocess
 import time
 import socket
 import struct
@@ -720,6 +722,7 @@ class VibrationDataAggregator:
         # Start background threads
         threading.Thread(target=self._scheduler_loop, daemon=True, name="edge_scheduler").start()
         threading.Thread(target=self._stale_cleanup_loop, daemon=True, name="stale_cleaner").start()
+        threading.Thread(target=self._discovery_beacon_loop, daemon=True, name="discovery_beacon").start()
 
     def stop(self):
         self._running = False
@@ -1436,3 +1439,63 @@ class VibrationDataAggregator:
 
     def _broadcast_live_metric(self, device_name: str, payload: Dict[str, Any]):
         pass
+
+    def _discovery_beacon_loop(self):
+        """
+        Periodically broadcast local aggregator IP on UDP port 12344
+        so listening WVM sensor nodes can auto-discover this edge aggregator.
+        """
+        logger.info("[BEACON] WVM Discovery Beacon started on UDP port 12344")
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+
+        while self._running:
+            try:
+                targets = []
+                # 1. Detect active non-loopback network interfaces and their broadcast addresses
+                try:
+                    out = subprocess.check_output(["ip", "-o", "-4", "addr", "show"], text=True)
+                    for line in out.splitlines():
+                        parts = line.split()
+                        if len(parts) >= 4:
+                            iface = parts[1]
+                            if iface.startswith("lo"):
+                                continue
+                            ip_addr = parts[3].split("/")[0]
+                            brd = parts[5] if len(parts) > 5 and parts[4] == 'brd' else '255.255.255.255'
+                            targets.append((ip_addr, brd))
+                except Exception:
+                    pass
+
+                # Fallback if ip command is unavailable (e.g. non-Linux / test)
+                if not targets:
+                    if GATEWAY_IP and not GATEWAY_IP.startswith("127."):
+                        targets.append((GATEWAY_IP, "255.255.255.255"))
+                    else:
+                        try:
+                            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                            s.connect(("8.8.8.8", 80))
+                            h_ip = s.getsockname()[0]
+                            s.close()
+                            if h_ip and not h_ip.startswith("127."):
+                                targets.append((h_ip, "255.255.255.255"))
+                        except Exception:
+                            pass
+
+                # Announce each detected interface IP to nodes
+                for ip_addr, brd in targets:
+                    msg = f"WVM_BROKER:{ip_addr}".encode("utf-8")
+                    if brd and brd != "255.255.255.255":
+                        try:
+                            sock.sendto(msg, (brd, 12344))
+                        except Exception:
+                            pass
+                    try:
+                        sock.sendto(msg, ("255.255.255.255", 12344))
+                    except Exception:
+                        pass
+
+            except Exception as e:
+                logger.debug(f"[BEACON] Error in discovery beacon loop: {e}")
+
+            time.sleep(3.0)
