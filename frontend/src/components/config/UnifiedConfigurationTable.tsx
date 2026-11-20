@@ -4,6 +4,7 @@ import {
   Edit2,
   Trash2,
   RefreshCw,
+  MapPin,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -256,21 +257,29 @@ export const UnifiedConfigurationTable: React.FC<UnifiedConfigurationTableProps>
                         {machineIdx + 1}
                       </TableCell>
 
-                      {/* 2. Model & Machine Asset (Strictly Single Line) */}
+                      {/* 2. Model & Machine Asset */}
                       <TableCell className="py-1.5 px-3 border-r border-b border-slate-200 dark:border-zinc-700/70 align-top text-left bg-card whitespace-nowrap">
                         <div
-                          className="flex items-center justify-start gap-1.5 cursor-pointer group/mach whitespace-nowrap"
+                          className="flex flex-col gap-0.5 cursor-pointer group/mach"
                           onClick={() => onEditMachine(machine)}
                           title="Click to edit machine asset"
                         >
-                          <span className="font-bold text-foreground text-xs group-hover/mach:underline whitespace-nowrap">
-                            {modelInfo || machine.type || "Machine"}
-                          </span>
-                          {modelInfo && machine.type ? (
-                            <span className="text-[11px] text-muted-foreground font-sans whitespace-nowrap">
-                              ({machine.type})
+                          <div className="flex items-center justify-start gap-1.5 whitespace-nowrap">
+                            <span className="font-bold text-foreground text-xs group-hover/mach:underline whitespace-nowrap">
+                              {modelInfo || machine.type || "Machine"}
                             </span>
-                          ) : null}
+                            {modelInfo && machine.type ? (
+                              <span className="text-[11px] text-muted-foreground font-sans whitespace-nowrap">
+                                ({machine.type})
+                              </span>
+                            ) : null}
+                          </div>
+                          {machine.location && (
+                            <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground font-medium whitespace-nowrap">
+                              <MapPin className="h-2.5 w-2.5 text-blue-500 shrink-0" />
+                              {machine.location}
+                            </span>
+                          )}
                         </div>
                       </TableCell>
 
@@ -337,26 +346,34 @@ export const UnifiedConfigurationTable: React.FC<UnifiedConfigurationTableProps>
                                 rowSpan={rowSpan}
                                 className="py-1.5 px-3 border-r border-b border-slate-200 dark:border-zinc-700/70 align-top text-left bg-card whitespace-nowrap"
                               >
-                                <div className="flex items-center justify-between gap-2 whitespace-nowrap">
+                                <div className="flex items-start justify-between gap-2 whitespace-nowrap">
                                   <div
-                                    className="flex items-center justify-start gap-1.5 cursor-pointer group/mach whitespace-nowrap"
+                                    className="flex flex-col gap-0.5 cursor-pointer group/mach"
                                     onClick={() => onEditMachine(machine)}
                                     title="Click to edit machine asset"
                                   >
-                                    <span className="font-bold text-foreground text-xs group-hover/mach:underline whitespace-nowrap">
-                                      {modelInfo || machine.type || "Machine"}
-                                    </span>
-                                    {modelInfo && machine.type ? (
-                                      <span className="text-[11px] text-muted-foreground font-sans whitespace-nowrap">
-                                        ({machine.type})
+                                    <div className="flex items-center justify-start gap-1.5 whitespace-nowrap">
+                                      <span className="font-bold text-foreground text-xs group-hover/mach:underline whitespace-nowrap">
+                                        {modelInfo || machine.type || "Machine"}
                                       </span>
-                                    ) : null}
+                                      {modelInfo && machine.type ? (
+                                        <span className="text-[11px] text-muted-foreground font-sans whitespace-nowrap">
+                                          ({machine.type})
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                    {machine.location && (
+                                      <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground font-medium whitespace-nowrap">
+                                        <MapPin className="h-2.5 w-2.5 text-blue-500 shrink-0" />
+                                        {machine.location}
+                                      </span>
+                                    )}
                                   </div>
                                   <button
                                     type="button"
                                     onClick={() => onAddSensorForMachine(machine.id)}
                                     title="Map another sensor to this machine"
-                                    className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
+                                    className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors opacity-0 group-hover:opacity-100 cursor-pointer shrink-0 mt-0.5"
                                   >
                                     <Plus className="h-3 w-3" />
                                   </button>
@@ -417,8 +434,15 @@ export const UnifiedConfigurationTable: React.FC<UnifiedConfigurationTableProps>
 
                           {/* 4. Measure Point */}
                           <TableCell className="py-1.5 px-3 text-foreground text-xs font-medium whitespace-nowrap border-r border-b border-slate-200 dark:border-zinc-700/70 font-sans">
-                            {sensor.measurement_point || (
-                              <span className="text-muted-foreground">—</span>
+                            <div>
+                              {sensor.measurement_point || (
+                                <span className="text-muted-foreground">—</span>
+                              )}
+                            </div>
+                            {sensor.location && (
+                              <div className="text-[10px] text-muted-foreground font-normal truncate max-w-[170px]" title={sensor.location}>
+                                📍 {sensor.location}
+                              </div>
                             )}
                           </TableCell>
 

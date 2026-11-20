@@ -5,6 +5,7 @@ export interface Machine {
   type?: string | null
   make?: string | null
   model?: string | null
+  location?: string | null
   year_of_installation?: number | null
   cnc_controller?: string | null
   cnc_controller_service?: string | null
@@ -17,10 +18,29 @@ export interface MachineCreate {
   type?: string
   make?: string
   model?: string
+  location?: string
   year_of_installation?: number
   cnc_controller?: string
   cnc_controller_service?: string
   remarks?: string
+}
+
+export interface PhysicalLocation {
+  id: number
+  name: string
+  description?: string | null
+  aggregator_id?: string | null
+  aggregator_name?: string | null
+  machine_count?: number
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface PhysicalLocationCreate {
+  name: string
+  description?: string
+  aggregator_id?: string
+  aggregator_name?: string
 }
 
 export interface MasterTable {
@@ -28,6 +48,7 @@ export interface MasterTable {
   machine_id: number
   device_id?: string | null
   measurement_point?: string | null
+  location?: string | null
   ball_circle_diameter?: number | null
   pitch_circle_diameter?: number | null
   no_of_balls?: number | null
@@ -55,6 +76,7 @@ export interface MasterTableCreate {
   machine_id: number
   device_id?: string
   measurement_point?: string
+  location?: string
   ball_circle_diameter?: number
   pitch_circle_diameter?: number
   no_of_balls?: number
@@ -441,6 +463,7 @@ export interface DeviceConfigPayload {
   accel_range_g?: number
   measurement_axis?: string
   sample_duration_s?: number
+  sample_interval_s?: number
 }
 
 export interface DeviceConfigResponse {
@@ -1414,6 +1437,26 @@ export const api = {
 
   testEdgeGateway: async (id: string | number): Promise<any> => {
     const res = await apiClient.post(`/infrastructure/gateways/${id}/test`)
+    return res.data
+  },
+
+  getLocations: async (): Promise<PhysicalLocation[]> => {
+    const res = await apiClient.get<PhysicalLocation[]>("/locations/")
+    return res.data
+  },
+
+  createLocation: async (data: PhysicalLocationCreate): Promise<PhysicalLocation> => {
+    const res = await apiClient.post<PhysicalLocation>("/locations/", data)
+    return res.data
+  },
+
+  updateLocation: async (id: number, data: Partial<PhysicalLocationCreate>): Promise<PhysicalLocation> => {
+    const res = await apiClient.put<PhysicalLocation>(`/locations/${id}`, data)
+    return res.data
+  },
+
+  deleteLocation: async (id: number): Promise<{ message: string }> => {
+    const res = await apiClient.delete<{ message: string }>(`/locations/${id}`)
     return res.data
   },
 }

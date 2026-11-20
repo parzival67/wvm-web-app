@@ -330,7 +330,9 @@ class MQTTDeviceScanner:
 
         if measurement_axis is not None:
             axis_clean = measurement_axis.upper().strip()
-            if axis_clean not in ("X", "Y", "Z", "ALL"):
+            if axis_clean in ("XYZ", "3-AXIS", "3AXIS", "A", "ALL"):
+                axis_clean = "ALL"
+            elif axis_clean not in ("X", "Y", "Z"):
                 raise ValueError(f"Invalid measurement axis '{measurement_axis}'. Must be X, Y, Z, or ALL.")
             cmd = f"SET_AXIS {axis_clean}"
             if self.send_raw_command(device_id, cmd):
@@ -510,6 +512,7 @@ class DeviceConfigRequest(BaseModel):
     accel_range_g: Optional[int] = None
     measurement_axis: Optional[str] = None
     sample_duration_s: Optional[float] = None
+    sample_interval_s: Optional[int] = None
     calibration_offset_g: Optional[float] = None
     calibration_status: Optional[str] = None
 
@@ -1052,8 +1055,8 @@ def get_device_config(
             "measurement_axis": measurement_axis,
             "sampling_rate_hz": hw_cfg.sampling_rate_hz or 26666.67,
             "sensitivity_g_lsb": SENSITIVITIES.get(accel_range, 0.000122),
-            "sample_duration_s": hw_cfg.sample_duration_s or 5.0,
-            "sample_interval_s": hw_cfg.sample_interval_s or 600,
+            "sample_duration_s": hw_cfg.sample_duration_s or (db_sensor.sample_duration_sec if db_sensor and db_sensor.sample_duration_sec else 5.0),
+            "sample_interval_s": hw_cfg.sample_interval_s or (db_sensor.sample_interval_sec if db_sensor and db_sensor.sample_interval_sec else 600),
             "calibration_status": hw_cfg.calibration_status or "CALIBRATED",
             "calibration_offset_g": hw_cfg.calibration_offset_g if hw_cfg.calibration_offset_g is not None else 0.000,
             "last_calibrated_at": to_utc_iso(hw_cfg.last_calibrated_at) if hw_cfg else None,
@@ -1123,6 +1126,8 @@ def configure_device(
         hw_cfg.sensitivity_g_lsb = SENSITIVITIES.get(req.accel_range_g, 0.000122)
     if req.sample_duration_s is not None:
         hw_cfg.sample_duration_s = float(req.sample_duration_s)
+    if req.sample_interval_s is not None:
+        hw_cfg.sample_interval_s = int(req.sample_interval_s)
     if req.calibration_offset_g is not None:
         hw_cfg.calibration_offset_g = float(req.calibration_offset_g)
     if req.calibration_status is not None:
@@ -1138,6 +1143,8 @@ def configure_device(
             s.accel_range_g = req.accel_range_g
         if req.sample_duration_s is not None:
             s.sample_duration_sec = int(req.sample_duration_s)
+        if req.sample_interval_s is not None:
+            s.sample_interval_sec = int(req.sample_interval_s)
         if req.calibration_offset_g is not None:
             s.calibration_offset_g = float(req.calibration_offset_g)
         if req.calibration_status is not None:
@@ -1159,6 +1166,7 @@ def configure_device(
             "sampling_rate_hz": hw_cfg.sampling_rate_hz or 26666.67,
             "sensitivity_g_lsb": hw_cfg.sensitivity_g_lsb,
             "sample_duration_s": hw_cfg.sample_duration_s,
+            "sample_interval_s": hw_cfg.sample_interval_s,
             "calibration_status": hw_cfg.calibration_status,
             "calibration_offset_g": hw_cfg.calibration_offset_g,
             "last_calibrated_at": to_utc_iso(hw_cfg.last_calibrated_at) if hw_cfg else None,

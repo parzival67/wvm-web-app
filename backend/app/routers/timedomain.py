@@ -199,7 +199,10 @@ def get_time_domain_plot(
     Supports zooming to sub-intervals with full raw fidelity or dynamic peak-preserving envelope.
     """
     if axis.lower() not in ("x", "y", "z"):
-        raise HTTPException(status_code=400, detail="Axis must be 'x', 'y', or 'z'")
+        if axis.upper() in ("ALL", "3-AXIS", "3AXIS", "A", "XYZ"):
+            axis = "z"
+        else:
+            raise HTTPException(status_code=400, detail="Axis must be 'x', 'y', or 'z'")
 
     try:
         return compute_timedomain_plot_internal(
@@ -230,7 +233,10 @@ def get_recent_base_time_domain_plot(
     associated with the given master_id.
     """
     if axis.lower() not in ("x", "y", "z"):
-        raise HTTPException(status_code=400, detail="Axis must be 'x', 'y', or 'z'")
+        if axis.upper() in ("ALL", "3-AXIS", "3AXIS", "A", "XYZ"):
+            axis = "z"
+        else:
+            raise HTTPException(status_code=400, detail="Axis must be 'x', 'y', or 'z'")
 
     base_checkpoint = (
         db.query(CheckpointModel)

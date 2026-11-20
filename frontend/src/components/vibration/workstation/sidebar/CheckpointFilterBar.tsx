@@ -34,9 +34,10 @@ export interface CheckpointFilterBarProps {
   onToggleFilterOpen: () => void
   isDateOrPresetFilterActive: boolean
   timestampFilterPreset: string
-  selectedDateFilter: string
-  onSelectFilterPreset: (preset: "all" | "today" | "latest10" | "high_rms") => void
-  onSelectDateFilter: (val: string) => void
+  startDateFilter: string
+  endDateFilter: string
+  onSelectFilterPreset: (preset: "1m" | "today" | "latest10" | "high_rms") => void
+  onSelectDateRange: (start: string, end: string) => void
   onResetDateAndPresetFilter: () => void
   checkpointsCount: number
   availableDatesWithCounts: Array<[string, number]>
@@ -60,9 +61,10 @@ export const CheckpointFilterBar: React.FC<CheckpointFilterBarProps> = ({
   onToggleFilterOpen,
   isDateOrPresetFilterActive,
   timestampFilterPreset,
-  selectedDateFilter,
+  startDateFilter,
+  endDateFilter,
   onSelectFilterPreset,
-  onSelectDateFilter,
+  onSelectDateRange,
   onResetDateAndPresetFilter,
   checkpointsCount,
   availableDatesWithCounts,
@@ -174,26 +176,28 @@ export const CheckpointFilterBar: React.FC<CheckpointFilterBarProps> = ({
           onClick={onToggleFilterOpen}
           className="w-full px-2.5 py-1.5 flex items-center justify-between hover:bg-muted/20 transition-colors"
         >
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
             <Filter
-              className={`h-3 w-3 ${isDateOrPresetFilterActive ? "text-sky-500" : "text-muted-foreground"}`}
+              className={`h-3 w-3 shrink-0 ${isDateOrPresetFilterActive ? "text-sky-500" : "text-muted-foreground"}`}
             />
-            <span className="text-[10.5px] font-bold font-sans uppercase tracking-wider text-muted-foreground">
+            <span className="text-[10.5px] font-bold font-sans uppercase tracking-wider text-muted-foreground shrink-0">
               Filter
             </span>
-            {isDateOrPresetFilterActive && (
-              <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-sky-500/15 text-sky-500 font-sans">
-                {selectedDateFilter !== "all"
-                  ? selectedDateFilter
-                  : timestampFilterPreset === "high_rms"
-                  ? "HIGH RMS"
-                  : timestampFilterPreset === "latest10"
-                  ? "LATEST 10"
-                  : "TODAY"}
-              </span>
-            )}
+            <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-sky-500/15 text-sky-500 font-sans truncate">
+              {timestampFilterPreset === "today"
+                ? "TODAY"
+                : timestampFilterPreset === "latest10"
+                ? "LATEST 10"
+                : timestampFilterPreset === "high_rms"
+                ? "HIGH RMS"
+                : timestampFilterPreset === "1m"
+                ? "1 MONTH"
+                : startDateFilter && endDateFilter
+                ? `${startDateFilter} → ${endDateFilter}`
+                : "CUSTOM"}
+            </span>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             {isDateOrPresetFilterActive && (
               <button
                 type="button"
@@ -218,11 +222,11 @@ export const CheckpointFilterBar: React.FC<CheckpointFilterBarProps> = ({
         {/* Collapsible body */}
         {isFilterOpen && (
           <div className="border-t border-border/50">
-            {/* Preset Pill Buttons */}
+            {/* Preset Pill Buttons (All option removed to prevent unbounded row dumps) */}
             <div className="p-1.5 grid grid-cols-4 gap-1">
               {(
                 [
-                  { key: "all", label: "All" },
+                  { key: "1m", label: "1 Month" },
                   { key: "today", label: "Today" },
                   { key: "latest10", label: "Latest 10" },
                   { key: "high_rms", label: "High RMS" },
@@ -233,7 +237,7 @@ export const CheckpointFilterBar: React.FC<CheckpointFilterBarProps> = ({
                   type="button"
                   onClick={() => onSelectFilterPreset(key)}
                   className={`h-6 px-1 rounded text-[9.5px] font-semibold transition-all cursor-pointer ${
-                    timestampFilterPreset === key && selectedDateFilter === "all"
+                    timestampFilterPreset === key
                       ? key === "high_rms"
                         ? "bg-amber-500/20 text-amber-500 border border-amber-500/40"
                         : "bg-sky-500/20 text-sky-500 border border-sky-500/40"
@@ -245,64 +249,63 @@ export const CheckpointFilterBar: React.FC<CheckpointFilterBarProps> = ({
               ))}
             </div>
 
-            {/* Date Selector Row with Available Dates dropdown and calendar picker */}
-            <div className="px-1.5 pb-1.5 flex items-center gap-1">
-              <Select
-                value={selectedDateFilter}
-                onValueChange={onSelectDateFilter}
-              >
-                <SelectTrigger className="h-6 text-[10px] bg-background/80 border-border/80 font-sans tabular-nums flex-1 px-2">
-                  <SelectValue placeholder="All Dates" />
-                </SelectTrigger>
-                <SelectContent className="max-h-[220px]">
-                  <SelectItem value="all" className="text-[10px] font-sans">
-                    All Dates ({checkpointsCount})
-                  </SelectItem>
-                  {availableDatesWithCounts.map(([d, count]) => (
-                    <SelectItem key={d} value={d} className="text-[10px] font-sans tabular-nums">
-                      {d} ({count})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            {/* Start and End Range with Native Calendar Pickers */}
+            <div className="px-1.5 pb-2 flex flex-col gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
+                {/* Start Date */}
+                <div className="flex flex-col gap-0.5 min-w-0">
+                  <span className="text-[8.5px] uppercase font-bold text-muted-foreground tracking-wider font-sans">
+                    From
+                  </span>
+                  <div className="relative flex items-center">
+                    <input
+                      type="date"
+                      value={startDateFilter}
+                      onChange={(e) => onSelectDateRange(e.target.value, endDateFilter)}
+                      className="h-6 w-full px-1 text-[9.5px] font-mono rounded border border-border/80 bg-background text-foreground focus:ring-1 focus:ring-sky-500 focus:outline-hidden cursor-pointer"
+                      title="Select Start Date"
+                    />
+                  </div>
+                </div>
 
-              {/* Native Calendar Picker Input */}
-              <div className="relative shrink-0" title="Custom calendar date">
-                <input
-                  type="date"
-                  value={selectedDateFilter !== "all" ? selectedDateFilter : ""}
-                  onChange={(e) => {
-                    const v = e.target.value
-                    if (v) {
-                      onSelectDateFilter(v)
-                    } else {
-                      onSelectDateFilter("all")
-                    }
-                  }}
-                  className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-                />
-                <button
-                  type="button"
-                  className={`h-6 w-6 flex items-center justify-center rounded border transition-colors pointer-events-none ${
-                    selectedDateFilter !== "all"
-                      ? "border-sky-500/50 bg-sky-500/20 text-sky-400"
-                      : "border-border/70 bg-muted/40 text-muted-foreground"
-                  }`}
-                  title="Pick calendar date"
-                >
-                  <Calendar className="h-3 w-3" />
-                </button>
+                {/* End Date */}
+                <div className="flex flex-col gap-0.5 min-w-0">
+                  <span className="text-[8.5px] uppercase font-bold text-muted-foreground tracking-wider font-sans">
+                    To
+                  </span>
+                  <div className="relative flex items-center">
+                    <input
+                      type="date"
+                      value={endDateFilter}
+                      onChange={(e) => onSelectDateRange(startDateFilter, e.target.value)}
+                      className="h-6 w-full px-1 text-[9.5px] font-mono rounded border border-border/80 bg-background text-foreground focus:ring-1 focus:ring-sky-500 focus:outline-hidden cursor-pointer"
+                      title="Select End Date"
+                    />
+                  </div>
+                </div>
               </div>
 
-              {selectedDateFilter !== "all" && (
-                <button
-                  type="button"
-                  onClick={() => onSelectDateFilter("all")}
-                  className="h-6 w-6 flex items-center justify-center rounded border border-border/60 hover:bg-muted/50 text-muted-foreground hover:text-foreground cursor-pointer"
-                  title="Clear date filter"
-                >
-                  <X className="h-3 w-3" />
-                </button>
+              {/* Quick Jump to Specific Date (if available) */}
+              {availableDatesWithCounts.length > 0 && (
+                <div className="flex items-center gap-1">
+                  <Select
+                    value={startDateFilter === endDateFilter ? startDateFilter : ""}
+                    onValueChange={(val) => {
+                      if (val) onSelectDateRange(val, val)
+                    }}
+                  >
+                    <SelectTrigger className="h-5 text-[9px] bg-background/60 border-border/60 font-sans tabular-nums flex-1 px-1.5 text-muted-foreground">
+                      <SelectValue placeholder="Jump to single date..." />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-[200px]">
+                      {availableDatesWithCounts.map(([d, count]) => (
+                        <SelectItem key={d} value={d} className="text-[10px] font-sans tabular-nums">
+                          {d} ({count})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               )}
             </div>
           </div>

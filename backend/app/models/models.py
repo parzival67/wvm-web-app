@@ -37,6 +37,7 @@ class Machine(Base):
     cnc_controller = Column(String, nullable=True)
     cnc_controller_service = Column(String, nullable=True)
     remarks = Column(String, nullable=True)
+    location = Column(String(150), nullable=True)  # Physical plant zone / shop-floor bay
     calibration_date = Column(DateTime, nullable=True)
     calibration_due_date = Column(DateTime, nullable=True)
     password = Column(String, nullable=True)
@@ -53,6 +54,7 @@ class MasterTable(Base):
     machine_id = Column(Integer, ForeignKey('machine.id'), nullable=False)
     device_id = Column(String, nullable=True, index=True)  # Hardware MAC/Node ID, e.g. WVM_NODE_01
     measurement_point = Column(String, nullable=True)      # e.g. Spindle DE, Motor NDE, Gearbox Drive
+    location = Column(String(150), nullable=True)          # Physical sensor location / shop-floor bay
     ball_circle_diameter = Column(Float, nullable=True)    # d (mm)
     pitch_circle_diameter = Column(Float, nullable=True)   # D (mm)
     no_of_balls = Column(Integer, nullable=True)           # N
@@ -60,7 +62,7 @@ class MasterTable(Base):
     rpm = Column(Float, nullable=True)                     # Nominal shaft speed (RPM)
     sample_interval_sec = Column(Integer, default=600, nullable=True)  # Sampling cycle interval (seconds)
     sample_duration_sec = Column(Integer, default=5, nullable=True)    # Burst duration (seconds)
-    measurement_axis = Column(String(10), default="Z", nullable=True)  # Axis: "Z", "X", or "Y"
+    measurement_axis = Column(String(10), default="ALL", nullable=True)  # Axis: "ALL", "X", "Y", or "Z"
     accel_range_g = Column(Integer, default=4, nullable=True)          # Full-scale range: 2, 4, 8, 16 (±g)
     calibration_status = Column(String(30), default="CALIBRATED", nullable=True)  # CALIBRATED, PENDING, etc.
     calibration_offset_g = Column(Float, default=0.000, nullable=True)             # Net zero-offset in g
@@ -256,7 +258,7 @@ class SensorHardwareConfig(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     device_id = Column(String(64), unique=True, nullable=False, index=True)
-    measurement_axis = Column(String(10), default="Z", nullable=False)   # "X", "Y", "Z", "ALL"
+    measurement_axis = Column(String(10), default="ALL", nullable=False)   # "ALL", "X", "Y", "Z"
     accel_range_g = Column(Integer, default=4, nullable=False)          # 2, 4, 8, 16 (±g)
     sampling_rate_hz = Column(Float, default=26666.67, nullable=False)
     sensitivity_g_lsb = Column(Float, default=0.000122, nullable=False)
@@ -276,6 +278,22 @@ class SensorHardwareConfig(Base):
     # Firmware & Sync state
     firmware_version = Column(String(50), nullable=True)
     last_sync_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, nullable=True)
+
+
+class PhysicalLocation(Base):
+    """
+    Physical plant zone / shop-floor bay mapped with an Edge Data Aggregator.
+    Persisted in database for User Configuration and Machine Mapping.
+    """
+    __tablename__ = 'physical_location'
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(100), unique=True, nullable=False, index=True)
+    description = Column(String(255), nullable=True)
+    aggregator_id = Column(String(64), nullable=True)
+    aggregator_name = Column(String(100), nullable=True)
     created_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, nullable=True)
 

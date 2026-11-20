@@ -171,78 +171,95 @@ export const FftSpectrumChart: React.FC<FftSpectrumChartProps> = ({
           const st = annotationsRef.current
           ctx.save()
 
-          // 1. Dominant 1X Peak Indicator
+          // 1. Dominant 1X Peak Indicator (Solid Hairline & Top Tag)
           if (st.dominantFreq > 0) {
             const xPos = u.valToPos(st.dominantFreq, "x", true)
             if (Number.isFinite(xPos) && xPos >= pLeft && xPos <= pLeft + pWidth) {
+              const crispX = Math.round(xPos) + 0.5
               ctx.beginPath()
-              ctx.setLineDash([3, 3])
-              ctx.strokeStyle = st.isDark ? "#f59e0b" : "#d97706"
-              ctx.lineWidth = 1.0
-              ctx.moveTo(xPos, pTop)
-              ctx.lineTo(xPos, pTop + pHeight)
+              ctx.setLineDash([])
+              ctx.strokeStyle = st.isDark ? "rgba(245, 158, 11, 0.65)" : "rgba(217, 119, 6, 0.70)"
+              ctx.lineWidth = 0.85
+              ctx.moveTo(crispX, pTop)
+              ctx.lineTo(crispX, pTop + pHeight)
               ctx.stroke()
 
-              // Top Triangle Marker
-              ctx.setLineDash([])
-              ctx.fillStyle = st.isDark ? "#f59e0b" : "#d97706"
+              // Top Micro Tag
+              const tagLabel = `1X ${st.dominantFreq >= 100 ? st.dominantFreq.toFixed(1) : st.dominantFreq.toFixed(2)}Hz`
+              ctx.font = "bold 8.5px 'Noto Sans Mono', monospace"
+              const tw = ctx.measureText(tagLabel).width
+              const bw = tw + 8
+              const bh = 13
+              const bx = Math.max(pLeft + 2, Math.min(pLeft + pWidth - bw - 2, xPos - bw / 2))
+              const by = pTop + 2
+
+              ctx.fillStyle = st.isDark ? "rgba(10, 11, 14, 0.94)" : "rgba(255, 255, 255, 0.96)"
+              ctx.strokeStyle = st.isDark ? "rgba(245, 158, 11, 0.5)" : "rgba(217, 119, 6, 0.6)"
+              ctx.lineWidth = 0.75
               ctx.beginPath()
-              ctx.moveTo(xPos - 4, pTop)
-              ctx.lineTo(xPos + 4, pTop)
-              ctx.lineTo(xPos, pTop + 5)
-              ctx.closePath()
+              if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 2)
+              else ctx.rect(bx, by, bw, bh)
               ctx.fill()
+              ctx.stroke()
+
+              ctx.fillStyle = st.isDark ? "#fbbf24" : "#d97706"
+              ctx.textAlign = "center"
+              ctx.textBaseline = "middle"
+              ctx.fillText(tagLabel, bx + bw / 2, by + bh / 2 + 0.5)
             }
           }
 
           // 2. Harmonic Orders (2X, 3X, ...)
           if (st.dominantFreq > 0 && st.harmonicOrdersCount > 1) {
-            ctx.setLineDash([2, 4])
-            ctx.strokeStyle = st.isDark ? "rgba(245, 158, 11, 0.45)" : "rgba(217, 119, 6, 0.45)"
-            ctx.lineWidth = 0.8
-            ctx.fillStyle = st.isDark ? "#fbbf24" : "#b45309"
-            ctx.font = "9px system-ui, sans-serif"
+            ctx.setLineDash([])
+            ctx.strokeStyle = st.isDark ? "rgba(245, 158, 11, 0.22)" : "rgba(217, 119, 6, 0.25)"
+            ctx.lineWidth = 0.6
+            ctx.fillStyle = st.isDark ? "rgba(251, 191, 36, 0.8)" : "rgba(180, 83, 9, 0.85)"
+            ctx.font = "bold 8px 'Noto Sans Mono', monospace"
             ctx.textAlign = "center"
 
             for (let order = 2; order <= st.harmonicOrdersCount; order++) {
               const hFreq = st.dominantFreq * order
               const xPos = u.valToPos(hFreq, "x", true)
               if (Number.isFinite(xPos) && xPos >= pLeft && xPos <= pLeft + pWidth) {
+                const crispX = Math.round(xPos) + 0.5
                 ctx.beginPath()
-                ctx.moveTo(xPos, pTop)
-                ctx.lineTo(xPos, pTop + pHeight)
+                ctx.moveTo(crispX, pTop)
+                ctx.lineTo(crispX, pTop + pHeight)
                 ctx.stroke()
                 ctx.fillText(`${order}X`, xPos, pTop + 10)
               }
             }
           }
 
-          // 3. Bearing Defect Overlays (BPFO, BPFI, BSF, FTF)
+          // 3. Bearing Defect Overlays (BPFO, BPFI, BSF, FTF - Unified Common Purple Color)
           if (st.showDefects && st.defectFrequencies) {
-            const defects: Array<{ label: string; freq?: number; color: string; active: boolean }> = [
-              { label: "BPFO", freq: st.defectFrequencies.bpfo, color: "#ef4444", active: st.faultBPFO },
-              { label: "BPFI", freq: st.defectFrequencies.bpfi, color: "#ec4899", active: st.faultBPFI },
-              { label: "BSF", freq: st.defectFrequencies.bsf, color: "#a855f7", active: st.faultBSF },
-              { label: "FTF", freq: st.defectFrequencies.ftf, color: "#06b6d4", active: st.faultFTF },
+            const commonDefectColor = st.isDark ? "#c084fc" : "#9333ea"
+            const defects: Array<{ label: string; freq?: number; active: boolean }> = [
+              { label: "BPFO", freq: st.defectFrequencies.bpfo, active: st.faultBPFO },
+              { label: "BPFI", freq: st.defectFrequencies.bpfi, active: st.faultBPFI },
+              { label: "BSF", freq: st.defectFrequencies.bsf, active: st.faultBSF },
+              { label: "FTF", freq: st.defectFrequencies.ftf, active: st.faultFTF },
             ]
 
-            ctx.setLineDash([4, 4])
-            ctx.lineWidth = 1.0
-            ctx.font = "bold 9px system-ui, sans-serif"
+            ctx.setLineDash([])
+            ctx.lineWidth = 0.85
+            ctx.font = "bold 8.5px 'Noto Sans Mono', monospace"
             ctx.textAlign = "center"
 
             for (const d of defects) {
               if (d.active && d.freq && d.freq > 0) {
                 const xPos = u.valToPos(d.freq, "x", true)
                 if (Number.isFinite(xPos) && xPos >= pLeft && xPos <= pLeft + pWidth) {
-                  ctx.strokeStyle = d.color
+                  const crispX = Math.round(xPos) + 0.5
+                  ctx.strokeStyle = commonDefectColor
                   ctx.beginPath()
-                  ctx.moveTo(xPos, pTop)
-                  ctx.lineTo(xPos, pTop + pHeight)
+                  ctx.moveTo(crispX, pTop)
+                  ctx.lineTo(crispX, pTop + pHeight)
                   ctx.stroke()
 
-                  ctx.fillStyle = d.color
-                  ctx.fillText(d.label, xPos, pTop + 12)
+                  ctx.fillStyle = commonDefectColor
+                  ctx.fillText(d.label, xPos, pTop + 10)
                 }
               }
             }

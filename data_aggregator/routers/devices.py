@@ -13,6 +13,11 @@ def set_aggregator(aggregator):
     aggregator_instance = aggregator
 
 
+def get_aggregator():
+    global aggregator_instance
+    return aggregator_instance
+
+
 class CommandRequest(BaseModel):
     command: str
 
@@ -69,7 +74,10 @@ def update_scheduler_config(req: SchedulerConfigRequest):
     if req.sample_duration_seconds is not None:
         aggregator_instance.duration_sec = req.sample_duration_seconds
     if req.measurement_axis is not None:
-        aggregator_instance.axis = req.measurement_axis.upper()
+        ax = req.measurement_axis.upper()
+        if ax in ("XYZ", "3-AXIS", "3AXIS", "A"):
+            ax = "ALL"
+        aggregator_instance.axis = ax
     if req.enabled is not None:
         aggregator_instance.scheduler_enabled = req.enabled
         

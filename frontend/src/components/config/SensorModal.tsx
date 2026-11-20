@@ -188,6 +188,10 @@ export const SensorModal: React.FC<SensorModalProps> = ({
   const [selectedPoint, setSelectedPoint] = useState("Spindle DE (Drive End)")
   const [customPoint, setCustomPoint] = useState("")
 
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "success" | "error">("idle")
+  const [saveConfirmation, setSaveConfirmation] = useState<string | null>(null)
+  const saveConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
   const [bearingModel, setBearingModel] = useState<string>("SKF 6205")
   const [noOfBalls, setNoOfBalls] = useState<number>(9)
   const [ballDiameter, setBallDiameter] = useState<number>(7.94)
@@ -199,7 +203,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
   // Sampling schedule & hardware parameters
   const [sampleIntervalSec, setSampleIntervalSec] = useState<number>(initialData?.sample_interval_sec || 600)
   const [sampleDurationSec, setSampleDurationSec] = useState<number>(initialData?.sample_duration_sec || 5)
-  const [measurementAxis, setMeasurementAxis] = useState<string>(initialData?.measurement_axis || "Z")
+  const [measurementAxis, setMeasurementAxis] = useState<string>(initialData?.measurement_axis || "ALL")
   const [accelRangeG, setAccelRangeG] = useState<number>(initialData?.accel_range_g || 4)
 
   // Parse comma-separated multi-select trigger modes
@@ -310,6 +314,9 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       }
       if (popErrorTimerRef.current) {
         clearTimeout(popErrorTimerRef.current)
+      }
+      if (saveConfirmTimerRef.current) {
+        clearTimeout(saveConfirmTimerRef.current)
       }
     }
   }, [])
@@ -543,6 +550,8 @@ export const SensorModal: React.FC<SensorModalProps> = ({
     if (initialData) {
       setMachineId(initialData.machine_id)
       setDeviceId(initialData.device_id || "")
+      setSaveConfirmation(null)
+      setSaveStatus("idle")
 
       if (MEASUREMENT_POINTS.includes(initialData.measurement_point || "")) {
         setSelectedPoint(initialData.measurement_point || "Spindle DE (Drive End)")
@@ -579,7 +588,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       setSettingsFeedback(null)
       setSampleIntervalSec(initialData.sample_interval_sec || 600)
       setSampleDurationSec(initialData.sample_duration_sec || 5)
-      setMeasurementAxis(initialData.measurement_axis || "Z")
+      setMeasurementAxis(initialData.measurement_axis || "ALL")
       setAccelRangeG(initialData.accel_range_g || 4)
       setTriggerModes(parseTriggerModes(initialData.trigger_mode))
       setShowFleetPicker(!initialData.device_id)
@@ -599,6 +608,8 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       setDeviceId("")
       setSelectedPoint("Spindle DE (Drive End)")
       setCustomPoint("")
+      setSaveConfirmation(null)
+      setSaveStatus("idle")
 
       const defaultPreset = BEARING_PRESETS[0]
       setBearingModel(defaultPreset.name)
@@ -616,7 +627,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
       setSettingsFeedback(null)
       setSampleIntervalSec(600)
       setSampleDurationSec(5)
-      setMeasurementAxis("Z")
+      setMeasurementAxis("ALL")
       setAccelRangeG(4)
       setTriggerModes(["interval"])
       setShowFleetPicker(true)
@@ -686,6 +697,7 @@ export const SensorModal: React.FC<SensorModalProps> = ({
     }
 
     try {
+      setSaveStatus("saving")
       await onSave(payload, initialData?.id)
 
       if (deviceId) {
@@ -694,13 +706,28 @@ export const SensorModal: React.FC<SensorModalProps> = ({
             accel_range_g: Number(accelRangeG),
             measurement_axis: measurementAxis,
             sample_duration_s: Number(sampleDurationSec),
+            sample_interval_s: Number(sampleIntervalSec),
           })
         } catch (hwErr) {
           console.warn("MQTT hardware sync notice:", hwErr)
         }
       }
 
-      onClose()
+      setSaveStatus("success")
+      const intervalText = Number(sampleIntervalSec) >= 60
+        ? `${Math.round(Number(sampleIntervalSec) / 60)} min`
+        : `${sampleIntervalSec}s`
+      setSaveConfirmation(`✓ Configuration & Trigger Strategy Saved! (Interval: ${intervalText}, Burst: ${sampleDurationSec}s)`)
+
+      if (saveConfirmTimerRef.current) {
+        clearTimeout(saveConfirmTimerRef.current)
+      }
+      saveConfirmTimerRef.current = setTimeout(() => {
+        onClose()
+      }, 1200)
+    } catch (err: any) {
+      setSaveStatus("error")
+      setPopError(err?.message || "Failed to save sensor mapping and trigger strategy.")
     } finally {
       setSubmitting(false)
     }
@@ -719,6 +746,16 @@ export const SensorModal: React.FC<SensorModalProps> = ({
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-[800px] gap-0 p-0 overflow-hidden border-0 bg-white dark:bg-zinc-950 shadow-2xl sm:rounded-xl">
+        {/* Floating Success Confirmation Banner */}
+        {saveConfirmation && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-50 max-w-[92%] w-auto animate-in fade-in slide-in-from-top-2 duration-200 pointer-events-auto">
+            <div className="flex items-center gap-2.5 px-3.5 py-2 rounded-lg text-xs font-sans shadow-2xl border bg-emerald-950/95 text-emerald-200 border-emerald-500/50 backdrop-blur-md">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              <span className="font-semibold text-xs leading-snug">{saveConfirmation}</span>
+            </div>
+          </div>
+        )}
+
         {/* Floating Pop Error Banner */}
         {popError && (
           <div className="absolute top-3 left-1/2 -translate-x-1/2 z-50 max-w-[92%] w-auto animate-in fade-in slide-in-from-top-2 duration-200 pointer-events-auto">
@@ -1597,9 +1634,25 @@ export const SensorModal: React.FC<SensorModalProps> = ({
                 type="submit"
                 size="sm"
                 disabled={submitting}
-                className="h-7 px-4 text-xs font-semibold rounded bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer shadow-2xs"
+                className={`h-7 px-4 text-xs font-semibold rounded cursor-pointer shadow-2xs transition-all ${
+                  saveStatus === "success"
+                    ? "bg-emerald-600 hover:bg-emerald-600 text-white"
+                    : "bg-primary hover:bg-primary/90 text-primary-foreground"
+                }`}
               >
-                {submitting ? "Saving..." : initialData ? "Update Mapping" : "Save Mapping"}
+                {submitting ? (
+                  <span className="flex items-center gap-1.5">
+                    <RefreshCw className="h-3 w-3 animate-spin" /> Saving...
+                  </span>
+                ) : saveStatus === "success" ? (
+                  <span className="flex items-center gap-1.5">
+                    <Check className="h-3.5 w-3.5 text-white" /> Updated!
+                  </span>
+                ) : initialData ? (
+                  "Update Mapping"
+                ) : (
+                  "Save Mapping"
+                )}
               </Button>
             </div>
           </div>

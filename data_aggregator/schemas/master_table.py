@@ -6,6 +6,7 @@ class MasterTableBase(BaseModel):
     machine_id: int
     device_id: Optional[str] = None
     measurement_point: Optional[str] = None
+    location: Optional[str] = None
     ball_circle_diameter: Optional[float] = None
     pitch_circle_diameter: Optional[float] = None
     no_of_balls: Optional[int] = None

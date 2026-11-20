@@ -59,9 +59,37 @@ async def websocket_live_stream(
     Decimates with peak preservation and broadcasts directly to WebSocket clients.
     Zero DB writes.
     """
+    clean_device_id = device_id.strip()
+
+    # Pre-check: Ensure device belongs to this gateway's network if discovered
+    try:
+        from routers.devices import get_aggregator
+        agg = get_aggregator()
+        if agg and hasattr(agg, "discovered_nodes"):
+            with agg.nodes_lock:
+                node_info = agg.discovered_nodes.get(clean_device_id)
+                if node_info:
+                    node_ip = node_info.get("ip")
+                    from aggregator import is_node_on_local_subnet
+                    if node_ip and not is_node_on_local_subnet(node_ip):
+                        logger.warning(
+                            f"[Edge WS Live #{clean_device_id}] Node IP {node_ip} is NOT on this gateway's local subnet (bridged node). Rejecting connection so client routes to hosting gateway."
+                        )
+                        await websocket.accept()
+                        await websocket.send_json({
+                            "type": "live_status",
+                            "status": "node_not_on_gateway",
+                            "message": f"Device '{clean_device_id}' ({node_ip}) is not attached to this gateway's local subnet.",
+                            "device_id": clean_device_id
+                        })
+                        await asyncio.sleep(0.05)
+                        await websocket.close(code=1008, reason="Device not on this gateway subnet")
+                        return
+    except Exception as check_err:
+        logger.debug(f"[Edge WS Live #{clean_device_id}] Subnet pre-check note: {check_err}")
+
     await websocket.accept()
     loop = asyncio.get_running_loop()
-    clean_device_id = device_id.strip()
     session = live_stream_manager.get_or_create_session(device_id=clean_device_id, axis=axis, loop=loop)
     if fft_lines is not None or window is not None or hp_cutoff is not None:
         session.set_dsp_params(fft_lines=fft_lines, window=window, hp_cutoff=hp_cutoff)

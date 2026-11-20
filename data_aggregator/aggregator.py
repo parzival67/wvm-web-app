@@ -157,6 +157,8 @@ class UDPStreamIngester:
         self.seq_check_bypassed = False
         self.last_hw_ts_us: Optional[int] = None
         self.dropped_packet_count = 0
+        self.last_sample_3ch: Optional[List[int]] = None
+        self.last_sample_1ch: Optional[int] = None
 
     def _is_conn_alive(self, conn) -> bool:
         """Verify that a PostgreSQL connection is open and responsive to queries."""
@@ -443,8 +445,12 @@ class UDPStreamIngester:
 
         def _dispatch_packet(pkt_payload: Any, ts_us: int, is_3ch: bool):
             if is_3ch:
+                if len(pkt_payload) > 0:
+                    self.last_sample_3ch = pkt_payload[-1].tolist() if hasattr(pkt_payload[-1], "tolist") else list(pkt_payload[-1])
                 _append_packet_3ch(pkt_payload, ts_us)
             else:
+                if len(pkt_payload) > 0:
+                    self.last_sample_1ch = int(pkt_payload[-1])
                 _append_packet_1ch(pkt_payload, ts_us)
 
         try:
@@ -459,7 +465,8 @@ class UDPStreamIngester:
                 n_bytes = len(data)
                 if n_bytes == PACKET_SIZE_1215:
                     unpacked = PACKET_STRUCT_1215.unpack(data)
-                    is_packet_3ch = True
+                    axis_raw = unpacked[603]
+                    is_packet_3ch = (axis_raw == ord('A') or axis_raw == ord('a'))
                 elif n_bytes == PACKET_SIZE_2063:
                     unpacked = PACKET_STRUCT_2063.unpack(data)
                     is_packet_3ch = False
@@ -482,6 +489,17 @@ class UDPStreamIngester:
                         self.axis = "3-Axis"
                         expected_delta_us = 7490
                         delta_threshold_us = 25000
+                    elif n_bytes == PACKET_SIZE_1215:
+                        # Single-axis 600-sample packet (1215 bytes, 44.4 pkts/s)
+                        self.is_3axis = False
+                        pkt_payload = list(unpacked[1:601])
+                        fs_raw = unpacked[601]
+                        timestamp_us = unpacked[602]
+                        axis_raw = unpacked[603]
+                        axis_char = chr(axis_raw) if axis_raw in (ord('X'), ord('Y'), ord('Z'), ord('x'), ord('y'), ord('z')) else 'Z'
+                        self.axis = axis_char.upper()
+                        expected_delta_us = 22500
+                        delta_threshold_us = 45000
                     else:
                         self.is_3axis = False
                         pkt_payload = list(unpacked[1:1025])
@@ -549,17 +567,21 @@ class UDPStreamIngester:
                                 gap = (next_avail_seq - self.expected_seq) & 0xFFFFFFFF
                                 self.dropped_packet_count += gap
                                 logger.warning(
-                                    f"[{self.device_name}] Telemetry packet gap: dropped {gap} packets between seq {self.expected_seq} and {next_avail_seq}. Padding time base with zeros."
+                                    f"[{self.device_name}] Telemetry packet gap: dropped {gap} packets between seq {self.expected_seq} and {next_avail_seq}. Forward-filling with last known samples."
                                 )
 
-                                # Zero-pad each missing packet to preserve physical timeline and avoid phase jump
+                                # Forward-fill (sample-and-hold) missing packets to preserve physical baseline and avoid artificial square wave transients in FFT
                                 curr_missing = self.expected_seq
                                 while curr_missing != next_avail_seq:
                                     missing_ts = (self.last_hw_ts_us or timestamp_us) + expected_delta_us
                                     if is_packet_3ch:
-                                        _dispatch_packet(np.zeros((200, 3), dtype=np.int16), missing_ts, True)
+                                        pad_val = self.last_sample_3ch if self.last_sample_3ch is not None else [0, 0, 0]
+                                        pad_payload = np.tile(pad_val, (200, 1)).astype(np.int16)
+                                        _append_packet_3ch(pad_payload, missing_ts)
                                     else:
-                                        _dispatch_packet([0] * 1024, missing_ts, False)
+                                        pad_val = self.last_sample_1ch if self.last_sample_1ch is not None else 0
+                                        pad_payload = [pad_val] * (600 if n_bytes == PACKET_SIZE_1215 else 1024)
+                                        _append_packet_1ch(pad_payload, missing_ts)
                                     curr_missing = (curr_missing + 1) & 0xFFFFFFFF
 
                                 self.expected_seq = next_avail_seq
@@ -669,17 +691,17 @@ class VibrationDataAggregator:
         
         # Per-sensor schedule states: { device_id: { "last_run": float, "interval_sec": int, "duration_sec": int, "axis": str } }
         self.device_schedules: Dict[str, Dict[str, Any]] = {}
-        self.schedules_lock = threading.Lock()
+        self.schedules_lock = threading.RLock()
 
         self.active_streams: Dict[str, UDPStreamIngester] = {}
-        self.streams_lock = threading.Lock()
+        self.streams_lock = threading.RLock()
         
         self.discovered_nodes: Dict[str, Dict[str, Any]] = {}
-        self.nodes_lock = threading.Lock()
+        self.nodes_lock = threading.RLock()
         
         # Idle State Trigger trackers: {master_id: {"in_window_since": float, "triggered_this_session": bool}}
         self._idle_trackers: Dict[int, Dict[str, Any]] = {}
-        self._idle_lock = threading.Lock()
+        self._idle_lock = threading.RLock()
 
         # Pending burst metadata for tagging Checkpoints: {device_id: {"trigger_type": str, "trigger_details": dict}}
         self._pending_burst_meta: Dict[str, Dict[str, Any]] = {}
@@ -784,10 +806,13 @@ class VibrationDataAggregator:
         logger.info(f"[SCHEDULER] Triggering {duration_sec}s burst on '{device_id}' (Axis: {axis}, Port: {gateway_ip}:{port})...")
         
         try:
-            # 1. Set configured axis (for legacy 1-ch nodes; 3-ch nodes ignore SET_AXIS and stream X,Y,Z concurrently)
-            if axis and axis.upper() in ('X', 'Y', 'Z'):
-                self.send_command(device_id, f"SET_AXIS {axis}")
-                time.sleep(0.1)
+            # 1. Ensure node is set to the configured axis (defaulting to ALL for 3-axis transmission)
+            axis_clean = (axis or self.axis or "ALL").upper().strip()
+            if axis_clean in ('ALL', 'XYZ', '3-AXIS', '3AXIS', 'A'):
+                self.send_command(device_id, "SET_AXIS ALL")
+            elif axis_clean in ('X', 'Y', 'Z'):
+                self.send_command(device_id, f"SET_AXIS {axis_clean}")
+            time.sleep(0.05)
             
             # 2. Start streaming to dedicated port
             self.send_command(device_id, f"START {gateway_ip}:{port}")
@@ -1004,13 +1029,16 @@ class VibrationDataAggregator:
             for name, info in self.discovered_nodes.items():
                 is_online = (now - info.get("last_seen", 0)) < 30.0
                 is_streaming = name in self.active_streams
+                node_ip = info.get("ip")
+                is_local = is_node_on_local_subnet(node_ip) if node_ip else False
                 result.append({
                     "device_id": name,
-                    "ip": info.get("ip"),
+                    "ip": node_ip,
                     "port": info.get("port"),
                     "rssi": info.get("rssi"),
                     "state": "STREAMING" if is_streaming else (info.get("state") if is_online else "OFFLINE"),
                     "online": is_online,
+                    "local_subnet": is_local,
                     "last_seen_sec_ago": int(now - info.get("last_seen", 0)),
                     "active_checkpoint_id": self.active_streams[name].checkpoint_id if is_streaming else None
                 })
@@ -1155,7 +1183,7 @@ class VibrationDataAggregator:
 
                 dwell_sec = float(pt.idle_dwell_sec if pt.idle_dwell_sec is not None else 3.0)
                 duration_sec = int(pt.idle_duration_sec or pt.sample_duration_sec or 5)
-                axis = (pt.measurement_axis or self.axis or "Z").upper()
+                axis = (pt.measurement_axis or self.axis or "ALL").upper()
 
                 with self._idle_lock:
                     tracker = self._idle_trackers.setdefault(pt.id, {
@@ -1400,7 +1428,7 @@ class VibrationDataAggregator:
                         samples_g = raw_array.astype(np.float64) * ingester.sensitivity
                         metrics = compute_time_domain_metrics(samples_g, SAMPLING_RATE)
                         
-                        checkpoint.axis = ingester.axis or self.axis or 'Z'
+                        checkpoint.axis = ingester.axis or self.axis or 'ALL'
                         checkpoint.accel_rms = metrics.get("accel_rms")
                         checkpoint.accel_peak = metrics.get("accel_peak")
                         checkpoint.accel_p2p = metrics.get("accel_p2p")

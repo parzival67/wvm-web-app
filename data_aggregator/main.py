@@ -1,6 +1,7 @@
 import os
 import asyncio
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from loguru import logger
@@ -163,6 +164,17 @@ app.include_router(master_table.router)
 app.include_router(checkpoint.router)
 app.include_router(record.router)
 app.include_router(stream_ws.router)
+
+FIRMWARE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "firmware_storage"))
+os.makedirs(FIRMWARE_DIR, exist_ok=True)
+
+@app.get("/devices/ota/download/{filename}")
+def download_firmware_binary(filename: str):
+    safe_filename = os.path.basename(filename)
+    file_path = os.path.join(FIRMWARE_DIR, safe_filename)
+    if not os.path.exists(file_path):
+        raise HTTPException(status_code=404, detail="Firmware binary not found on gateway.")
+    return FileResponse(path=file_path, filename=safe_filename, media_type="application/octet-stream")
 
 
 @app.get("/")

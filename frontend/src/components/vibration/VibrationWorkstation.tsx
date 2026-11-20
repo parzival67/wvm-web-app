@@ -93,6 +93,7 @@ export {
   type VibrationUnit,
   type AmplitudeScale,
   type AxisType,
+  type MultiAxisPeak,
   BEARING_DEFECT_THEMES,
   THEME,
   AXIS_THEME,
@@ -109,6 +110,7 @@ import {
   type VibrationUnit,
   type AmplitudeScale,
   type AxisType,
+  type MultiAxisPeak,
   BEARING_DEFECT_THEMES,
   THEME,
   AXIS_THEME,
@@ -362,14 +364,36 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   } | null>(null)
   const currentWsRef = useRef<WebSocket | null>(null)
 
+  // Default 1-Month Date Range Helper: from current date till one month before
+  const getOneMonthAgoRange = useCallback(() => {
+    const now = new Date()
+    const pad = (n: number) => String(n).padStart(2, "0")
+    const end = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+    const dStart = new Date(now)
+    dStart.setMonth(dStart.getMonth() - 1)
+    const start = `${dStart.getFullYear()}-${pad(dStart.getMonth() + 1)}-${pad(dStart.getDate())}`
+    return { start, end }
+  }, [])
+
   // Left Side Panel UI States
   const [leftPanelCollapsed, setLeftPanelCollapsed] = useState<boolean>(false)
-  const [isFilterOpen, setIsFilterOpen] = useState<boolean>(false)
+  const [isFilterOpen, setIsFilterOpen] = useState<boolean>(true)
   const [sortField, setSortField] = useState<"date" | "time" | "name" | "rms" | "tag" | "peak">("date")
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc")
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({})
-  const [timestampFilterPreset, setTimestampFilterPreset] = useState<"all" | "today" | "latest10" | "high_rms">("all")
-  const [selectedDateFilter, setSelectedDateFilter] = useState<string>("all")
+  const [timestampFilterPreset, setTimestampFilterPreset] = useState<"1m" | "today" | "latest10" | "high_rms">("1m")
+  const [startDateFilter, setStartDateFilter] = useState<string>(() => {
+    const now = new Date()
+    const dStart = new Date(now)
+    dStart.setMonth(dStart.getMonth() - 1)
+    const pad = (n: number) => String(n).padStart(2, "0")
+    return `${dStart.getFullYear()}-${pad(dStart.getMonth() + 1)}-${pad(dStart.getDate())}`
+  })
+  const [endDateFilter, setEndDateFilter] = useState<string>(() => {
+    const now = new Date()
+    const pad = (n: number) => String(n).padStart(2, "0")
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+  })
   const [triggerTypeFilter, setTriggerTypeFilter] = useState<"all" | "interval" | "idle" | "threshold" | "manual" | "machining" | "production">("all")
 
   // Diagnostics Table Multi-Select & Delete Data States
@@ -415,6 +439,38 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const [showBaseline, setShowBaseline] = useState<boolean>(false)
   const [showDefects, setShowDefects] = useState<boolean>(false)
   const [showDominant, setShowDominant] = useState<boolean>(false)
+  const [manualHarmonicFreq, setManualHarmonicFreq] = useState<number | null>(null)
+  const manualHarmonicFreqRef = useRef<number | null>(null)
+  manualHarmonicFreqRef.current = manualHarmonicFreq
+  const isSliding1XRef = useRef<boolean>(false)
+  const isHovering1XRef = useRef<boolean>(false)
+  const harmonic1XHitZoneRef = useRef<{
+    left: number
+    right: number
+    top: number
+    bottom: number
+    lineX: number
+    freq: number
+  } | null>(null)
+
+  const handleResetHarmonicFreq = useCallback(() => {
+    setManualHarmonicFreq(null)
+    manualHarmonicFreqRef.current = null
+    const st = annotationsStateRef.current
+    if (st) {
+      const highestPeak = st.activeTopPeaks?.reduce<MultiAxisPeak | null>(
+        (max, p) => (p.amp > (max?.amp ?? -Infinity) ? p : max),
+        st.activeTopPeaks?.[0] || null
+      )
+      const focusedPeak = st.activeTopPeaks?.find(
+        (p) => p.axis === selectedAxisRef.current && p.rank === 1
+      )
+      st.dominantFreq = focusedPeak?.freq || highestPeak?.freq || st.fftData?.dominant_frequency_hz || 0
+    }
+    if (uplotInstanceRef.current) {
+      uplotInstanceRef.current.redraw()
+    }
+  }, [])
   const [showPeaks, setShowPeaks] = useState<boolean>(false)
   const [showTimeSeries, setShowTimeSeries] = useState<boolean>(true)
   const [showKpiBanner, setShowKpiBanner] = useState<boolean>(false)
@@ -592,7 +648,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     showDominant: boolean
     showDefects: boolean
     showPeaks: boolean
-    activeTopPeaks: Array<{ freq: number; amp: number }>
+    activeTopPeaks: MultiAxisPeak[]
     dominantPeaksCount: number
     dominantFreq: number
     currentDefectFreqs: any
@@ -643,9 +699,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
         if (cp) {
           if (cp.master_id) setSelectedMasterId(cp.master_id)
           if (cp.axis) {
-            const cpAx = cp.axis.toLowerCase() as AxisType
-            setSelectedAxis(cpAx)
-            setSelectedTimeAxis(cpAx)
+            let cpAx = cp.axis.toLowerCase()
+            if (cpAx === "3-axis" || cpAx === "all" || cpAx === "xyz") {
+              cpAx = "x"
+            }
+            setSelectedAxis(cpAx as AxisType)
+            setSelectedTimeAxis(cpAx as AxisType)
           }
           const mTable = masterTables.find((m) => m.id === cp.master_id)
           if (mTable && mTable.machine_id) {
@@ -869,18 +928,14 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   const filteredCheckpoints = useMemo(() => {
     let list = [...checkpoints]
 
-    // 1. Date filter (Dropdown specific date takes precedence, then preset "today")
-    if (selectedDateFilter !== "all") {
+    // 1. Date Range Filter (from current date till one month before by default)
+    if (startDateFilter || endDateFilter) {
       list = list.filter((cp) => {
         const dt = formatTimestamp(cp.start)
-        return dt.date === selectedDateFilter
-      })
-    } else if (timestampFilterPreset === "today") {
-      const now = new Date()
-      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
-      list = list.filter((cp) => {
-        const dt = formatTimestamp(cp.start)
-        return dt.date === todayStr
+        if (!dt.date || dt.date === "--") return false
+        if (startDateFilter && dt.date < startDateFilter) return false
+        if (endDateFilter && dt.date > endDateFilter) return false
+        return true
       })
     }
 
@@ -952,9 +1007,13 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     }
 
     return list
-  }, [checkpoints, selectedDateFilter, timestampFilterPreset, triggerTypeFilter, sortField, sortDirection, formatTimestamp])
+  }, [checkpoints, startDateFilter, endDateFilter, timestampFilterPreset, triggerTypeFilter, sortField, sortDirection, formatTimestamp])
 
-  const isDateOrPresetFilterActive = timestampFilterPreset !== "all" || selectedDateFilter !== "all"
+  const defaultRange = useMemo(() => getOneMonthAgoRange(), [getOneMonthAgoRange])
+  const isDateOrPresetFilterActive =
+    timestampFilterPreset !== "1m" ||
+    startDateFilter !== defaultRange.start ||
+    endDateFilter !== defaultRange.end
   const isFilterActive = isDateOrPresetFilterActive || triggerTypeFilter !== "all"
   const isManualFilter = triggerTypeFilter === "manual"
 
@@ -985,11 +1044,18 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     }
   }, [isLive, activeCheckpointId])
 
+  useEffect(() => {
+    setManualHarmonicFreq(null)
+    manualHarmonicFreqRef.current = null
+  }, [activeCheckpointId, isLive])
+
   const resetFilters = useCallback(() => {
-    setTimestampFilterPreset("all")
-    setSelectedDateFilter("all")
+    const range = getOneMonthAgoRange()
+    setTimestampFilterPreset("1m")
+    setStartDateFilter(range.start)
+    setEndDateFilter(range.end)
     setTriggerTypeFilter("all")
-  }, [])
+  }, [getOneMonthAgoRange])
 
   // Table Virtualization for Tens of Thousands of Rows (60 FPS DOM Windowing)
   const [tableScrollTop, setTableScrollTop] = useState<number>(0)
@@ -2265,27 +2331,108 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
   }, [mode, fftData, fftDataX, fftDataY, fftDataZ, baseFftData, timeData, baseTimeData, showBaseline, selectedUnit, yScaleType, xScaleType, spectrumType, amplitudeScale, hpCutoffFreq, selectedAxis])
   chartSeriesDataRef.current = chartSeriesData
 
-  // Active Top Peaks for Dominant Peak Markers (Live Stream & Offline Checkpoint Mode)
-  const activeTopPeaks = useMemo(() => {
+  // Active Top Peaks for Dominant Peak Markers across all selected / currently viewed axes
+  const activeTopPeaks = useMemo<MultiAxisPeak[]>(() => {
     const maxCount = Math.min(10, Math.max(1, dominantPeaksCount))
     if (!chartSeriesData || !chartSeriesData.x || chartSeriesData.x.length === 0) {
       if (isLive && liveStats.dominant_frequency_hz > 0) {
-        return [{ freq: liveStats.dominant_frequency_hz, amp: 0 }]
+        const prefAx = selectedAxis || "z"
+        return [
+          {
+            axis: prefAx,
+            seriesIdx: prefAx === "x" ? 1 : prefAx === "y" ? 2 : 3,
+            rank: 1,
+            freq: liveStats.dominant_frequency_hz,
+            amp: 0,
+            colorDark: AXIS_THEME[prefAx]?.dark || "#38bdf8",
+            colorLight: AXIS_THEME[prefAx]?.light || "#0ea5e9",
+          },
+        ]
       }
       return []
     }
 
     const minFreq = hpCutoffFreq > 0 ? hpCutoffFreq : 0.0
-    return findTopPeaks({
-      frequencies: chartSeriesData.x,
-      magnitudes: chartSeriesData.y,
-      minFreq,
-      viewMin: sliderMin,
-      viewMax: sliderMax,
-      maxCount,
+    const peaks: MultiAxisPeak[] = []
+
+    // Detect peaks across all axes currently selected / viewed
+    const axesToCheck: { axis: AxisType; seriesIdx: number; enabled: boolean }[] = [
+      { axis: "x", seriesIdx: 1, enabled: selectedAxes.x },
+      { axis: "y", seriesIdx: 2, enabled: selectedAxes.y },
+      { axis: "z", seriesIdx: 3, enabled: selectedAxes.z },
+    ]
+
+    for (const item of axesToCheck) {
+      if (!item.enabled) continue
+      const yData = chartSeriesData.series[item.seriesIdx]
+      if (!yData || yData.length === 0) continue
+
+      // Verify that this axis series contains actual valid data
+      const hasData = yData.some((v) => v !== null && v > 0)
+      if (!hasData) continue
+
+      const axisPeaks = findTopPeaks({
+        frequencies: chartSeriesData.x,
+        magnitudes: yData,
+        minFreq,
+        viewMin: sliderMin,
+        viewMax: sliderMax,
+        maxCount,
+      })
+
+      axisPeaks.forEach((p) => {
+        peaks.push({
+          axis: item.axis,
+          seriesIdx: item.seriesIdx,
+          rank: 1,
+          freq: p.freq,
+          amp: p.amp,
+          colorDark: AXIS_THEME[item.axis]?.dark || "#38bdf8",
+          colorLight: AXIS_THEME[item.axis]?.light || "#0ea5e9",
+        })
+      })
+    }
+
+    // If no peaks found from selectedAxes (e.g. all unchecked or empty), fallback to chartSeriesData.y
+    if (peaks.length === 0 && chartSeriesData.y) {
+      const fallbackPeaks = findTopPeaks({
+        frequencies: chartSeriesData.x,
+        magnitudes: chartSeriesData.y,
+        minFreq,
+        viewMin: sliderMin,
+        viewMax: sliderMax,
+        maxCount,
+      })
+      const prefAx = selectedAxis || "z"
+      fallbackPeaks.forEach((p) => {
+        peaks.push({
+          axis: prefAx,
+          seriesIdx: prefAx === "x" ? 1 : prefAx === "y" ? 2 : 3,
+          rank: 1,
+          freq: p.freq,
+          amp: p.amp,
+          colorDark: AXIS_THEME[prefAx]?.dark || "#38bdf8",
+          colorLight: AXIS_THEME[prefAx]?.light || "#0ea5e9",
+        })
+      })
+    }
+
+    // Sort all candidate peaks across all active axes descending by amplitude
+    peaks.sort((a, b) => b.amp - a.amp)
+
+    // Enforce strictly maxCount peaks overall across all axes combined (e.g. exactly 3 total)
+    const topPeaksOverall = peaks.slice(0, maxCount)
+
+    // Assign global ranks across all axes (#1, #2, #3...)
+    topPeaksOverall.forEach((p, idx) => {
+      p.rank = idx + 1
     })
+
+    return topPeaksOverall
   }, [
     chartSeriesData,
+    selectedAxes,
+    selectedAxis,
     sliderMin,
     sliderMax,
     hpCutoffFreq,
@@ -2868,6 +3015,48 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             const tt = tooltipElementRef.current
 
             let dot = u.over.querySelector(".u-snap-pt") as HTMLElement | null
+
+            if (isSliding1XRef.current) {
+              if (tt) tt.style.display = "none"
+              if (dot) dot.style.display = "none"
+              return
+            }
+
+            // Interactive 1X cursor & badge hover detection with immediate visual line highlight
+            if (annotationsStateRef.current.showDominant && (mode === "fft" || mode === "defects")) {
+              const domF = manualHarmonicFreqRef.current ?? (annotationsStateRef.current.dominantFreq || 0)
+              if (domF > 0 && left != null && top != null && left >= 0 && top >= 0) {
+                const xInOver = u.valToPos(domF, "x")
+                const hz = harmonic1XHitZoneRef.current
+                const isNearLine = Math.abs(left - xInOver) <= 9 && top >= 0 && top <= u.bbox.height
+                const isNearBadge = Boolean(
+                  hz &&
+                  left >= hz.left - u.bbox.left - 4 &&
+                  left <= hz.right - u.bbox.left + 4 &&
+                  top >= hz.top - u.bbox.top - 4 &&
+                  top <= hz.bottom - u.bbox.top + 4
+                )
+                const isNear = isNearLine || isNearBadge
+                if (isNear !== isHovering1XRef.current) {
+                  isHovering1XRef.current = isNear
+                  u.redraw()
+                }
+                if (isNear) {
+                  u.over.style.cursor = "ew-resize"
+                  if (chartContainerRef.current) chartContainerRef.current.style.cursor = "ew-resize"
+                } else if (!isSliding1XRef.current) {
+                  u.over.style.cursor = "none"
+                  if (chartContainerRef.current) chartContainerRef.current.style.cursor = "grab"
+                }
+              } else if (isHovering1XRef.current) {
+                isHovering1XRef.current = false
+                u.redraw()
+              }
+            } else if (isHovering1XRef.current) {
+              isHovering1XRef.current = false
+              u.redraw()
+            }
+
             if (!dot) {
               dot = document.createElement("div")
               dot.className = "u-snap-pt pointer-events-none absolute z-40 rounded-full"
@@ -3039,8 +3228,324 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
     // Annotation Lines Plugin (Dominant Frequency + Bearing Defects - Flat & Minimal)
     const annotationsPlugin = () => {
+      // Shared top marker dynamic slot allocator to prevent horizontal badge overlap across harmonics and defects
+      interface TopBadgeSlot {
+        left: number
+        right: number
+        top: number
+        bottom: number
+      }
+      const occupiedTopSlots: TopBadgeSlot[] = []
+
+      const allocateTopY = (u: uPlot, left: number, right: number, badgeHeight: number): number => {
+        let targetY = u.bbox.top + 2
+        const maxAttempts = 6
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          const collidingSlot = occupiedTopSlots.find(
+            (slot) =>
+              !(right + 6 < slot.left || left - 6 > slot.right) &&
+              !(targetY + badgeHeight < slot.top || targetY > slot.bottom)
+          )
+          if (!collidingSlot) {
+            occupiedTopSlots.push({ left, right, top: targetY, bottom: targetY + badgeHeight })
+            return targetY
+          }
+          targetY = collidingSlot.bottom + 3
+          if (targetY + badgeHeight > u.bbox.top + u.bbox.height - 10) {
+            break
+          }
+        }
+        occupiedTopSlots.push({ left, right, top: targetY, bottom: targetY + badgeHeight })
+        return targetY
+      }
+
       return {
         hooks: {
+          drawClear: () => {
+            occupiedTopSlots.length = 0
+          },
+          // Placed in drawAxes hook so harmonic lines and chips render BEHIND the XYZ series plots
+          drawAxes: (u: uPlot) => {
+            const { ctx } = u
+            if (!ctx) return
+
+            const st = annotationsStateRef.current
+
+            // 2. Dominant Frequency & Harmonic Cursors (1X .. 10X) - Solid White Hairlines & Chips Placed BEHIND XYZ Plots (NO shadows)
+            const domFreq =
+              manualHarmonicFreqRef.current ??
+              (st.dominantFreq || st.fftData?.dominant_frequency_hz || 0)
+            if (
+              st.showDominant &&
+              domFreq > 0 &&
+              (st.mode === "fft" || st.mode === "defects")
+            ) {
+              const maxOrder = Math.max(1, Math.min(10, st.harmonicOrdersCount))
+              for (let order = 1; order <= maxOrder; order++) {
+                const hFreq = domFreq * order
+                const xPos = u.valToPos(hFreq, "x", true)
+                if (xPos >= u.bbox.left && xPos <= u.bbox.left + u.bbox.width) {
+                  ctx.save()
+
+                  const isFundamental = order === 1
+                  const isHoveredOrSliding = isFundamental && (isHovering1XRef.current || isSliding1XRef.current)
+                  const crispX = Math.round(xPos) + 0.5
+                  ctx.setLineDash([])
+
+                  if (isHoveredOrSliding) {
+                    // Highlighted 1X line in white/silver when cursor is hovering or dragging
+                    // 1. Soft Aura Glow (5.0px)
+                    ctx.beginPath()
+                    ctx.strokeStyle = isDark ? "rgba(255, 255, 255, 0.28)" : "rgba(15, 23, 42, 0.25)"
+                    ctx.lineWidth = 5.0
+                    ctx.moveTo(crispX, u.bbox.top)
+                    ctx.lineTo(crispX, u.bbox.top + u.bbox.height)
+                    ctx.stroke()
+
+                    // 2. Backing halo (3.0px)
+                    ctx.beginPath()
+                    ctx.strokeStyle = isDark ? "rgba(0, 0, 0, 0.90)" : "rgba(15, 23, 42, 0.75)"
+                    ctx.lineWidth = 3.0
+                    ctx.moveTo(crispX, u.bbox.top)
+                    ctx.lineTo(crispX, u.bbox.top + u.bbox.height)
+                    ctx.stroke()
+
+                    // 3. Foreground Line (1.8px, crisp bright line)
+                    ctx.beginPath()
+                    ctx.strokeStyle = isDark ? "#ffffff" : "#0f172a"
+                    ctx.lineWidth = 1.8
+                    ctx.moveTo(crispX, u.bbox.top)
+                    ctx.lineTo(crispX, u.bbox.top + u.bbox.height)
+                    ctx.stroke()
+                  } else {
+                    // Standard backing halo for contrast against dark or light background
+                    ctx.beginPath()
+                    ctx.strokeStyle = isDark ? "rgba(0, 0, 0, 0.80)" : "rgba(15, 23, 42, 0.40)"
+                    ctx.lineWidth = isFundamental ? 2.8 : 2.2
+                    ctx.moveTo(crispX, u.bbox.top)
+                    ctx.lineTo(crispX, u.bbox.top + u.bbox.height)
+                    ctx.stroke()
+
+                    // Standard foreground silver/white line (clear and distinct, balanced contrast)
+                    const harmonicLineColor = isDark
+                      ? (isFundamental ? "rgba(244, 244, 245, 0.75)" : "rgba(228, 228, 231, 0.48)")
+                      : (isFundamental ? "rgba(15, 23, 42, 0.75)" : "rgba(15, 23, 42, 0.48)")
+                    ctx.beginPath()
+                    ctx.strokeStyle = harmonicLineColor
+                    ctx.lineWidth = isFundamental ? 1.35 : 1.0
+                    ctx.moveTo(crispX, u.bbox.top)
+                    ctx.lineTo(crispX, u.bbox.top + u.bbox.height)
+                    ctx.stroke()
+                  }
+
+                  // 3. Precision Callout Pin Badge in White (Vertical stack for active axes across all orders, NO shadows)
+                  const labelPrefix = `${order}X`
+                  const freqFormatted = hFreq >= 1000 ? `${(hFreq / 1000).toFixed(2)}k` : hFreq.toFixed(1)
+                  const labelFreq = `${freqFormatted} Hz`
+                  const labelSep = " · "
+                  const unitLabel = st.selectedUnit === "vel" ? "mm/s" : st.selectedUnit === "disp" ? "µm" : "g"
+
+                  // Collect active axes values for all orders
+                  const freqs = u.data[0] as number[] | undefined
+                  const activeAxesItems: { label: string; valStr: string; color: string }[] = []
+                  if (freqs && freqs.length > 0) {
+                    let low = 0
+                    let high = freqs.length - 1
+                    while (low <= high) {
+                      const mid = (low + high) >> 1
+                      if (freqs[mid] < hFreq) low = mid + 1
+                      else if (freqs[mid] > hFreq) high = mid - 1
+                      else {
+                        low = mid
+                        break
+                      }
+                    }
+                    const idx = Math.max(0, Math.min(freqs.length - 1, low))
+
+                    const formatAxisVal = (v: number | null | undefined) => {
+                      if (v == null || !isFinite(v)) return "—"
+                      if (v >= 100) return v.toFixed(1)
+                      if (v >= 1) return v.toFixed(3)
+                      if (v >= 0.0001) return v.toFixed(4)
+                      if (v > 0) return v.toExponential(2)
+                      return "0"
+                    }
+
+                    const axisConfigs: { key: AxisType; seriesIdx: number }[] = [
+                      { key: "x", seriesIdx: 1 },
+                      { key: "y", seriesIdx: 2 },
+                      { key: "z", seriesIdx: 3 },
+                    ]
+
+                    axisConfigs.forEach(({ key, seriesIdx }) => {
+                      if (selectedAxesRef.current[key] && u.data[seriesIdx]) {
+                        const rawVal = u.data[seriesIdx][idx]
+                        activeAxesItems.push({
+                          label: key.toUpperCase(),
+                          valStr: formatAxisVal(rawVal),
+                          color: isDark ? AXIS_THEME[key].dark : AXIS_THEME[key].light,
+                        })
+                      }
+                    })
+                  }
+
+                  // Measure dimensions for vertical layout
+                  ctx.font = "bold 9.5px 'Noto Sans Mono', monospace"
+                  const pfxW = ctx.measureText(labelPrefix).width
+                  ctx.font = "500 9.5px 'Noto Sans Mono', monospace"
+                  const sepW = ctx.measureText(labelSep).width
+                  const freqW = ctx.measureText(labelFreq).width
+                  const headerW = pfxW + sepW + freqW
+
+                  let maxRowW = headerW
+                  if (activeAxesItems.length > 0) {
+                    ctx.font = "500 9px 'Noto Sans Mono', monospace"
+                    const colonW = ctx.measureText(": ").width
+                    ctx.font = "400 8.5px 'Noto Sans Mono', monospace"
+                    const unitW = ctx.measureText(` ${unitLabel}`).width
+
+                    activeAxesItems.forEach((item) => {
+                      ctx.font = "bold 9px 'Noto Sans Mono', monospace"
+                      const itemLblW = ctx.measureText(item.label).width
+                      ctx.font = "600 9px 'Noto Sans Mono', monospace"
+                      const valW = ctx.measureText(item.valStr).width
+                      const rowW = itemLblW + colonW + valW + unitW
+                      if (rowW > maxRowW) maxRowW = rowW
+                    })
+                  }
+
+                  const padH = 6
+                  const bw = Math.round(maxRowW + padH * 2)
+
+                  const padTop = 3.5
+                  const headerH = 12
+                  const dividerSpacing = activeAxesItems.length > 0 ? 3 : 0
+                  const rowH = 12
+                  const padBottom = 3.5
+                  const bh = Math.round(
+                    padTop + headerH + dividerSpacing + (activeAxesItems.length * rowH) + padBottom
+                  )
+                  const radius = 3
+
+                  let bx = xPos - bw / 2
+                  if (bx < u.bbox.left + 2) bx = u.bbox.left + 2
+                  if (bx + bw > u.bbox.left + u.bbox.width - 2) bx = u.bbox.left + u.bbox.width - bw - 2
+
+                  const by = allocateTopY(u, bx, bx + bw, bh)
+
+                  if (isFundamental) {
+                    harmonic1XHitZoneRef.current = {
+                      left: bx,
+                      right: bx + bw,
+                      top: by,
+                      bottom: by + bh + 4,
+                      lineX: crispX,
+                      freq: hFreq,
+                    }
+                  }
+
+                  // Badge container in Dark Zinc - NO shadows behind chips
+                  ctx.shadowColor = "transparent"
+                  ctx.shadowBlur = 0
+                  ctx.shadowOffsetY = 0
+
+                  const chipBorderColor = isDark
+                    ? (isFundamental ? "rgba(255, 255, 255, 0.38)" : "rgba(255, 255, 255, 0.24)")
+                    : (isFundamental ? "rgba(15, 23, 42, 0.38)" : "rgba(15, 23, 42, 0.24)")
+
+                  ctx.fillStyle = isDark ? "rgba(20, 20, 24, 0.94)" : "rgba(250, 250, 250, 0.96)"
+                  ctx.strokeStyle = chipBorderColor
+                  ctx.lineWidth = 1.0
+
+                  ctx.beginPath()
+                  if (ctx.roundRect) {
+                    ctx.roundRect(bx, by, bw, bh, radius)
+                  } else {
+                    ctx.rect(bx, by, bw, bh)
+                  }
+                  ctx.fill()
+                  ctx.stroke()
+
+                  // Downward Pointer Caret (▼) pointing directly at xPos (NO shadow)
+                  const caretX = Math.max(bx + 6, Math.min(bx + bw - 6, xPos))
+                  ctx.beginPath()
+                  ctx.moveTo(caretX - 3.5, by + bh)
+                  ctx.lineTo(caretX + 3.5, by + bh)
+                  ctx.lineTo(caretX, by + bh + 3.5)
+                  ctx.closePath()
+                  ctx.fillStyle = isDark ? "rgba(20, 20, 24, 0.94)" : "rgba(250, 250, 250, 0.96)"
+                  ctx.fill()
+                  ctx.strokeStyle = chipBorderColor
+                  ctx.stroke()
+
+                  // Render Badge Text: 1. Header (Order in soft silver + Freq in secondary zinc)
+                  const headerY = by + padTop + headerH / 2
+                  let curX = bx + padH
+                  ctx.textBaseline = "middle"
+                  ctx.textAlign = "left"
+
+                  // Tag prefix in Crisp Zinc/Silver
+                  ctx.font = "bold 9.5px 'Noto Sans Mono', monospace"
+                  ctx.fillStyle = isDark ? "#fafafa" : "#0f172a"
+                  ctx.fillText(labelPrefix, curX, headerY)
+                  curX += pfxW
+
+                  // Separator
+                  ctx.font = "500 9.5px 'Noto Sans Mono', monospace"
+                  ctx.fillStyle = isDark ? "#71717a" : "#94a3b8"
+                  ctx.fillText(labelSep, curX, headerY)
+                  curX += sepW
+
+                  // Frequency in Clear Zinc
+                  ctx.font = "600 9.5px 'Noto Sans Mono', monospace"
+                  ctx.fillStyle = isDark ? "#d4d4d8" : "#334155"
+                  ctx.fillText(labelFreq, curX, headerY)
+
+                  // 2. Subtle Divider & Vertical Axis Rows (All Orders)
+                  if (activeAxesItems.length > 0) {
+                    const divY = Math.round(by + padTop + headerH + 1) + 0.5
+                    ctx.beginPath()
+                    ctx.strokeStyle = isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(0, 0, 0, 0.12)"
+                    ctx.lineWidth = 0.8
+                    ctx.moveTo(bx + 4, divY)
+                    ctx.lineTo(bx + bw - 4, divY)
+                    ctx.stroke()
+
+                    const startRowY = by + padTop + headerH + dividerSpacing + 1
+                    activeAxesItems.forEach((item, rIdx) => {
+                      const rowCenterY = startRowY + rIdx * rowH + rowH / 2
+                      let rX = bx + padH
+
+                      // Axis letter (X / Y / Z in bold axis color)
+                      ctx.font = "bold 9px 'Noto Sans Mono', monospace"
+                      ctx.fillStyle = item.color
+                      ctx.fillText(item.label, rX, rowCenterY)
+                      rX += ctx.measureText(item.label).width
+
+                      // Colon separator
+                      ctx.font = "500 9px 'Noto Sans Mono', monospace"
+                      ctx.fillStyle = isDark ? "#71717a" : "#94a3b8"
+                      ctx.fillText(":", rX, rowCenterY)
+                      rX += ctx.measureText(": ").width
+
+                      // Value in crisp tabular monospace (White in dark mode)
+                      ctx.font = "600 9px 'Noto Sans Mono', monospace"
+                      ctx.fillStyle = isDark ? "#ffffff" : "#0f172a"
+                      ctx.fillText(item.valStr, rX, rowCenterY)
+                      rX += ctx.measureText(item.valStr).width
+
+                      // Unit suffix in muted tone
+                      ctx.font = "400 8.5px 'Noto Sans Mono', monospace"
+                      ctx.fillStyle = isDark ? "#a1a1aa" : "#64748b"
+                      ctx.fillText(` ${unitLabel}`, rX, rowCenterY)
+                    })
+                  }
+
+                  ctx.restore()
+                }
+              }
+            }
+          },
           draw: (u: uPlot) => {
             const { ctx } = u
             if (!ctx) return
@@ -3056,10 +3561,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
             ) {
               const xData = u.data[0] as number[] | undefined
 
-              // Determine the active series dataset corresponding to the current visible/focused axis (1=X, 2=Y, 3=Z)
+              // Fallback series index if not specified
               const prefAxis = selectedAxisRef.current || "z"
               const prefIdx = prefAxis === "x" ? 1 : prefAxis === "y" ? 2 : 3
-              const activeSeriesIdx = (prefIdx === 1 && selectedAxesRef.current.x)
+              const defaultSeriesIdx = (prefIdx === 1 && selectedAxesRef.current.x)
                 ? 1
                 : (prefIdx === 2 && selectedAxesRef.current.y)
                   ? 2
@@ -3067,22 +3572,26 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     ? 3
                     : selectedAxesRef.current.z ? 3 : selectedAxesRef.current.x ? 1 : selectedAxesRef.current.y ? 2 : prefIdx
 
-              const fallbackYData = (u.data[activeSeriesIdx] as number[] | undefined) || (u.data[1] as number[] | undefined)
+              const fallbackYData = (u.data[defaultSeriesIdx] as (number | null)[] | undefined) || (u.data[1] as (number | null)[] | undefined)
 
-              if (xData && fallbackYData && xData.length > 0) {
+              if (xData && xData.length > 0) {
+                const placedBadges: { x: number; y: number; w: number; h: number }[] = []
+
+                // Enforce strictly at most dominantPeaksCount peaks overall across all axes
                 const peaksToPlot = st.activeTopPeaks.slice(
                   0,
                   Math.min(10, Math.max(1, st.dominantPeaksCount))
                 )
 
-                // Track visible series indices (1=X, 2=Y, 3=Z)
-                const visibleSeriesIndices: number[] = []
-                if (selectedAxesRef.current.x && u.data[1]) visibleSeriesIndices.push(1)
-                if (selectedAxesRef.current.y && u.data[2]) visibleSeriesIndices.push(2)
-                if (selectedAxesRef.current.z && u.data[3]) visibleSeriesIndices.push(3)
-
-                peaksToPlot.forEach((peak, idx) => {
+                peaksToPlot.forEach((peak) => {
                   if (peak.freq == null || isNaN(peak.freq)) return
+
+                  // Verify that the axis of this peak is currently visible / selected
+                  if (selectedAxesRef.current && !selectedAxesRef.current[peak.axis]) return
+
+                  const targetSeriesIdx = peak.seriesIdx ?? (peak.axis === "x" ? 1 : peak.axis === "y" ? 2 : 3)
+                  const targetYData = (u.data[targetSeriesIdx] as (number | null)[] | undefined) || fallbackYData
+                  if (!targetYData || targetYData.length === 0) return
 
                   // Find closest index in uPlot xData to guarantee mathematical apex precision on the curve
                   let low = 0
@@ -3109,23 +3618,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     bestIdx = bestIdx + 1
                   }
 
-                  // Pick the series whose amplitude best corresponds to this peak
-                  let targetYData = fallbackYData
-                  if (visibleSeriesIndices.length > 1 && peak.amp != null) {
-                    let bestDiff = Infinity
-                    for (const sIdx of visibleSeriesIndices) {
-                      const sArr = u.data[sIdx] as number[] | undefined
-                      if (!sArr) continue
-                      const sVal = sArr[bestIdx] ?? -Infinity
-                      const diff = Math.abs(sVal - peak.amp)
-                      if (diff < bestDiff) {
-                        bestDiff = diff
-                        targetYData = sArr
-                      }
-                    }
-                  }
-
-                  // Search small neighborhood around bestIdx to land on true local maximum apex
+                  // Search small neighborhood around bestIdx on targetYData to land on true local maximum apex
                   const searchStart = Math.max(0, bestIdx - 3)
                   const searchEnd = Math.min(xData.length - 1, bestIdx + 3)
                   let apexIdx = bestIdx
@@ -3154,15 +3647,16 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   ) {
                     ctx.save()
 
-                    // Minimal, clean cross mark '×' at apex: white in dark mode, dark slate in light mode
-                    const strokeColor = isDark ? "#ffffff" : "#0f172a"
-                    const shadowColor = isDark ? "rgba(0, 0, 0, 0.75)" : "rgba(255, 255, 255, 0.85)"
+                    const axisColor = isDark
+                      ? (peak.colorDark || AXIS_THEME[peak.axis]?.dark || "#38bdf8")
+                      : (peak.colorLight || AXIS_THEME[peak.axis]?.light || "#0ea5e9")
+                    const shadowColor = isDark ? "rgba(0, 0, 0, 0.85)" : "rgba(255, 255, 255, 0.95)"
                     const arm = 3.5
 
-                    // High-contrast outline so white mark pops over any colored spectrum trace
+                    // High-contrast outline so cross mark pops over any colored spectrum trace
                     ctx.beginPath()
                     ctx.strokeStyle = shadowColor
-                    ctx.lineWidth = 2.2
+                    ctx.lineWidth = 2.4
                     ctx.lineCap = "round"
                     ctx.moveTo(xPos - arm, yPos - arm)
                     ctx.lineTo(xPos + arm, yPos + arm)
@@ -3170,10 +3664,10 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     ctx.lineTo(xPos - arm, yPos + arm)
                     ctx.stroke()
 
-                    // Crisp foreground cross
+                    // Crisp foreground cross in axis color
                     ctx.beginPath()
-                    ctx.strokeStyle = strokeColor
-                    ctx.lineWidth = 1.2
+                    ctx.strokeStyle = axisColor
+                    ctx.lineWidth = 1.3
                     ctx.lineCap = "round"
                     ctx.moveTo(xPos - arm, yPos - arm)
                     ctx.lineTo(xPos + arm, yPos + arm)
@@ -3181,9 +3675,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     ctx.lineTo(xPos - arm, yPos + arm)
                     ctx.stroke()
 
-                    // Frequency & Amplitude badge next to crosshair
+                    // Frequency & Amplitude badge next to crosshair (#1, #2... overall rank across all axes)
+                    const axisTag = `${peak.axis.toUpperCase()}${peak.rank != null ? `#${peak.rank}` : ""}`
                     const freqStr = `${curveX >= 100 ? curveX.toFixed(1) : curveX.toFixed(2)} Hz`
-                    const unitLabel = st.unitSuffix || (st.selectedUnit === "vel" ? "mm/s" : st.selectedUnit === "disp" ? "µm" : "g")
+                    const unitLabel =
+                      st.unitSuffix ||
+                      (st.selectedUnit === "vel" ? "mm/s" : st.selectedUnit === "disp" ? "µm" : "g")
 
                     const ampValFormatted =
                       curveY >= 10
@@ -3198,16 +3695,18 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     const ampStr = `${ampValFormatted} ${unitLabel}`
 
                     // Measure text for minimal, dense badge
+                    ctx.font = "bold 9px 'Noto Sans Mono', monospace"
+                    const axisWidth = ctx.measureText(axisTag).width
                     ctx.font = "500 9px 'Noto Sans Mono', monospace"
                     const sepStr = " · "
-                    const freqWidth = ctx.measureText(freqStr).width
                     const sepWidth = ctx.measureText(sepStr).width
+                    const freqWidth = ctx.measureText(freqStr).width
                     const ampWidth = ctx.measureText(ampStr).width
-                    const totalTextWidth = freqWidth + sepWidth + ampWidth
+                    const totalTextWidth = axisWidth + sepWidth * 2 + freqWidth + ampWidth
 
                     const padH = 4
                     const badgeW = totalTextWidth + padH * 2
-                    const badgeH = 13.5
+                    const badgeH = 14
                     const radius = 2
 
                     // Position badge beside the crosshair with collision detection
@@ -3227,9 +3726,30 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                       badgeY = u.bbox.top + u.bbox.height - badgeH - 2
                     }
 
+                    // Collision avoidance with previously placed badges
+                    for (const placed of placedBadges) {
+                      const overlaps = !(
+                        badgeX + badgeW < placed.x ||
+                        badgeX > placed.x + placed.w ||
+                        badgeY + badgeH < placed.y ||
+                        badgeY > placed.y + placed.h
+                      )
+                      if (overlaps) {
+                        if (placed.y - badgeH - 2 >= u.bbox.top + 2) {
+                          badgeY = placed.y - badgeH - 2
+                        } else if (placed.y + placed.h + 2 + badgeH <= u.bbox.top + u.bbox.height - 2) {
+                          badgeY = placed.y + placed.h + 2
+                        } else if (badgeX === xPos + arm + 4 && xPos - arm - 4 - badgeW >= u.bbox.left + 2) {
+                          badgeX = xPos - arm - 4 - badgeW
+                        }
+                      }
+                    }
+
+                    placedBadges.push({ x: badgeX, y: badgeY, w: badgeW, h: badgeH })
+
                     // Background pill
-                    ctx.fillStyle = isDark ? "rgba(13, 14, 18, 0.88)" : "rgba(255, 255, 255, 0.92)"
-                    ctx.strokeStyle = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.14)"
+                    ctx.fillStyle = isDark ? "rgba(13, 14, 18, 0.92)" : "rgba(255, 255, 255, 0.95)"
+                    ctx.strokeStyle = isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.16)"
                     ctx.lineWidth = 0.8
                     ctx.beginPath()
                     if (ctx.roundRect) {
@@ -3240,24 +3760,37 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     ctx.fill()
                     ctx.stroke()
 
-                    // Render text: Frequency in neutral tone, separator, Amplitude in cyan/sky accent
+                    // Render text: Axis tag in bold axisColor, Frequency in neutral tone, Amplitude in axisColor
                     const textY = badgeY + badgeH / 2 + 0.5
                     let curX = badgeX + padH
                     ctx.textBaseline = "middle"
                     ctx.textAlign = "left"
+
+                    // Axis Tag (X1, Y1, Z1...)
+                    ctx.font = "bold 9px 'Noto Sans Mono', monospace"
+                    ctx.fillStyle = axisColor
+                    ctx.fillText(axisTag, curX, textY)
+                    curX += axisWidth
+
+                    // Separator 1
+                    ctx.font = "500 9px 'Noto Sans Mono', monospace"
+                    ctx.fillStyle = isDark ? "#64748b" : "#94a3b8"
+                    ctx.fillText(sepStr, curX, textY)
+                    curX += sepWidth
 
                     // Frequency
                     ctx.fillStyle = isDark ? "#cbd5e1" : "#475569"
                     ctx.fillText(freqStr, curX, textY)
                     curX += freqWidth
 
-                    // Separator
+                    // Separator 2
+                    ctx.font = "500 9px 'Noto Sans Mono', monospace"
                     ctx.fillStyle = isDark ? "#64748b" : "#94a3b8"
                     ctx.fillText(sepStr, curX, textY)
                     curX += sepWidth
 
-                    // Amplitude (g level)
-                    ctx.fillStyle = isDark ? "#38bdf8" : "#0284c7"
+                    // Amplitude (g level) in axis color
+                    ctx.fillStyle = axisColor
                     ctx.font = "600 9px 'Noto Sans Mono', monospace"
                     ctx.fillText(ampStr, curX, textY)
 
@@ -3267,126 +3800,43 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               }
             }
 
-            // 2. Dominant Frequency & Harmonic Cursors (1X .. 10X) - Sleek & High Density
-            const domFreq =
-              st.dominantFreq || st.fftData?.dominant_frequency_hz || 0
-            if (
-              st.showDominant &&
-              domFreq > 0 &&
-              (st.mode === "fft" || st.mode === "defects")
-            ) {
-              const maxOrder = Math.max(1, Math.min(10, st.harmonicOrdersCount))
-              for (let order = 1; order <= maxOrder; order++) {
-                const hFreq = domFreq * order
-                const xPos = u.valToPos(hFreq, "x", true)
-                if (xPos >= u.bbox.left && xPos <= u.bbox.left + u.bbox.width) {
-                  ctx.save()
-
-                  // Clean dashed guideline
-                  ctx.beginPath()
-                  ctx.setLineDash(order === 1 ? [4, 3] : [2, 3])
-                  ctx.strokeStyle =
-                    order === 1
-                      ? isDark
-                        ? "rgba(245, 158, 11, 0.75)"
-                        : "rgba(217, 119, 6, 0.75)"
-                      : isDark
-                        ? "rgba(245, 158, 11, 0.3)"
-                        : "rgba(217, 119, 6, 0.3)"
-                  ctx.lineWidth = order === 1 ? 1.0 : 0.7
-                  ctx.moveTo(xPos, u.bbox.top)
-                  ctx.lineTo(xPos, u.bbox.top + u.bbox.height)
-                  ctx.stroke()
-
-                  // Top micro-pill badge
-                  const hLabel =
-                    order === 1 ? `1X ${hFreq.toFixed(1)}Hz` : `${order}X`
-                  ctx.font = "600 8px 'Noto Sans', sans-serif"
-                  const tw = ctx.measureText(hLabel).width
-                  const bw = tw + 6
-                  const bh = 12
-                  const bx = Math.max(
-                    u.bbox.left + 2,
-                    Math.min(u.bbox.left + u.bbox.width - bw - 2, xPos - bw / 2)
-                  )
-                  const by = u.bbox.top + 2 + (order % 2) * 13
-
-                  ctx.fillStyle = isDark
-                    ? "rgba(24, 24, 27, 0.9)"
-                    : "rgba(255, 255, 255, 0.94)"
-                  ctx.strokeStyle =
-                    order === 1
-                      ? isDark
-                        ? "rgba(245, 158, 11, 0.8)"
-                        : "rgba(217, 119, 6, 0.8)"
-                      : isDark
-                        ? "rgba(245, 158, 11, 0.35)"
-                        : "rgba(217, 119, 6, 0.35)"
-                  ctx.lineWidth = 0.8
-                  ctx.beginPath()
-                  if (ctx.roundRect) {
-                    ctx.roundRect(bx, by, bw, bh, 2.5)
-                  } else {
-                    ctx.rect(bx, by, bw, bh)
-                  }
-                  ctx.fill()
-                  ctx.stroke()
-
-                  ctx.fillStyle =
-                    order === 1
-                      ? isDark
-                        ? "#fbbf24"
-                        : "#b45309"
-                      : isDark
-                        ? "rgba(251, 191, 36, 0.85)"
-                        : "rgba(180, 83, 9, 0.85)"
-                  ctx.textAlign = "center"
-                  ctx.textBaseline = "middle"
-                  ctx.fillText(hLabel, bx + bw / 2, by + bh / 2 + 0.5)
-
-                  ctx.restore()
-                }
-              }
-            }
-
-            // 3. Bearing Defect Lines (BPFO, BPFI, BSF, FTF) - Sleek Diagnostic Micro-Pills
+            // 3. Bearing Defect Lines (BPFO, BPFI, BSF, FTF) - High-Visibility Solid Common-Color Lines & Badges
             if (
               st.showDefects &&
               st.currentDefectFreqs &&
               (st.mode === "fft" || st.mode === "defects")
             ) {
+              // Unified Common Theme Color for all Bearing Defect Markers (Crisp Electric Violet/Purple)
+              const commonDefectColor = isDark ? "#c084fc" : "#9333ea"
+              const commonDefectMuted = isDark ? "rgba(192, 132, 252, 0.75)" : "rgba(147, 51, 234, 0.75)"
+
               const defectsList = [
                 {
                   key: "BPFO",
                   freq: st.currentDefectFreqs.bpfo_hz,
                   orders: st.currentDefectFreqs.bpfo_orders,
                   enabled: st.faultBPFO,
-                  theme: BEARING_DEFECT_THEMES.BPFO,
                 },
                 {
                   key: "BPFI",
                   freq: st.currentDefectFreqs.bpfi_hz,
                   orders: st.currentDefectFreqs.bpfi_orders,
                   enabled: st.faultBPFI,
-                  theme: BEARING_DEFECT_THEMES.BPFI,
                 },
                 {
                   key: "BSF",
                   freq: st.currentDefectFreqs.bsf_hz,
                   orders: st.currentDefectFreqs.bsf_orders,
                   enabled: st.faultBSF,
-                  theme: BEARING_DEFECT_THEMES.BSF,
                 },
                 {
                   key: "FTF",
                   freq: st.currentDefectFreqs.ftf_hz,
                   orders: st.currentDefectFreqs.ftf_orders,
                   enabled: st.faultFTF,
-                  theme: BEARING_DEFECT_THEMES.FTF,
                 },
               ]
 
-              let badgeIndex = 0
               defectsList.forEach((item) => {
                 if (
                   !item.enabled ||
@@ -3407,66 +3857,109 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                   ) {
                     ctx.save()
 
-                    // Vertical defect hairline
+                    const isFundamental = ord === 1
+                    const crispX = Math.round(xPos) + 0.5
+                    ctx.setLineDash([])
+
+                    // 1. High-contrast dark shadow / backing halo so defect line pops over any spectrum trace
                     ctx.beginPath()
-                    ctx.setLineDash(ord === 1 ? [4, 3] : [2, 3])
-                    ctx.strokeStyle =
-                      ord === 1 ? item.theme.color : item.theme.colorMuted
-                    ctx.lineWidth = ord === 1 ? 1.0 : 0.7
-                    ctx.moveTo(xPos, u.bbox.top)
-                    ctx.lineTo(xPos, u.bbox.top + u.bbox.height)
+                    ctx.strokeStyle = isDark ? "rgba(0, 0, 0, 0.85)" : "rgba(255, 255, 255, 0.90)"
+                    ctx.lineWidth = isFundamental ? 2.8 : 2.2
+                    ctx.moveTo(crispX, u.bbox.top)
+                    ctx.lineTo(crispX, u.bbox.top + u.bbox.height)
                     ctx.stroke()
 
-                    // Sleek top micro-badge
-                    const labelText =
-                      ord === 1
-                        ? `${item.key} ${targetFreq.toFixed(1)}Hz`
-                        : `${ord}×${item.key} ${targetFreq.toFixed(1)}Hz`
-                    ctx.font = "600 8px 'Noto Sans', sans-serif"
-                    const tw = ctx.measureText(labelText).width
-                    const dotSpace = 6
-                    const bw = tw + dotSpace + 8
-                    const bh = 12
-                    const bx = Math.max(
-                      u.bbox.left + 2,
-                      Math.min(
-                        u.bbox.left + u.bbox.width - bw - 2,
-                        xPos - bw / 2
-                      )
-                    )
-                    const by = u.bbox.top + 2 + (badgeIndex % 2) * 13
+                    // 2. Foreground Solid Common-Color Defect Line
+                    const defectLineColor = isFundamental ? commonDefectColor : commonDefectMuted
+                    ctx.beginPath()
+                    ctx.strokeStyle = defectLineColor
+                    ctx.lineWidth = isFundamental ? 1.4 : 1.0
+                    ctx.moveTo(crispX, u.bbox.top)
+                    ctx.lineTo(crispX, u.bbox.top + u.bbox.height)
+                    ctx.stroke()
 
-                    // Pill container
-                    ctx.fillStyle = isDark
-                      ? "rgba(15, 23, 42, 0.92)"
-                      : "rgba(255, 255, 255, 0.94)"
-                    ctx.strokeStyle = item.theme.color
-                    ctx.lineWidth = 0.8
+                    // 3. Precision Callout Pin Badge
+                    const labelPrefix = isFundamental ? item.key : `${ord}×${item.key}`
+                    const freqFormatted = targetFreq >= 1000 ? `${(targetFreq / 1000).toFixed(2)}k` : targetFreq.toFixed(1)
+                    const labelFreq = `${freqFormatted} Hz`
+                    const labelSep = " · "
+
+                    ctx.font = "bold 9.5px 'Noto Sans Mono', monospace"
+                    const pfxW = ctx.measureText(labelPrefix).width
+                    ctx.font = "500 9.5px 'Noto Sans Mono', monospace"
+                    const sepW = ctx.measureText(labelSep).width
+                    const freqW = ctx.measureText(labelFreq).width
+
+                    const totalTextW = pfxW + sepW + freqW
+                    const padH = 6
+                    const bw = totalTextW + padH * 2
+                    const bh = 16
+                    const radius = 3
+
+                    let bx = xPos - bw / 2
+                    if (bx < u.bbox.left + 2) bx = u.bbox.left + 2
+                    if (bx + bw > u.bbox.left + u.bbox.width - 2) bx = u.bbox.left + u.bbox.width - bw - 2
+
+                    const by = allocateTopY(u, bx, bx + bw, bh)
+
+                    // Badge container with prominent border and subtle drop-shadow
+                    ctx.shadowColor = isDark ? "rgba(0, 0, 0, 0.6)" : "rgba(0, 0, 0, 0.15)"
+                    ctx.shadowBlur = 4
+                    ctx.shadowOffsetY = 1
+
+                    ctx.fillStyle = isDark ? "#18181b" : "#ffffff"
+                    ctx.strokeStyle = isFundamental ? commonDefectColor : commonDefectMuted
+                    ctx.lineWidth = 1.0
+
                     ctx.beginPath()
                     if (ctx.roundRect) {
-                      ctx.roundRect(bx, by, bw, bh, 2.5)
+                      ctx.roundRect(bx, by, bw, bh, radius)
                     } else {
                       ctx.rect(bx, by, bw, bh)
                     }
                     ctx.fill()
                     ctx.stroke()
 
-                    // Colored indicator dot
-                    ctx.fillStyle = item.theme.color
+                    // Downward Pointer Caret (▼) pointing directly at xPos
+                    const caretX = Math.max(bx + 6, Math.min(bx + bw - 6, xPos))
                     ctx.beginPath()
-                    ctx.arc(bx + 4.5, by + bh / 2, 2, 0, 2 * Math.PI)
+                    ctx.moveTo(caretX - 3.5, by + bh)
+                    ctx.lineTo(caretX + 3.5, by + bh)
+                    ctx.lineTo(caretX, by + bh + 3.5)
+                    ctx.closePath()
+                    ctx.fillStyle = isDark ? "#18181b" : "#ffffff"
                     ctx.fill()
+                    ctx.strokeStyle = isFundamental ? commonDefectColor : commonDefectMuted
+                    ctx.stroke()
 
-                    // Text
-                    ctx.fillStyle = isDark ? "#f8fafc" : "#0f172a"
-                    ctx.textAlign = "left"
+                    ctx.shadowColor = "transparent"
+
+                    // Render Badge Text
+                    const textY = by + bh / 2 + 0.5
+                    let curX = bx + padH
                     ctx.textBaseline = "middle"
-                    ctx.fillText(labelText, bx + 9.5, by + bh / 2 + 0.5)
+                    ctx.textAlign = "left"
+
+                    // Defect Key in common defect color
+                    ctx.font = "bold 9.5px 'Noto Sans Mono', monospace"
+                    ctx.fillStyle = commonDefectColor
+                    ctx.fillText(labelPrefix, curX, textY)
+                    curX += pfxW
+
+                    // Separator
+                    ctx.font = "500 9.5px 'Noto Sans Mono', monospace"
+                    ctx.fillStyle = isDark ? "#71717a" : "#a1a1aa"
+                    ctx.fillText(labelSep, curX, textY)
+                    curX += sepW
+
+                    // Frequency in High-Contrast White / Slate
+                    ctx.font = "600 9.5px 'Noto Sans Mono', monospace"
+                    ctx.fillStyle = isDark ? "#f4f4f5" : "#18181b"
+                    ctx.fillText(labelFreq, curX, textY)
 
                     ctx.restore()
                   }
                 })
-                badgeIndex++
               })
             }
           },
@@ -3481,7 +3974,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     const opts: uPlot.Options = {
       width: containerW,
       height: containerH,
-      padding: [6, 60, 4, 0],
+      padding: [14, 60, 4, 0],
       cursor: {
         drag: { x: false, y: false },
         points: { show: false },
@@ -4084,7 +4577,31 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       }
     }
 
-    const handleDblClick = () => {
+    const handleDblClick = (e: MouseEvent) => {
+      const u = uplotInstanceRef.current
+      if (u && annotationsStateRef.current.showDominant && (mode === "fft" || mode === "defects")) {
+        const overRect = u.over.getBoundingClientRect()
+        const mouseX = e.clientX - overRect.left
+        const mouseY = e.clientY - overRect.top
+        const domF = manualHarmonicFreqRef.current ?? (annotationsStateRef.current.dominantFreq || 0)
+        if (domF > 0) {
+          const xInOver = u.valToPos(domF, "x")
+          const hz = harmonic1XHitZoneRef.current
+          const isNearLine = Math.abs(mouseX - xInOver) <= 8
+          const isNearBadge = Boolean(
+            hz &&
+            mouseX >= hz.left - u.bbox.left - 3 &&
+            mouseX <= hz.right - u.bbox.left + 3 &&
+            mouseY >= hz.top - u.bbox.top - 3 &&
+            mouseY <= hz.bottom - u.bbox.top + 3
+          )
+          if (isNearLine || isNearBadge) {
+            handleResetHarmonicFreq()
+            return
+          }
+        }
+      }
+
       handleResetSlider()
       setFftAutoscaleY(true)
       setFftManualYMax(null)
@@ -4123,6 +4640,36 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       const target = e.target as HTMLElement
       if (target && (target.closest("button") || target.closest("input") || target.closest(".no-drag"))) return
 
+      if (annotationsStateRef.current.showDominant && (mode === "fft" || mode === "defects")) {
+        const overRect = u.over.getBoundingClientRect()
+        const mouseX = e.clientX - overRect.left
+        const mouseY = e.clientY - overRect.top
+        const domF = manualHarmonicFreqRef.current ?? (annotationsStateRef.current.dominantFreq || fftDataRef.current?.dominant_frequency_hz || 0)
+        if (domF > 0) {
+          const xInOver = u.valToPos(domF, "x")
+          const hz = harmonic1XHitZoneRef.current
+          const isNearLine = Math.abs(mouseX - xInOver) <= 8 && mouseY >= 0 && mouseY <= u.bbox.height
+          const isNearBadge = Boolean(
+            hz &&
+            mouseX >= hz.left - u.bbox.left - 3 &&
+            mouseX <= hz.right - u.bbox.left + 3 &&
+            mouseY >= hz.top - u.bbox.top - 3 &&
+            mouseY <= hz.bottom - u.bbox.top + 3
+          )
+          if (isNearLine || isNearBadge) {
+            isSliding1XRef.current = true
+            isDragging = false
+            container.style.cursor = "ew-resize"
+            if (u.over) u.over.style.cursor = "ew-resize"
+            document.body.style.cursor = "ew-resize"
+            document.body.style.userSelect = "none"
+            e.preventDefault()
+            e.stopPropagation()
+            return
+          }
+        }
+      }
+
       isDragging = true
       hasMoved = false
       startX = e.clientX
@@ -4149,6 +4696,31 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     }
 
     const handleMouseMove = (e: MouseEvent) => {
+      if (isSliding1XRef.current) {
+        const u = uplotInstanceRef.current
+        if (!u || !u.over) return
+        const overRect = u.over.getBoundingClientRect()
+        const mouseX = Math.max(0, Math.min(u.bbox.width, e.clientX - overRect.left))
+        const rawFreq = u.posToVal(mouseX, "x")
+        const minF = Math.max(0.5, u.scales.x?.min ?? 1)
+        const maxF = u.scales.x?.max ?? 10000
+        const clampedFreq = Math.max(minF, Math.min(maxF, rawFreq))
+        const roundedFreq = Math.round(clampedFreq * 10) / 10
+
+        manualHarmonicFreqRef.current = roundedFreq
+        annotationsStateRef.current.dominantFreq = roundedFreq
+
+        if (!rafId) {
+          rafId = requestAnimationFrame(() => {
+            rafId = null
+            if (uplotInstanceRef.current) {
+              uplotInstanceRef.current.redraw()
+            }
+          })
+        }
+        return
+      }
+
       if (!isDragging) return
       const u = uplotInstanceRef.current
       if (!u) return
@@ -4246,6 +4818,27 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     }
 
     const handleMouseUp = () => {
+      if (isSliding1XRef.current) {
+        isSliding1XRef.current = false
+        if (rafId) {
+          cancelAnimationFrame(rafId)
+          rafId = null
+        }
+        container.style.cursor = "grab"
+        if (uplotInstanceRef.current?.over) {
+          uplotInstanceRef.current.over.style.cursor = "none"
+        }
+        document.body.style.cursor = ""
+        document.body.style.userSelect = ""
+        if (manualHarmonicFreqRef.current != null) {
+          setManualHarmonicFreq(manualHarmonicFreqRef.current)
+        }
+        if (uplotInstanceRef.current) {
+          uplotInstanceRef.current.redraw()
+        }
+        return
+      }
+
       if (isLiveRef.current) {
         isChartDraggingRef.current = false
       }
@@ -4275,8 +4868,18 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       }
     }
 
+    const handleMouseLeave = () => {
+      if (isHovering1XRef.current) {
+        isHovering1XRef.current = false
+        if (uplotInstanceRef.current) {
+          uplotInstanceRef.current.redraw()
+        }
+      }
+    }
+
     container.style.cursor = "grab"
     container.addEventListener("mousedown", handleMouseDown)
+    container.addEventListener("mouseleave", handleMouseLeave)
     window.addEventListener("mousemove", handleMouseMove)
     window.addEventListener("mouseup", handleMouseUp)
 
@@ -4288,19 +4891,29 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
       container.removeEventListener("wheel", handleWheel)
       container.removeEventListener("dblclick", handleDblClick)
       container.removeEventListener("mousedown", handleMouseDown)
+      container.removeEventListener("mouseleave", handleMouseLeave)
       window.removeEventListener("mousemove", handleMouseMove)
       window.removeEventListener("mouseup", handleMouseUp)
       document.body.style.cursor = ""
       document.body.style.userSelect = ""
     }
-  }, [handleResetSlider, mode])
+  }, [handleResetSlider, mode, handleResetHarmonicFreq])
 
   // Instant Annotations Redraw Effect (Sub-millisecond canvas redraw without recreating uPlot or shifting scales)
   useEffect(() => {
+    const highestPeak = activeTopPeaks.reduce<MultiAxisPeak | null>(
+      (max, p) => (p.amp > (max?.amp ?? -Infinity) ? p : max),
+      activeTopPeaks[0] || null
+    )
+    const focusedAxisPeak = activeTopPeaks.find(
+      (p) => p.axis === selectedAxis && p.rank === 1
+    )
     const domFreq =
-      isLive && liveStats.dominant_frequency_hz > 0
-        ? liveStats.dominant_frequency_hz
-        : fftData?.dominant_frequency_hz || activeTopPeaks[0]?.freq || 0
+      manualHarmonicFreq ?? (
+        isLive && liveStats.dominant_frequency_hz > 0
+          ? liveStats.dominant_frequency_hz
+          : focusedAxisPeak?.freq || highestPeak?.freq || fftData?.dominant_frequency_hz || 0
+      )
 
     annotationsStateRef.current = {
       showDominant,
@@ -4341,10 +4954,12 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
     harmonicOrdersCount,
     mode,
     fftData,
+    selectedAxis,
     selectedUnit,
     spectrumType,
     amplitudeScale,
     chartSeriesData?.unitSuffix,
+    manualHarmonicFreq,
   ])
 
   // Time Series uPlot Render & Lifecycle Effect (Only recreates on structure change)
@@ -5218,18 +5833,39 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 onToggleFilterOpen={() => setIsFilterOpen((p) => !p)}
                 isDateOrPresetFilterActive={isDateOrPresetFilterActive}
                 timestampFilterPreset={timestampFilterPreset}
-                selectedDateFilter={selectedDateFilter}
+                startDateFilter={startDateFilter}
+                endDateFilter={endDateFilter}
                 onSelectFilterPreset={(key) => {
                   setTimestampFilterPreset(key)
-                  setSelectedDateFilter("all")
+                  const range = getOneMonthAgoRange()
+                  if (key === "1m") {
+                    setStartDateFilter(range.start)
+                    setEndDateFilter(range.end)
+                  } else if (key === "today") {
+                    setStartDateFilter(range.end)
+                    setEndDateFilter(range.end)
+                  } else if (key === "latest10") {
+                    setStartDateFilter("")
+                    setEndDateFilter("")
+                  }
                 }}
-                onSelectDateFilter={(val) => {
-                  setSelectedDateFilter(val)
-                  if (val !== "all") setTimestampFilterPreset("all")
+                onSelectDateRange={(start, end) => {
+                  setStartDateFilter(start)
+                  setEndDateFilter(end)
+                  const range = getOneMonthAgoRange()
+                  if (start === range.start && end === range.end) {
+                    setTimestampFilterPreset("1m")
+                  } else if (start === range.end && end === range.end) {
+                    setTimestampFilterPreset("today")
+                  } else {
+                    setTimestampFilterPreset("custom" as any)
+                  }
                 }}
                 onResetDateAndPresetFilter={() => {
-                  setTimestampFilterPreset("all")
-                  setSelectedDateFilter("all")
+                  const range = getOneMonthAgoRange()
+                  setTimestampFilterPreset("1m")
+                  setStartDateFilter(range.start)
+                  setEndDateFilter(range.end)
                 }}
                 checkpointsCount={checkpoints.length}
                 availableDatesWithCounts={availableDatesWithCounts}
@@ -5414,7 +6050,17 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                 dominantPeaksCount={dominantPeaksCount}
                 onChangeDominantPeaksCount={setDominantPeaksCount}
                 showDominant={showDominant}
-                onToggleShowDominant={() => setShowDominant((prev) => !prev)}
+                onToggleShowDominant={() => {
+                  setShowDominant((prev) => {
+                    if (prev) {
+                      setManualHarmonicFreq(null)
+                      manualHarmonicFreqRef.current = null
+                    }
+                    return !prev
+                  })
+                }}
+                manualHarmonicFreq={manualHarmonicFreq}
+                onResetHarmonicFreq={handleResetHarmonicFreq}
                 harmonicOrdersCount={harmonicOrdersCount}
                 showDefects={showDefects}
                 onToggleShowDefects={() => setShowDefects((prev) => !prev)}

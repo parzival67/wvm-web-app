@@ -34,6 +34,8 @@ export interface DiagnosticToolbarProps {
   onChangeDominantPeaksCount: (count: number) => void
   showDominant: boolean
   onToggleShowDominant: () => void
+  manualHarmonicFreq?: number | null
+  onResetHarmonicFreq?: () => void
   harmonicOrdersCount: number
   showDefects: boolean
   onToggleShowDefects: () => void
@@ -66,6 +68,8 @@ export const DiagnosticToolbar: React.FC<DiagnosticToolbarProps> = ({
   onChangeDominantPeaksCount,
   showDominant,
   onToggleShowDominant,
+  manualHarmonicFreq,
+  onResetHarmonicFreq,
   harmonicOrdersCount,
   showDefects,
   onToggleShowDefects,
@@ -300,19 +304,32 @@ export const DiagnosticToolbar: React.FC<DiagnosticToolbarProps> = ({
 
             {/* Harmonics / Peak Cursor Toggle */}
             {(mode === "fft" || mode === "defects") && (
-              <button
-                type="button"
-                onClick={onToggleShowDominant}
-                className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border flex items-center gap-1 ${
-                  showDominant
-                    ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
-                    : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
-                }`}
-                title={`Toggle Harmonic Order Cursors (${harmonicOrdersCount}X from Dominant Peak)`}
-              >
-                <Target className="h-3 w-3" />
-                <span>Harmonics</span>
-              </button>
+              <div className="flex items-center">
+                <button
+                  type="button"
+                  onClick={onToggleShowDominant}
+                  className={`px-1.5 py-0.5 rounded font-sans font-medium transition-all cursor-pointer border flex items-center gap-1 ${
+                    showDominant
+                      ? "bg-card text-sky-600 dark:text-sky-400 border-border/70 font-semibold shadow-xs"
+                      : "border-transparent text-muted-foreground hover:text-foreground hover:bg-card/40"
+                  }`}
+                  title={`Toggle Harmonic Order Cursors (${harmonicOrdersCount}X from Fundamental Peak. Drag ↔ 1X bar to slide all orders).`}
+                >
+                  <Target className="h-3 w-3" />
+                  <span>Harmonics</span>
+                </button>
+                {showDominant && manualHarmonicFreq != null && onResetHarmonicFreq && (
+                  <button
+                    type="button"
+                    onClick={onResetHarmonicFreq}
+                    className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-medium flex items-center gap-1 bg-neutral-800/60 border border-neutral-700/60 text-neutral-300 dark:text-neutral-300 hover:bg-neutral-700/70 transition-all cursor-pointer shadow-xs"
+                    title={`1X slid to ${manualHarmonicFreq.toFixed(1)} Hz. Click to reset back to auto-detected peak.`}
+                  >
+                    <span>1X: {manualHarmonicFreq >= 1000 ? `${(manualHarmonicFreq / 1000).toFixed(2)}k` : manualHarmonicFreq.toFixed(1)}Hz</span>
+                    <RotateCcw className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </div>
             )}
 
             {/* Bearing Defect Markers Toggle */}

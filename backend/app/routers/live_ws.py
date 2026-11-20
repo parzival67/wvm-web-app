@@ -40,6 +40,56 @@ def get_device_id_for_master(master_id: int) -> Optional[str]:
         db.close()
 
 
+async def sort_gateways_for_device(candidates: list, device_id: str) -> list:
+    """
+    Sort candidate gateways so the gateway hosting/discovering the device is probed first.
+    Queries http://{host}:{port}/devices concurrently with a 0.8s timeout.
+    Prioritizes gateways where the node is on the local subnet and online.
+    """
+    import urllib.request
+    loop = asyncio.get_running_loop()
+
+    def _probe_one(ws_base: str) -> float:
+        try:
+            http_base = ws_base.replace("ws://", "http://").replace("wss://", "https://")
+            req = urllib.request.Request(f"{http_base}/devices", headers={"User-Agent": "WVM-Proxy"})
+            with urllib.request.urlopen(req, timeout=0.8) as resp:
+                devices = json.loads(resp.read().decode("utf-8"))
+                for d in devices:
+                    if d.get("device_id") == device_id:
+                        is_local = d.get("local_subnet", False)
+                        is_online = d.get("online", False)
+                        if is_local and is_online:
+                            return 0.0  # Absolute top priority: hosting on local subnet and online
+                        elif is_local:
+                            return 10.0  # Local subnet, awaiting reconnect
+                        elif is_online:
+                            return 100.0  # Bridged over MQTT from another gateway
+                        return float(d.get("last_seen_sec_ago", 999999.0)) + 500.0
+        except Exception:
+            pass
+        return 999999.0
+
+    async def _async_probe(cand):
+        ws_base, name = cand
+        score = await loop.run_in_executor(None, _probe_one, ws_base)
+        return score, cand
+
+    try:
+        tasks = [_async_probe(c) for c in candidates]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        scored = []
+        for r in results:
+            if isinstance(r, tuple):
+                scored.append(r)
+        if scored:
+            scored.sort(key=lambda x: x[0])
+            return [cand for _, cand in scored]
+    except Exception as e:
+        logger.warning(f"Error sorting gateways for device {device_id}: {e}")
+    return candidates
+
+
 @router.websocket("/live/{master_id}")
 async def websocket_live_stream(
     websocket: WebSocket,
@@ -99,6 +149,13 @@ async def websocket_live_stream(
             unique_candidates.append((ws_base, name))
             seen_urls.add(ws_base)
 
+    # Sort candidates so the gateway actively observing this device is probed first
+    try:
+        unique_candidates = await sort_gateways_for_device(unique_candidates, device_id)
+        logger.info(f"[WS Live #{master_id}] Ordered gateway candidates: {[c[1] for c in unique_candidates]}")
+    except Exception as sort_err:
+        logger.debug(f"[WS Live #{master_id}] Note during candidate sort: {sort_err}")
+
     upstream_ws = None
     connected_gateway_name = None
     stop_event = asyncio.Event()
@@ -117,11 +174,47 @@ async def websocket_live_stream(
                     "master_id": master_id,
                     "aggregator": name
                 })
-                upstream_ws = await asyncio.wait_for(
+                candidate_ws = await asyncio.wait_for(
                     websockets.connect(upstream_url, ping_interval=20, ping_timeout=20),
                     timeout=3.5
                 )
+
+                # Verify gateway connection and monitor for genuine packet flow
+                candidate_verified = False
+                staged_messages = []
+                probe_start = asyncio.get_event_loop().time()
+                is_last_candidate = (ws_base == unique_candidates[-1][0])
+
+                while (asyncio.get_event_loop().time() - probe_start) < (1.0 if not is_last_candidate else 3.0):
+                    try:
+                        msg = await asyncio.wait_for(candidate_ws.recv(), timeout=0.8)
+                        payload = json.loads(msg) if isinstance(msg, str) else {}
+                        if payload.get("status") == "node_not_on_gateway":
+                            logger.warning(f"[WS Live #{master_id}] {name} rejected: device not on its local subnet. Failing over...")
+                            break
+                        staged_messages.append(msg)
+                        if payload.get("type") == "live_frame" or payload.get("packets_received", 0) > 0:
+                            candidate_verified = True
+                            break
+                    except asyncio.TimeoutError:
+                        break
+                    except websockets.ConnectionClosed:
+                        logger.warning(f"[WS Live #{master_id}] {name} closed connection during probe.")
+                        break
+
+                if not candidate_verified and not is_last_candidate and candidate_ws.close_code is None:
+                    # Gateway accepted but has not received any packets from node within timeout
+                    logger.warning(f"[WS Live #{master_id}] {name} in waiting state with 0 packets. Trying next candidate...")
+                    await candidate_ws.close()
+                    continue
+
+                if candidate_ws.close_code is not None:
+                    continue
+
+                upstream_ws = candidate_ws
                 connected_gateway_name = name
+                for staged in staged_messages:
+                    await websocket.send_text(staged)
                 logger.info(f"[WS Live #{master_id}] Successfully connected to {name}.")
                 break
             except Exception as conn_err:

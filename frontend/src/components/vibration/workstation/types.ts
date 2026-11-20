@@ -17,6 +17,16 @@ export type VibrationUnit = "accel" | "vel" | "disp"
 export type AmplitudeScale = "standard" | "peak" | "rms" | "pk-pk"
 export type AxisType = "x" | "y" | "z"
 
+export interface MultiAxisPeak {
+  axis: AxisType
+  seriesIdx: number
+  rank: number
+  freq: number
+  amp: number
+  colorDark: string
+  colorLight: string
+}
+
 // Industrial Vibration Diagnostic Defect Themes (ISO 15243 Standards)
 export const BEARING_DEFECT_THEMES = {
   BPFO: {

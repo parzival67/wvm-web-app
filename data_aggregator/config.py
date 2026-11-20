@@ -24,4 +24,4 @@ GATEWAY_IP = os.getenv("GATEWAY_IP", "")  # If empty, auto-detects Raspberry Pi 
 AUTO_SCHEDULER_ENABLED = os.getenv("AUTO_SCHEDULER_ENABLED", "true").lower() in ("true", "1", "yes")
 MEASUREMENT_INTERVAL_SEC = int(os.getenv("MEASUREMENT_INTERVAL_SEC", "600"))  # 10 minutes (600s)
 SAMPLE_DURATION_SEC = int(os.getenv("SAMPLE_DURATION_SEC", "5"))             # 5 seconds burst
-MEASUREMENT_AXIS = os.getenv("MEASUREMENT_AXIS", "Z").upper()                # Single Axis: "Z", "X", or "Y"
+MEASUREMENT_AXIS = os.getenv("MEASUREMENT_AXIS", "ALL").upper()                # Default: "ALL" (XYZ Tri-Axial), or "X", "Y", "Z"

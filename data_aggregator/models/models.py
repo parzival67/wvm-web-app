@@ -31,6 +31,7 @@ class MasterTable(Base):
     machine_id = Column(Integer, ForeignKey('machine.id'), nullable=False)
     device_id = Column(String, nullable=True, index=True)
     measurement_point = Column(String, nullable=True)
+    location = Column(String(150), nullable=True)
     ball_circle_diameter = Column(Float, nullable=True)
     pitch_circle_diameter = Column(Float, nullable=True)
     no_of_balls = Column(Integer, nullable=True)
@@ -38,7 +39,7 @@ class MasterTable(Base):
     rpm = Column(Float, nullable=True)
     sample_interval_sec = Column(Integer, default=600, nullable=True)
     sample_duration_sec = Column(Integer, default=5, nullable=True)
-    measurement_axis = Column(String(10), default="Z", nullable=True)
+    measurement_axis = Column(String(10), default="ALL", nullable=True)
     accel_range_g = Column(Integer, default=4, nullable=True)
 
     # Triggering Configuration

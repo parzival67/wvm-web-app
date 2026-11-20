@@ -9,7 +9,9 @@ import {
   Table as TableIcon,
   AlertTriangle,
   AlertCircle,
+  Boxes,
 } from "lucide-react"
+import { Fleet3DView } from "@/components/fleet/Fleet3DView"
 import { Button } from "@/components/ui/button"
 import {
   Table,
@@ -37,7 +39,7 @@ interface FleetOverviewPageProps {
   onOpenInfrastructure?: () => void
 }
 
-type ViewMode = "grid" | "table"
+type ViewMode = "grid" | "table" | "3d"
 
 export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
   machines: propMachines,
@@ -50,7 +52,7 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
   const [infraStatus, setInfraStatus] = useState<InfrastructureStatusResponse | null>(null)
   const [loading, setLoading] = useState<boolean>(true)
   const [refreshing, setRefreshing] = useState<boolean>(false)
-  const [viewMode, setViewMode] = useState<ViewMode>("grid")
+  const [viewMode, setViewMode] = useState<ViewMode>("3d")
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date())
 
   // Fetch live overview & edge infrastructure status
@@ -179,9 +181,17 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
   }
 
   return (
-    <div className="space-y-3 max-w-[1700px] mx-auto pt-2 px-1 pb-6 select-none font-sans">
+    <div
+      className={`select-none font-sans ${
+        viewMode === "3d" ? "w-full space-y-1.5 pt-1 px-1.5 pb-1" : "max-w-[1700px] mx-auto space-y-3 pt-2 px-1 pb-6"
+      }`}
+    >
       {/* Top Header Toolbar — Clean & Minimal */}
-      <div className="flex items-center justify-between gap-3 bg-card border border-border px-4 py-2.5 rounded-lg shadow-xs">
+      <div
+        className={`flex items-center justify-between gap-3 bg-card border border-border px-3 rounded-lg shadow-xs ${
+          viewMode === "3d" ? "py-1.5" : "py-2.5"
+        }`}
+      >
         {/* Big Header Title */}
         <div>
           <h1 className="text-lg sm:text-xl font-bold tracking-tight text-foreground leading-none">
@@ -260,6 +270,19 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
             >
               <TableIcon className="h-3.5 w-3.5" />
             </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => setViewMode("3d")}
+              className={`h-7 w-7 rounded-[3px] ${viewMode === "3d"
+                ? "bg-background text-foreground shadow-2xs font-semibold"
+                : "text-muted-foreground hover:text-foreground"
+                }`}
+              title="3D Shopfloor View"
+            >
+              <Boxes className="h-3.5 w-3.5" />
+            </Button>
           </div>
 
           {/* Manual Refresh */}
@@ -299,6 +322,13 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
             Open Configuration
           </Button>
         </div>
+      ) : viewMode === "3d" ? (
+        /* ================= 3D ISOMETRIC SHOPFLOOR VIEW ================= */
+        <Fleet3DView
+          machines={displayMachines}
+          onNavigateToDiagnostics={onNavigateToDiagnostics}
+          onNavigateToConfig={onNavigateToConfig}
+        />
       ) : viewMode === "grid" ? (
         /* ================= MASONRY FLOW LAYOUT (Adaptive Natural Height for Variable Sensor Counts) ================= */
         <div className="columns-1 md:columns-2 xl:columns-3 2xl:columns-4 gap-3">

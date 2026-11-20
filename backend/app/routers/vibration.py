@@ -281,7 +281,10 @@ def get_fft_plot_data(
     Retrieves compressed waveform chunks or records, applies scientific windowing and unit integration.
     """
     if axis.lower() not in ("x", "y", "z"):
-        raise HTTPException(status_code=400, detail="Axis must be 'x', 'y', or 'z'")
+        if axis.upper() in ("ALL", "3-AXIS", "3AXIS", "A", "XYZ"):
+            axis = "z"
+        else:
+            raise HTTPException(status_code=400, detail="Axis must be 'x', 'y', or 'z'")
 
     try:
         return compute_fft_plot_internal(
@@ -322,7 +325,10 @@ def get_recent_base_fft_plot(
     associated with the given master_id.
     """
     if axis.lower() not in ("x", "y", "z"):
-        raise HTTPException(status_code=400, detail="Axis must be 'x', 'y', or 'z'")
+        if axis.upper() in ("ALL", "3-AXIS", "3AXIS", "A", "XYZ"):
+            axis = "z"
+        else:
+            raise HTTPException(status_code=400, detail="Axis must be 'x', 'y', or 'z'")
 
     base_checkpoint = (
         db.query(CheckpointModel)

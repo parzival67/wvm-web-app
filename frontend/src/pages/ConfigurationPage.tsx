@@ -1,5 +1,5 @@
 import React, { useState } from "react"
-import { Layers, Cpu, Calculator, Plus, Search, X, RadioTower } from "lucide-react"
+import { Layers, Cpu, Calculator, Plus, Search, X, RadioTower, MapPin } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
@@ -7,6 +7,7 @@ import { UnifiedConfigurationTable } from "@/components/config/UnifiedConfigurat
 import { DefectCalculatorView } from "@/components/config/DefectCalculatorView"
 import { StateNodesTab } from "@/components/config/StateNodesTab"
 import { FleetOtaTab } from "@/components/config/FleetOtaTab"
+import { UserConfigTab } from "@/components/config/UserConfigTab"
 import { Machine, MasterTable } from "@/services/api"
 
 interface ConfigurationPageProps {
@@ -95,6 +96,13 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
               <Calculator className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-foreground group-data-[state=active]:text-primary dark:group-data-[state=active]:text-sky-400 transition-colors" />
               <span>Bearing Defect Calculator</span>
             </TabsTrigger>
+            <TabsTrigger
+              value="user_config"
+              className="group relative h-7.5 px-3.5 text-xs font-medium rounded-md gap-2 transition-all duration-150 ease-out text-muted-foreground hover:text-foreground hover:bg-background/40 data-[state=active]:bg-background data-[state=active]:text-primary dark:data-[state=active]:text-sky-400 data-[state=active]:font-semibold data-[state=active]:shadow-xs"
+            >
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-foreground group-data-[state=active]:text-primary dark:group-data-[state=active]:text-sky-400 transition-colors" />
+              <span>User Configuration</span>
+            </TabsTrigger>
           </TabsList>
 
           {/* Right: Search & Action Buttons on the exact same row */}
@@ -179,6 +187,11 @@ export const ConfigurationPage: React.FC<ConfigurationPageProps> = ({
             masterTables={masterTables}
             initialSensorId={calculatorSensorId}
           />
+        </TabsContent>
+
+        {/* Tab 5: User Configuration (Physical Locations & Data Aggregators) */}
+        <TabsContent value="user_config" className="space-y-3 pt-1">
+          <UserConfigTab searchQuery={searchQuery} onRefreshData={onRefreshData} />
         </TabsContent>
       </Tabs>
     </div>
