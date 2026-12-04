@@ -7,8 +7,8 @@
 
 @layer base {
   :root {
-    /* Minimal Sophisticated Light Grey canvas for crisp card separation */
-    --background: 220 14% 94%;
+    /* Pure Crisp Clean Light Canvas matching modern industrial reference */
+    --background: 0 0% 100%;
     --foreground: 222 47% 11%;
 
     --card: 0 0% 100%;
@@ -17,24 +17,24 @@
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
 
-    --primary: 201 96% 38%;
+    --primary: 221 83% 53%; /* vibrant electric blue #2563eb */
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 220 14% 90%;
+    --secondary: 210 20% 96%; /* slate-100 #f1f5f9 */
     --secondary-foreground: 222 40% 12%;
 
-    --muted: 220 14% 90%;
-    --muted-foreground: 215 16% 45%;
+    --muted: 210 20% 96%;
+    --muted-foreground: 215 16% 47%;
 
-    --accent: 220 14% 90%;
+    --accent: 210 20% 96%;
     --accent-foreground: 222 40% 12%;
 
     --destructive: 0 84% 60%;
     --destructive-foreground: 210 40% 98%;
 
-    --border: 220 13% 84%;
-    --input: 220 13% 84%;
-    --ring: 201 96% 38%;
+    --border: 214 32% 91%; /* subtle slate-200 #e2e8f0 */
+    --input: 214 32% 91%;
+    --ring: 221 83% 53%;
 
     --radius: 0.375rem;
     color-scheme: light;

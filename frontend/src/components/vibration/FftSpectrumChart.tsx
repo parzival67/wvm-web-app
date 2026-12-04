@@ -232,9 +232,8 @@ export const FftSpectrumChart: React.FC<FftSpectrumChartProps> = ({
             }
           }
 
-          // 3. Bearing Defect Overlays (BPFO, BPFI, BSF, FTF - Unified Common Purple Color)
+          // 3. Bearing Defect Overlays (BPFO, BPFI, BSF, FTF - Vertical Bars matching modern light reference)
           if (st.showDefects && st.defectFrequencies) {
-            const commonDefectColor = st.isDark ? "#c084fc" : "#9333ea"
             const defects: Array<{ label: string; freq?: number; active: boolean }> = [
               { label: "BPFO", freq: st.defectFrequencies.bpfo, active: st.faultBPFO },
               { label: "BPFI", freq: st.defectFrequencies.bpfi, active: st.faultBPFI },
@@ -242,24 +241,39 @@ export const FftSpectrumChart: React.FC<FftSpectrumChartProps> = ({
               { label: "FTF", freq: st.defectFrequencies.ftf, active: st.faultFTF },
             ]
 
-            ctx.setLineDash([])
-            ctx.lineWidth = 0.85
-            ctx.font = "bold 8.5px 'Noto Sans Mono', monospace"
-            ctx.textAlign = "center"
-
             for (const d of defects) {
               if (d.active && d.freq && d.freq > 0) {
                 const xPos = u.valToPos(d.freq, "x", true)
                 if (Number.isFinite(xPos) && xPos >= pLeft && xPos <= pLeft + pWidth) {
-                  const crispX = Math.round(xPos) + 0.5
-                  ctx.strokeStyle = commonDefectColor
-                  ctx.beginPath()
-                  ctx.moveTo(crispX, pTop)
-                  ctx.lineTo(crispX, pTop + pHeight)
-                  ctx.stroke()
+                  ctx.save()
+                  const barW = 4
+                  const barLeft = Math.round(xPos - barW / 2)
+                  const barRight = barLeft + barW
 
-                  ctx.fillStyle = commonDefectColor
-                  ctx.fillText(d.label, xPos, pTop + 10)
+                  // 1. Defect Column / Band Fill (pure pastel yellow, light, no outline)
+                  ctx.fillStyle = st.isDark ? "rgba(253, 224, 71, 0.28)" : "rgba(250, 204, 21, 0.32)"
+                  ctx.fillRect(barLeft, pTop, barW, pHeight)
+
+                  // 2. Vertical Label Pin placed to the right of the band
+                  const freqFormatted = d.freq >= 1000 ? `${(d.freq / 1000).toFixed(1)}k` : d.freq.toFixed(2)
+                  const labelText = `${d.label} (${freqFormatted})`
+
+                  const isNearRight = barRight + 12 > pLeft + pWidth
+                  const textX = isNearRight ? barLeft - 2.5 : barRight + 2.5
+
+                  ctx.translate(textX, pTop + 6)
+                  ctx.rotate(Math.PI / 2)
+                  ctx.textAlign = "left"
+                  ctx.textBaseline = isNearRight ? "top" : "bottom"
+                  ctx.font = "bold 8.5px 'Noto Sans Mono', monospace"
+
+                  ctx.shadowColor = st.isDark ? "rgba(0, 0, 0, 0.85)" : "rgba(255, 255, 255, 0.90)"
+                  ctx.shadowBlur = 2
+
+                  ctx.fillStyle = st.isDark ? "#fef08a" : "#b45309"
+                  ctx.fillText(labelText, 0, 0)
+
+                  ctx.restore()
                 }
               }
             }
@@ -408,9 +422,9 @@ export const FftSpectrumChart: React.FC<FftSpectrumChartProps> = ({
           labelSize: 15,
           labelFont: "500 11px system-ui, sans-serif",
           font: "10px system-ui, sans-serif",
-          stroke: isDark ? "#a1a1aa" : "#475569",
-          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.08)", width: 1 },
-          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.18)", width: 1, size: 4 },
+          stroke: isDark ? "#a1a1aa" : "#94a3b8",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)", width: 1 },
+          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(148, 163, 184, 0.45)", width: 1, size: 4 },
           gap: 6,
           size: 38,
           values: (_u: uPlot, ticks: number[]) =>
@@ -424,9 +438,9 @@ export const FftSpectrumChart: React.FC<FftSpectrumChartProps> = ({
           labelSize: 18,
           labelFont: "500 11px system-ui, sans-serif",
           font: "10px system-ui, sans-serif",
-          stroke: isDark ? "#a1a1aa" : "#475569",
-          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.08)", width: 1 },
-          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(15, 23, 42, 0.18)", width: 1, size: 4 },
+          stroke: isDark ? "#a1a1aa" : "#94a3b8",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)", width: 1 },
+          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(148, 163, 184, 0.45)", width: 1, size: 4 },
           gap: 6,
           size: 64,
         },

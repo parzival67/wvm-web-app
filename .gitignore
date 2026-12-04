@@ -260,3 +260,12 @@ tools/licensing/license_manager.onefile-build/
 tools/licensing/build/
 tools/licensing/dist/
 tools/licensing/nuitka-crash-report.xml
+
+# Large database backups
+*.dump
+
+# Generated PyInstaller binaries
+backend/build_pyinstaller/
+
+# Tauri bundled backend binaries
+src-tauri/bin/wvm-backend-*.exe

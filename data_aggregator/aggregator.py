@@ -3,6 +3,8 @@ import sys
 import subprocess
 import time
 import socket
+import selectors
+import queue
 import struct
 import threading
 import json
@@ -87,14 +89,43 @@ def detect_local_ip(target_ip: str) -> str:
     return get_interface_ip_for_target(target_ip)
 
 
+def _get_local_interface_networks() -> List[ipaddress.IPv4Network]:
+    """Return IPv4 networks (with real prefix lengths like /22, /24, /16) for all non-loopback interfaces."""
+    nets: List[ipaddress.IPv4Network] = []
+    try:
+        res = subprocess.run(
+            ["ip", "-o", "-4", "addr", "show"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+        if res.returncode == 0:
+            for line in res.stdout.splitlines():
+                parts = line.split()
+                if "inet" in parts:
+                    idx = parts.index("inet")
+                    cidr = parts[idx + 1]
+                    if not cidr.startswith("127."):
+                        nets.append(ipaddress.ip_network(cidr, strict=False))
+    except Exception:
+        pass
+    return nets
+
+
 def is_node_on_local_subnet(node_ip: str) -> bool:
     """
     Verify if the sensor node IP is directly attached to this aggregator's local network/subnet.
+    Uses actual OS interface subnet masks (e.g., /22 for dedicated router, /24 for hotspot).
     Prevents cross-aggregator ingestion across bridged MQTT brokers.
     """
     try:
         if not node_ip or node_ip.startswith("127."):
             return False
+        addr = ipaddress.ip_address(node_ip)
+        nets = _get_local_interface_networks()
+        if nets:
+            return any(addr in net for net in nets)
         local_ip = get_interface_ip_for_target(node_ip)
         if local_ip.startswith("127."):
             return False
@@ -120,7 +151,15 @@ class UDPStreamIngester:
         
         self.stop_event = threading.Event()
         self.thread: Optional[threading.Thread] = None
+        self.db_thread: Optional[threading.Thread] = None
+        self.db_queue: queue.Queue = queue.Queue(maxsize=128)
         self.sock: Optional[socket.socket] = None
+        self.tcp_sock: Optional[socket.socket] = None
+        self.tcp_clients: Dict[int, Any] = {}
+        self.tcp_eof_event = threading.Event()
+        self.transport_mode: str = "UDP"
+        self.packets_received: int = 0
+        self.started_at: float = time.time()
         
         self.axis: Optional[str] = None
         self.current_fs: str = "4"
@@ -241,32 +280,93 @@ class UDPStreamIngester:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1048576)  # 1 MB OS buffer
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4194304)  # 4 MB OS buffer
         except OSError as e:
-            logger.warning(f"[{self.device_name}] Could not enlarge SO_RCVBUF: {e}")
-            
+            logger.warning(f"[{self.device_name}] Could not enlarge UDP SO_RCVBUF: {e}")
+
         self.sock.bind(("0.0.0.0", self.port))
-        self.sock.settimeout(1.0)
-        
+        self.sock.setblocking(False)
+
+        # Dual-stack: bind reliable TCP listener on the exact same port (separate kernel namespace)
+        try:
+            self.tcp_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.tcp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                self.tcp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4194304)
+            except OSError:
+                pass
+            self.tcp_sock.bind(("0.0.0.0", self.port))
+            self.tcp_sock.listen(4)
+            self.tcp_sock.setblocking(False)
+        except OSError as e:
+            logger.warning(f"[{self.device_name}] Could not bind TCP listener on port {self.port}: {e}")
+            self.tcp_sock = None
+
+        self.db_thread = threading.Thread(
+            target=self._db_worker_loop,
+            name=f"db_{self.device_name}_{self.port}",
+            daemon=True
+        )
+        self.db_thread.start()
+
         self.thread = threading.Thread(
             target=self._run_loop, 
             name=f"ingest_{self.device_name}_{self.port}", 
             daemon=True
         )
         self.thread.start()
-        logger.info(f"[{self.device_name}] Ingestion engine listening on UDP port {self.port} (Checkpoint {self.checkpoint_id})")
+        logger.info(f"[{self.device_name}] Ingestion engine listening (TCP+UDP) on port {self.port} (Checkpoint {self.checkpoint_id})")
 
     def stop(self):
+        # If TCP was active, give firmware up to 2.0s to flush tail packets and close TCP FIN cleanly
+        if self.transport_mode == "TCP" and not self.tcp_eof_event.is_set():
+            self.tcp_eof_event.wait(timeout=2.0)
+
         self.stop_event.set()
-        if self.sock:
-            try:
-                self.sock.close()
-            except Exception:
-                pass
+        for s in (self.sock, self.tcp_sock):
+            if s:
+                try:
+                    s.close()
+                except Exception:
+                    pass
         if self.thread:
             self.thread.join(timeout=2.0)
+        if self.db_thread:
+            self.db_thread.join(timeout=10.0)
         captured = len(self.session_samples_x) if self.is_3axis else len(self.session_samples)
-        logger.info(f"[{self.device_name}] Ingestion stopped. Captured {captured} samples across {self.chunks_flushed} waveform chunks.")
+        logger.info(
+            f"[{self.device_name}] Ingestion stopped ({self.transport_mode}). "
+            f"Captured {captured} samples ({self.packets_received} pkts, {self.dropped_packet_count} dropped) "
+            f"across {self.chunks_flushed} waveform chunks."
+        )
+
+    def _enqueue_flush(self, raw_int16_list: List[int], start_dt: datetime, axis: str, sensitivity: float):
+        """Queue a 1s block for asynchronous compression/DSP/DB write without blocking socket recv."""
+        if not raw_int16_list:
+            return
+        try:
+            self.db_queue.put((raw_int16_list, start_dt, axis, sensitivity), timeout=2.0)
+        except queue.Full:
+            logger.error(f"[{self.device_name}] DB flush queue full; flushing synchronously")
+            self._flush_second_block(raw_int16_list, start_dt, axis, sensitivity)
+
+    def _db_worker_loop(self):
+        self.conn = self._acquire_healthy_connection()
+        try:
+            while True:
+                item = self.db_queue.get()
+                if item[0] is None:
+                    self.db_queue.task_done()
+                    break
+                raw_int16_list, start_dt, axis, sensitivity = item
+                try:
+                    self._flush_second_block(raw_int16_list, start_dt, axis, sensitivity)
+                finally:
+                    self.db_queue.task_done()
+        finally:
+            if self.conn:
+                self._release_conn(self.conn, close=False)
+                self.conn = None
 
     def _flush_second_block(self, raw_int16_list: List[int], start_dt: datetime, axis: str, sensitivity: float):
         if not raw_int16_list:
@@ -370,9 +470,6 @@ class UDPStreamIngester:
                 logger.debug(f"[{self.device_name}] Live broadcast note: {e}")
 
     def _run_loop(self):
-        # Pre-acquire healthy connection at the start of ingestion
-        self.conn = self._acquire_healthy_connection()
-
         def _append_packet_1ch(samples_to_add: List[int], ts_us: int):
             if self.time_offset_us is None:
                 host_now_us = int(time.time() * 1000000.0)
@@ -395,7 +492,7 @@ class UDPStreamIngester:
                 else:
                     self.second_start_time = None
 
-                self._flush_second_block(block_data, block_start, self.axis or 'Z', self.sensitivity)
+                self._enqueue_flush(block_data, block_start, self.axis or 'Z', self.sensitivity)
 
         def _append_packet_3ch(triplets_to_add: np.ndarray, ts_us: int):
             # triplets_to_add has shape (200, 3) int16
@@ -439,9 +536,9 @@ class UDPStreamIngester:
                 else:
                     self.second_start_time_3ch = None
 
-                self._flush_second_block(bx, block_start, 'X', self.sensitivity)
-                self._flush_second_block(by, block_start, 'Y', self.sensitivity)
-                self._flush_second_block(bz, block_start, 'Z', self.sensitivity)
+                self._enqueue_flush(bx, block_start, 'X', self.sensitivity)
+                self._enqueue_flush(by, block_start, 'Y', self.sensitivity)
+                self._enqueue_flush(bz, block_start, 'Z', self.sensitivity)
 
         def _dispatch_packet(pkt_payload: Any, ts_us: int, is_3ch: bool):
             if is_3ch:
@@ -453,169 +550,258 @@ class UDPStreamIngester:
                     self.last_sample_1ch = int(pkt_payload[-1])
                 _append_packet_1ch(pkt_payload, ts_us)
 
+        def _process_raw_packet(data: bytes):
+            n_bytes = len(data)
+            if n_bytes == PACKET_SIZE_1215:
+                unpacked = PACKET_STRUCT_1215.unpack(data)
+                axis_raw = unpacked[603]
+                is_packet_3ch = (axis_raw == ord('A') or axis_raw == ord('a'))
+            elif n_bytes == PACKET_SIZE_2063:
+                unpacked = PACKET_STRUCT_2063.unpack(data)
+                is_packet_3ch = False
+            elif n_bytes == PACKET_SIZE_2060:
+                unpacked = PACKET_STRUCT_2060.unpack(data)
+                is_packet_3ch = False
+            else:
+                return
+
+            self.last_packet_time = time.time()
+            self.packets_received += 1
+
+            try:
+                seq = unpacked[0]
+                if is_packet_3ch:
+                    self.is_3axis = True
+                    pkt_payload = np.frombuffer(data, dtype=np.int16, count=600, offset=4).reshape(-1, 3)
+                    fs_raw = unpacked[601]
+                    timestamp_us = unpacked[602]
+                    axis_raw = unpacked[603]  # 'A' = 65
+                    self.axis = "3-Axis"
+                    expected_delta_us = 7490
+                    delta_threshold_us = 25000
+                elif n_bytes == PACKET_SIZE_1215:
+                    self.is_3axis = False
+                    pkt_payload = list(unpacked[1:601])
+                    fs_raw = unpacked[601]
+                    timestamp_us = unpacked[602]
+                    axis_raw = unpacked[603]
+                    axis_char = chr(axis_raw) if axis_raw in (ord('X'), ord('Y'), ord('Z'), ord('x'), ord('y'), ord('z')) else 'Z'
+                    self.axis = axis_char.upper()
+                    expected_delta_us = 22500
+                    delta_threshold_us = 45000
+                else:
+                    self.is_3axis = False
+                    pkt_payload = list(unpacked[1:1025])
+                    fs_raw = unpacked[1025]
+                    timestamp_us = unpacked[1026]
+                    axis_raw = unpacked[1027]
+                    axis_char = chr(axis_raw) if axis_raw in (ord('X'), ord('Y'), ord('Z')) else 'Z'
+                    self.axis = axis_char
+                    expected_delta_us = 38400
+                    delta_threshold_us = 55000
+
+                fs_val = str(fs_raw)
+                if fs_val in FS_RANGES:
+                    self.current_fs = fs_val
+                    self.sensitivity = FS_RANGES[fs_val]
+
+                # Hardware timestamp delta check
+                if self.last_hw_ts_us is not None:
+                    hw_delta_us = timestamp_us - self.last_hw_ts_us
+                    if hw_delta_us > delta_threshold_us:
+                        logger.warning(
+                            f"[{self.device_name}] Hardware timer gap detected: {hw_delta_us} us (expected ~{expected_delta_us} us)"
+                        )
+                self.last_hw_ts_us = timestamp_us
+
+                # Constant sequence check bypass (e.g. test nodes or mock telemetry)
+                self.last_seqs.append(seq)
+                if not self.seq_check_bypassed and len(self.last_seqs) == 5:
+                    if len(set(self.last_seqs)) == 1:
+                        self.seq_check_bypassed = True
+                        logger.info(f"[{self.device_name}] Constant sequence number ({seq}) detected. Bypassing sequence validation.")
+
+                if self.seq_check_bypassed:
+                    _dispatch_packet(pkt_payload, timestamp_us, is_packet_3ch)
+                    return
+
+                if self.expected_seq is None:
+                    self.expected_seq = seq
+
+                diff = (seq - self.expected_seq) & 0xFFFFFFFF
+                if diff > 5000 and ((self.expected_seq - seq) & 0xFFFFFFFF) > 5000:
+                    logger.info(f"[{self.device_name}] Sequence jump detected ({self.expected_seq} -> {seq}). Resetting sequence tracking.")
+                    self.reorder_buffer.clear()
+                    self.expected_seq = seq
+                    diff = 0
+
+                if diff == 0:
+                    _dispatch_packet(pkt_payload, timestamp_us, is_packet_3ch)
+                    self.expected_seq = (self.expected_seq + 1) & 0xFFFFFFFF
+
+                    while self.expected_seq in self.reorder_buffer:
+                        r_payload, r_ts, r_is_3ch = self.reorder_buffer.pop(self.expected_seq)
+                        _dispatch_packet(r_payload, r_ts, r_is_3ch)
+                        self.expected_seq = (self.expected_seq + 1) & 0xFFFFFFFF
+
+                elif diff < 0x80000000:
+                    if diff < 1000:
+                        self.reorder_buffer[seq] = (pkt_payload, timestamp_us, is_packet_3ch)
+                        if len(self.reorder_buffer) >= self.MAX_REORDER_BUF:
+                            next_avail_seq = min(
+                                self.reorder_buffer.keys(),
+                                key=lambda k: (k - self.expected_seq) & 0xFFFFFFFF
+                            )
+                            gap = (next_avail_seq - self.expected_seq) & 0xFFFFFFFF
+                            self.dropped_packet_count += gap
+                            logger.warning(
+                                f"[{self.device_name}] Telemetry packet gap: dropped {gap} packets between seq {self.expected_seq} and {next_avail_seq}. Forward-filling with last known samples."
+                            )
+
+                            curr_missing = self.expected_seq
+                            while curr_missing != next_avail_seq:
+                                missing_ts = (self.last_hw_ts_us or timestamp_us) + expected_delta_us
+                                if is_packet_3ch:
+                                    pad_val = self.last_sample_3ch if self.last_sample_3ch is not None else [0, 0, 0]
+                                    pad_payload = np.tile(pad_val, (200, 1)).astype(np.int16)
+                                    _append_packet_3ch(pad_payload, missing_ts)
+                                else:
+                                    pad_val = self.last_sample_1ch if self.last_sample_1ch is not None else 0
+                                    pad_payload = [pad_val] * (600 if n_bytes == PACKET_SIZE_1215 else 1024)
+                                    _append_packet_1ch(pad_payload, missing_ts)
+                                curr_missing = (curr_missing + 1) & 0xFFFFFFFF
+
+                            self.expected_seq = next_avail_seq
+                            while self.expected_seq in self.reorder_buffer:
+                                r_payload, r_ts, r_is_3ch = self.reorder_buffer.pop(self.expected_seq)
+                                _dispatch_packet(r_payload, r_ts, r_is_3ch)
+                                self.expected_seq = (self.expected_seq + 1) & 0xFFFFFFFF
+            except Exception as e:
+                logger.error(f"[{self.device_name}] Packet unpack error: {e}")
+
+        sel = selectors.DefaultSelector()
         try:
+            if self.sock:
+                sel.register(self.sock, selectors.EVENT_READ, data="udp")
+            if self.tcp_sock:
+                sel.register(self.tcp_sock, selectors.EVENT_READ, data="tcp_accept")
+
             while not self.stop_event.is_set():
                 try:
-                    data, _ = self.sock.recvfrom(4096)
-                except socket.timeout:
-                    continue
+                    events = sel.select(timeout=0.25)
                 except OSError:
                     break
 
-                n_bytes = len(data)
-                if n_bytes == PACKET_SIZE_1215:
-                    unpacked = PACKET_STRUCT_1215.unpack(data)
-                    axis_raw = unpacked[603]
-                    is_packet_3ch = (axis_raw == ord('A') or axis_raw == ord('a'))
-                elif n_bytes == PACKET_SIZE_2063:
-                    unpacked = PACKET_STRUCT_2063.unpack(data)
-                    is_packet_3ch = False
-                elif n_bytes == PACKET_SIZE_2060:
-                    unpacked = PACKET_STRUCT_2060.unpack(data)
-                    is_packet_3ch = False
-                else:
-                    continue
+                for key, _ in events:
+                    kind = key.data
+                    if kind == "udp":
+                        while True:
+                            try:
+                                data, _ = self.sock.recvfrom(4096)
+                                _process_raw_packet(data)
+                            except BlockingIOError:
+                                break
+                            except OSError:
+                                break
+                    elif kind == "tcp_accept":
+                        try:
+                            conn, addr = self.tcp_sock.accept()
+                            conn.setblocking(False)
+                            try:
+                                conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4194304)
+                                if hasattr(socket, "TCP_QUICKACK"):
+                                    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1)
+                            except OSError:
+                                pass
+                            self.transport_mode = "TCP"
+                            self.tcp_eof_event.clear()
+                            self.tcp_clients[conn.fileno()] = (conn, bytearray())
+                            sel.register(conn, selectors.EVENT_READ, data="tcp_client")
+                            logger.info(f"[{self.device_name}] Accepted reliable TCP telemetry connection from {addr[0]}:{addr[1]}")
+                        except OSError:
+                            pass
+                    elif kind == "tcp_client":
+                        fd = key.fd
+                        entry = self.tcp_clients.get(fd)
+                        if not entry:
+                            continue
+                        conn, rx_buf = entry
+                        closed = False
+                        while True:
+                            try:
+                                chunk = conn.recv(65536)
+                                if not chunk:
+                                    closed = True
+                                    break
+                                rx_buf.extend(chunk)
+                            except BlockingIOError:
+                                break
+                            except OSError:
+                                closed = True
+                                break
 
-                self.last_packet_time = time.time()
+                        offset = 0
+                        buf_len = len(rx_buf)
+                        if buf_len > 0 and hasattr(socket, "TCP_QUICKACK"):
+                            try:
+                                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1)
+                            except OSError:
+                                pass
+                        while buf_len - offset >= PACKET_SIZE_1215:
+                            frame = bytes(rx_buf[offset:offset + PACKET_SIZE_1215])
+                            offset += PACKET_SIZE_1215
+                            _process_raw_packet(frame)
+                        if offset > 0:
+                            del rx_buf[:offset]
 
-                try:
-                    seq = unpacked[0]
-                    if is_packet_3ch:
-                        self.is_3axis = True
-                        pkt_payload = np.array(unpacked[1:601], dtype=np.int16).reshape(-1, 3)
-                        fs_raw = unpacked[601]
-                        timestamp_us = unpacked[602]
-                        axis_raw = unpacked[603]  # 'A' = 65
-                        self.axis = "3-Axis"
-                        expected_delta_us = 7490
-                        delta_threshold_us = 25000
-                    elif n_bytes == PACKET_SIZE_1215:
-                        # Single-axis 600-sample packet (1215 bytes, 44.4 pkts/s)
-                        self.is_3axis = False
-                        pkt_payload = list(unpacked[1:601])
-                        fs_raw = unpacked[601]
-                        timestamp_us = unpacked[602]
-                        axis_raw = unpacked[603]
-                        axis_char = chr(axis_raw) if axis_raw in (ord('X'), ord('Y'), ord('Z'), ord('x'), ord('y'), ord('z')) else 'Z'
-                        self.axis = axis_char.upper()
-                        expected_delta_us = 22500
-                        delta_threshold_us = 45000
-                    else:
-                        self.is_3axis = False
-                        pkt_payload = list(unpacked[1:1025])
-                        fs_raw = unpacked[1025]
-                        timestamp_us = unpacked[1026]
-                        axis_raw = unpacked[1027]
-                        axis_char = chr(axis_raw) if axis_raw in (ord('X'), ord('Y'), ord('Z')) else 'Z'
-                        self.axis = axis_char
-                        expected_delta_us = 38400
-                        delta_threshold_us = 55000
+                        if closed:
+                            try:
+                                sel.unregister(conn)
+                            except Exception:
+                                pass
+                            self.tcp_clients.pop(fd, None)
+                            try:
+                                conn.close()
+                            except Exception:
+                                pass
+                            self.tcp_eof_event.set()
+                            logger.info(f"[{self.device_name}] TCP telemetry stream closed cleanly (EOF).")
 
-                    fs_val = str(fs_raw)
-                    if fs_val in FS_RANGES:
-                        self.current_fs = fs_val
-                        self.sensitivity = FS_RANGES[fs_val]
-
-                    # Hardware timestamp delta check
-                    if self.last_hw_ts_us is not None:
-                        hw_delta_us = timestamp_us - self.last_hw_ts_us
-                        if hw_delta_us > delta_threshold_us:
-                            logger.warning(
-                                f"[{self.device_name}] Hardware timer gap detected: {hw_delta_us} us (expected ~{expected_delta_us} us)"
-                            )
-                    self.last_hw_ts_us = timestamp_us
-
-                    # Constant sequence check bypass (e.g. test nodes or mock telemetry)
-                    self.last_seqs.append(seq)
-                    if not self.seq_check_bypassed and len(self.last_seqs) == 5:
-                        if len(set(self.last_seqs)) == 1:
-                            self.seq_check_bypassed = True
-                            logger.info(f"[{self.device_name}] Constant sequence number ({seq}) detected. Bypassing sequence validation.")
-
-                    if self.seq_check_bypassed:
-                        _dispatch_packet(pkt_payload, timestamp_us, is_packet_3ch)
-                        continue
-
-                    if self.expected_seq is None:
-                        self.expected_seq = seq
-
-                    diff = (seq - self.expected_seq) & 0xFFFFFFFF
-                    if diff > 5000 and ((self.expected_seq - seq) & 0xFFFFFFFF) > 5000:
-                        # Large sequence jump (e.g. reboot or restart)
-                        logger.info(f"[{self.device_name}] Sequence jump detected ({self.expected_seq} -> {seq}). Resetting sequence tracking.")
-                        self.reorder_buffer.clear()
-                        self.expected_seq = seq
-                        diff = 0
-
-                    if diff == 0:
-                        _dispatch_packet(pkt_payload, timestamp_us, is_packet_3ch)
-                        self.expected_seq = (self.expected_seq + 1) & 0xFFFFFFFF
-
-                        while self.expected_seq in self.reorder_buffer:
-                            r_payload, r_ts, r_is_3ch = self.reorder_buffer.pop(self.expected_seq)
-                            _dispatch_packet(r_payload, r_ts, r_is_3ch)
-                            self.expected_seq = (self.expected_seq + 1) & 0xFFFFFFFF
-
-                    elif diff < 0x80000000:
-                        if diff < 1000:
-                            self.reorder_buffer[seq] = (pkt_payload, timestamp_us, is_packet_3ch)
-                            if len(self.reorder_buffer) >= self.MAX_REORDER_BUF:
-                                next_avail_seq = min(
-                                    self.reorder_buffer.keys(),
-                                    key=lambda k: (k - self.expected_seq) & 0xFFFFFFFF
-                                )
-                                gap = (next_avail_seq - self.expected_seq) & 0xFFFFFFFF
-                                self.dropped_packet_count += gap
-                                logger.warning(
-                                    f"[{self.device_name}] Telemetry packet gap: dropped {gap} packets between seq {self.expected_seq} and {next_avail_seq}. Forward-filling with last known samples."
-                                )
-
-                                # Forward-fill (sample-and-hold) missing packets to preserve physical baseline and avoid artificial square wave transients in FFT
-                                curr_missing = self.expected_seq
-                                while curr_missing != next_avail_seq:
-                                    missing_ts = (self.last_hw_ts_us or timestamp_us) + expected_delta_us
-                                    if is_packet_3ch:
-                                        pad_val = self.last_sample_3ch if self.last_sample_3ch is not None else [0, 0, 0]
-                                        pad_payload = np.tile(pad_val, (200, 1)).astype(np.int16)
-                                        _append_packet_3ch(pad_payload, missing_ts)
-                                    else:
-                                        pad_val = self.last_sample_1ch if self.last_sample_1ch is not None else 0
-                                        pad_payload = [pad_val] * (600 if n_bytes == PACKET_SIZE_1215 else 1024)
-                                        _append_packet_1ch(pad_payload, missing_ts)
-                                    curr_missing = (curr_missing + 1) & 0xFFFFFFFF
-
-                                self.expected_seq = next_avail_seq
-                                while self.expected_seq in self.reorder_buffer:
-                                    r_payload, r_ts, r_is_3ch = self.reorder_buffer.pop(self.expected_seq)
-                                    _dispatch_packet(r_payload, r_ts, r_is_3ch)
-                                    self.expected_seq = (self.expected_seq + 1) & 0xFFFFFFFF
-
-                except Exception as e:
-                    logger.error(f"[{self.device_name}] Packet unpack error: {e}")
-
-            # Drain any remaining out-of-order packets buffered in reorder_buffer
+            # Drain any remaining out-of-order UDP packets buffered in reorder_buffer
             if self.reorder_buffer:
                 sorted_seqs = sorted(self.reorder_buffer.keys(), key=lambda k: (k - (self.expected_seq or 0)) & 0xFFFFFFFF)
                 for s in sorted_seqs:
                     r_payload, r_ts, r_is_3ch = self.reorder_buffer.pop(s)
                     _dispatch_packet(r_payload, r_ts, r_is_3ch)
 
-            # Drain remaining partial blocks
+            # Enqueue remaining partial blocks for DB flush
             if self.is_3axis:
                 if self.second_raw_x and self.second_start_time_3ch:
                     if len(self.second_raw_x) >= 200:
-                        self._flush_second_block(self.second_raw_x, self.second_start_time_3ch, 'X', self.sensitivity)
-                        self._flush_second_block(self.second_raw_y, self.second_start_time_3ch, 'Y', self.sensitivity)
-                        self._flush_second_block(self.second_raw_z, self.second_start_time_3ch, 'Z', self.sensitivity)
+                        self._enqueue_flush(self.second_raw_x, self.second_start_time_3ch, 'X', self.sensitivity)
+                        self._enqueue_flush(self.second_raw_y, self.second_start_time_3ch, 'Y', self.sensitivity)
+                        self._enqueue_flush(self.second_raw_z, self.second_start_time_3ch, 'Z', self.sensitivity)
             else:
                 if self.second_raw_int16 and self.second_start_time:
                     if len(self.second_raw_int16) >= 1024:
-                        self._flush_second_block(self.second_raw_int16, self.second_start_time, self.axis or 'Z', self.sensitivity)
+                        self._enqueue_flush(self.second_raw_int16, self.second_start_time, self.axis or 'Z', self.sensitivity)
 
         finally:
-            if self.conn:
-                self._release_conn(self.conn, close=False)
-                self.conn = None
+            for fd, (conn, _) in list(self.tcp_clients.items()):
+                try:
+                    sel.unregister(conn)
+                except Exception:
+                    pass
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            self.tcp_clients.clear()
+            sel.close()
+            try:
+                self.db_queue.put((None, None, None, None), timeout=2.0)
+            except Exception:
+                pass
 
 
 class PortPoolManager:
@@ -804,24 +990,35 @@ class VibrationDataAggregator:
 
         gateway_ip = detect_local_ip(ip)
         logger.info(f"[SCHEDULER] Triggering {duration_sec}s burst on '{device_id}' (Axis: {axis}, Port: {gateway_ip}:{port})...")
-        
+
         try:
-            # 1. Ensure node is set to the configured axis (defaulting to ALL for 3-axis transmission)
+            # 1. Configure axis FIRST and allow its MQTT IDLE ack to pass before opening ingestion
             axis_clean = (axis or self.axis or "ALL").upper().strip()
             if axis_clean in ('ALL', 'XYZ', '3-AXIS', '3AXIS', 'A'):
                 self.send_command(device_id, "SET_AXIS ALL")
             elif axis_clean in ('X', 'Y', 'Z'):
                 self.send_command(device_id, f"SET_AXIS {axis_clean}")
-            time.sleep(0.05)
-            
-            # 2. Start streaming to dedicated port
+            time.sleep(0.15)
+
+            # 2. Pre-start ingestion sockets (TCP+UDP) BEFORE sending START so zero handshake/head packets are dropped
+            self._start_device_ingestion(device_id, ip, port)
+
+            # 3. Start streaming to dedicated port
             self.send_command(device_id, f"START {gateway_ip}:{port}")
-            
-            # 3. Wait for configured sample duration
+
+            # 4. Wait for configured sample duration
             time.sleep(duration_sec)
-            
-            # 4. Stop streaming
+
+            # 5. Stop streaming cleanly & allow TCP/UDP tail drain (including PSRAM buffer) before closing checkpoint
             self.send_command(device_id, "STOP")
+            with self.streams_lock:
+                ing = self.active_streams.get(device_id)
+            if ing:
+                if ing.transport_mode == "TCP":
+                    ing.tcp_eof_event.wait(timeout=30.0)
+                else:
+                    time.sleep(0.5)
+            self._stop_device_ingestion(device_id)
             logger.info(f"[SCHEDULER] Completed {duration_sec}s burst on '{device_id}'.")
         except Exception as e:
             logger.error(f"[SCHEDULER] Error during burst execution on '{device_id}': {e}")
@@ -1110,7 +1307,8 @@ class VibrationDataAggregator:
                 if port and port >= 13000:
                     return
                 with self.streams_lock:
-                    if device_name in self.active_streams:
+                    ing = self.active_streams.get(device_name)
+                    if ing and (time.time() - ing.started_at) > 1.5:
                         self._stop_device_ingestion(device_name)
                 
         except Exception as e:

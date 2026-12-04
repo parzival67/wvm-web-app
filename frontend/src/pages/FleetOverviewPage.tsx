@@ -799,10 +799,7 @@ export const FleetOverviewPage: React.FC<FleetOverviewPageProps> = ({
 
                           {/* Updated */}
                           <TableCell className="py-1.5 px-2.5 text-right font-mono text-[11px] text-muted-foreground border-r border-border/50 whitespace-nowrap">
-                            {formatDateTime(
-                              sensor.latest_timestamp || m.latest_timestamp,
-                              "—"
-                            )}
+                            {formatDateTime(sensor.latest_timestamp, "—")}
                           </TableCell>
 
                           {/* Action: Right Arrow */}

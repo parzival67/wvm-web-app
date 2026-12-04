@@ -94,8 +94,7 @@ async def websocket_live_stream(
     if fft_lines is not None or window is not None or hp_cutoff is not None:
         session.set_dsp_params(fft_lines=fft_lines, window=window, hp_cutoff=hp_cutoff)
     session.subscribers.add(websocket)
-    session.trigger_node_stream()
-    logger.info(f"[Edge WS Live #{clean_device_id}] Client connected. Streaming on axis {session.axis} (UDP Port: {session.udp_port}, Lines: {session.fft_lines}, Window: {session.window_function})...")
+    logger.info(f"[Edge WS Live #{clean_device_id}] Client connected. Streaming on axis {session.axis} (Port: {session.udp_port}, Lines: {session.fft_lines}, Window: {session.window_function})...")
 
     try:
         while True:

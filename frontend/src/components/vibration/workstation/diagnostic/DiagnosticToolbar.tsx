@@ -18,6 +18,7 @@ import { AXIS_THEME } from "../types"
 
 export interface DiagnosticToolbarProps {
   mode: AnalysisMode
+  onSetMode?: (mode: AnalysisMode) => void
   spectrumType: SpectrumType
   onToggleSpectrumType: (type: SpectrumType) => void
   selectedAxes: Record<AxisType, boolean>
@@ -52,6 +53,7 @@ export interface DiagnosticToolbarProps {
 
 export const DiagnosticToolbar: React.FC<DiagnosticToolbarProps> = ({
   mode,
+  onSetMode,
   spectrumType,
   onToggleSpectrumType,
   selectedAxes,
@@ -87,12 +89,32 @@ export const DiagnosticToolbar: React.FC<DiagnosticToolbarProps> = ({
     <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pb-1 border-b border-border/50 shrink-0 min-w-0">
       {/* Left: Signal Definition (Title + Axis + Engineering Units) */}
       <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-        {/* Header Title & Spectrum Mode Toggle */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className="h-1.5 w-1.5 rounded-full bg-sky-500 shrink-0" />
-          <span className="font-bold text-[10px] uppercase tracking-wider text-foreground font-sans shrink-0">
+        {/* Spectrum & Waveform Analysis Toggle Buttons (Matching Reference UI) */}
+        <div className="flex items-center bg-slate-100 dark:bg-muted/40 p-0.5 rounded border border-slate-200 dark:border-border/60 text-xs shrink-0 select-none">
+          <button
+            type="button"
+            onClick={() => onSetMode?.("fft")}
+            className={`px-2 py-0.5 rounded text-[11px] font-sans transition-all cursor-pointer ${
+              mode === "fft" || mode === "defects"
+                ? "bg-blue-600 text-white font-semibold shadow-xs dark:bg-sky-500"
+                : "text-slate-600 dark:text-muted-foreground hover:text-slate-900 dark:hover:text-foreground hover:bg-slate-200/50 dark:hover:bg-muted/50 font-medium"
+            }`}
+            title="Frequency Spectrum View (FFT / PSD)"
+          >
             Spectrum
-          </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSetMode?.("timedomain")}
+            className={`px-2 py-0.5 rounded text-[11px] font-sans transition-all cursor-pointer ${
+              mode === "timedomain"
+                ? "bg-blue-600 text-white font-semibold shadow-xs dark:bg-sky-500"
+                : "text-slate-600 dark:text-muted-foreground hover:text-slate-900 dark:hover:text-foreground hover:bg-slate-200/50 dark:hover:bg-muted/50 font-medium"
+            }`}
+            title="Time-Domain Waveform View"
+          >
+            Waveform
+          </button>
         </div>
 
         {/* FFT / PSD Toggle */}

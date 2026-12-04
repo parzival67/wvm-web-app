@@ -20,7 +20,7 @@ from sqlalchemy import text
 from loguru import logger
 
 from app.db import get_db, engine
-from app.models.models import EdgeGateway
+from app.models.models import EdgeGateway, PhysicalLocation
 from app.config import (
     MQTT_BROKER,
     MQTT_PORT,
@@ -81,12 +81,12 @@ def ensure_default_gateways(db: Session):
                 EdgeGateway(
                     gateway_id="cmf-25",
                     name="Data Aggregator 1 (cmf-25)",
-                    role="primary",
+                    role="secondary",
                     host="172.18.101.64",
                     http_port=8000,
                     mqtt_port=1883,
                     wifi_ap_ip="10.42.0.1",
-                    location="Physical Bay 1",
+                    location=None,
                     is_enabled=True,
                     created_at=datetime.now(timezone.utc),
                     updated_at=datetime.now(timezone.utc),
@@ -98,8 +98,8 @@ def ensure_default_gateways(db: Session):
                     host="172.18.100.206",
                     http_port=8000,
                     mqtt_port=1883,
-                    wifi_ap_ip="10.42.0.1",
-                    location="Physical Bay 2",
+                    wifi_ap_ip="192.168.68.53",
+                    location=None,
                     is_enabled=True,
                     created_at=datetime.now(timezone.utc),
                     updated_at=datetime.now(timezone.utc),
@@ -307,8 +307,43 @@ def test_edge_gateway(gateway_id: str, db: Session = Depends(get_db)) -> Dict[st
 # Dynamic Infrastructure Status (Queries All Registered Gateways)
 # ---------------------------------------------------------------------------
 
-def _probe_single_gateway(gw_info: Dict[str, Any], bridge_reports: Dict[str, Any]) -> Dict[str, Any]:
-    """Test HTTP and MQTT connectivity for a single gateway in worker thread."""
+def _fetch_gateway_fleet_and_health(host: str, http_port: int, timeout: float = 1.2) -> Dict[str, Any]:
+    """Query edge aggregator /devices/ endpoint for both HTTP RTT and locally attached sensors."""
+    t0 = time.perf_counter()
+    try:
+        req = urllib.request.Request(
+            f"http://{host}:{http_port}/devices/",
+            headers={"User-Agent": "WVM-Backend-Monitor/2.0"}
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+            body = resp.read().decode("utf-8", errors="ignore")
+            items = json.loads(body) if body else []
+            local_nodes = [
+                n for n in (items if isinstance(items, list) else [])
+                if n.get("online", False) and n.get("local_subnet", False)
+            ]
+            return {
+                "online": resp.status == 200,
+                "latency_ms": latency_ms,
+                "attached_nodes": local_nodes,
+            }
+    except Exception:
+        http_check = check_http_endpoint(f"http://{host}:{http_port}/docs", timeout=timeout)
+        return {
+            "online": http_check["online"],
+            "latency_ms": http_check["latency_ms"],
+            "attached_nodes": [],
+        }
+
+
+def _probe_single_gateway(
+    gw_info: Dict[str, Any],
+    bridge_reports: Dict[str, Any],
+    broker_host: str,
+    discovered_map: Dict[str, Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Test HTTP, local Mosquitto bridge, and attached subnet sensors for a single gateway."""
     if not gw_info.get("is_enabled", True):
         return {
             "id": gw_info["gateway_id"],
@@ -325,27 +360,43 @@ def _probe_single_gateway(gw_info: Dict[str, Any], bridge_reports: Dict[str, Any
             "mqtt_latency_ms": None,
             "bridge_status": "disabled",
             "overall_status": "disabled",
+            "attached_nodes": [],
+            "attached_node_count": 0,
         }
 
-    http_check = check_http_endpoint(f"http://{gw_info['host']}:{gw_info['http_port']}/docs", timeout=1.2)
+    fleet_check = _fetch_gateway_fleet_and_health(gw_info["host"], gw_info["http_port"], timeout=1.2)
     mqtt_check = check_tcp_port(gw_info["host"], gw_info["mqtt_port"], timeout=1.0)
 
+    is_broker_host = (gw_info["host"] == broker_host)
     bridge_info = bridge_reports.get(gw_info["gateway_id"])
-    if gw_info["role"] == "primary":
+    if is_broker_host:
         bridge_state = "primary_broker"
+    elif bridge_info is not None:
+        bridge_state = "active" if bridge_info.get("online") else "disconnected"
+    elif mqtt_check["open"]:
+        bridge_state = "active"
     else:
-        if bridge_info and bridge_info.get("online"):
-            bridge_state = "active"
-        elif mqtt_check["open"]:
-            bridge_state = "active"
-        else:
-            bridge_state = "disconnected"
+        bridge_state = "disconnected"
 
-    is_online = http_check["online"] and mqtt_check["open"]
-    is_degraded = (http_check["online"] or mqtt_check["open"]) and not is_online
+    http_online = fleet_check["online"]
+    is_online = http_online and mqtt_check["open"]
+    is_degraded = (http_online or mqtt_check["open"]) and not is_online
     overall_status = "online" if is_online else ("degraded" if is_degraded else "offline")
 
-    best_latency = http_check["latency_ms"] if http_check["online"] else (mqtt_check["latency_ms"] if mqtt_check["open"] else None)
+    best_latency = fleet_check["latency_ms"] if http_online else (mqtt_check["latency_ms"] if mqtt_check["open"] else None)
+
+    enriched_nodes = []
+    for node in fleet_check.get("attached_nodes", []):
+        dev_id = node.get("device_id")
+        scanner_info = discovered_map.get(dev_id, {})
+        enriched_nodes.append({
+            "device_id": dev_id,
+            "ip": node.get("ip") or scanner_info.get("ip"),
+            "state": node.get("state") or scanner_info.get("state") or "ONLINE",
+            "rssi": node.get("rssi") if node.get("rssi") is not None else scanner_info.get("rssi"),
+            "firmware": scanner_info.get("firmware") or node.get("firmware") or "",
+            "online": True,
+        })
 
     return {
         "id": gw_info["gateway_id"],
@@ -355,14 +406,16 @@ def _probe_single_gateway(gw_info: Dict[str, Any], bridge_reports: Dict[str, Any
         "location": gw_info.get("location") or "",
         "wifi_ap_ip": gw_info.get("wifi_ap_ip") or "10.42.0.1",
         "http_url": f"http://{gw_info['host']}:{gw_info['http_port']}",
-        "http_online": http_check["online"],
-        "http_latency_ms": http_check["latency_ms"],
+        "http_online": http_online,
+        "http_latency_ms": fleet_check["latency_ms"],
         "mqtt_port": gw_info["mqtt_port"],
         "mqtt_online": mqtt_check["open"],
         "mqtt_latency_ms": mqtt_check["latency_ms"],
         "latency_ms": best_latency,
         "bridge_status": bridge_state,
         "overall_status": overall_status,
+        "attached_nodes": enriched_nodes,
+        "attached_node_count": len(enriched_nodes),
     }
 
 
@@ -375,6 +428,11 @@ def get_infrastructure_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
     ensure_default_gateways(db)
     gateways = db.query(EdgeGateway).order_by(EdgeGateway.id.asc()).all()
 
+    zones_by_gw: Dict[str, List[str]] = {}
+    for z in db.query(PhysicalLocation).order_by(PhysicalLocation.id.asc()).all():
+        if z.aggregator_id and z.name:
+            zones_by_gw.setdefault(z.aggregator_id, []).append(z.name)
+
     # Snapshot data for thread safety
     gw_snapshots = [
         {
@@ -385,7 +443,9 @@ def get_infrastructure_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "http_port": g.http_port,
             "mqtt_port": g.mqtt_port,
             "wifi_ap_ip": g.wifi_ap_ip,
-            "location": g.location,
+            "location": ", ".join(zones_by_gw.get(g.gateway_id, [])) or (
+                "" if g.location in ("Physical Bay 1", "Physical Bay 2") else (g.location or "")
+            ),
             "is_enabled": g.is_enabled,
         }
         for g in gateways
@@ -434,10 +494,14 @@ def get_infrastructure_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
         return check_tcp_port(scanner.broker, scanner.port, timeout=1.0)
 
     # Execute DB, Broker, and all Gateway probes in parallel
+    discovered_map = {n.get("device_id"): n for n in discovered_nodes if n.get("device_id")}
     with ThreadPoolExecutor(max_workers=8) as executor:
         future_db = executor.submit(check_db)
         future_broker = executor.submit(check_broker)
-        futures_gw = [executor.submit(_probe_single_gateway, gw, bridge_reports) for gw in gw_snapshots]
+        futures_gw = [
+            executor.submit(_probe_single_gateway, gw, bridge_reports, scanner.broker, discovered_map)
+            for gw in gw_snapshots
+        ]
 
         db_status = future_db.result()
         broker_check = future_broker.result()
@@ -453,8 +517,8 @@ def get_infrastructure_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
         "backend_client_connected": scanner.is_connected,
         "socket_open": broker_check["open"],
         "latency_ms": broker_check["latency_ms"] if broker_check["open"] else None,
-        "bridge_count": len([a for a in aggregators_result if a["role"] != "primary"]),
-        "active_bridges": len([a for a in aggregators_result if a["role"] != "primary" and a["bridge_status"] == "active"]),
+        "bridge_count": len([a for a in aggregators_result if a["bridge_status"] != "primary_broker"]),
+        "active_bridges": len([a for a in aggregators_result if a["bridge_status"] == "active"]),
         "bridge_reports": bridge_reports,
         "status": "connected" if (scanner.is_connected and broker_check["open"]) else "disconnected",
     }

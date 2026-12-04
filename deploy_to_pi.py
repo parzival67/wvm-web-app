@@ -50,12 +50,64 @@ def sync_directory(sftp, local_path, remote_path):
             sftp.put(local_file, remote_file)
 
 
+def run_sudo(client, cmd):
+    full_cmd = f"echo '{REMOTE_PASS}' | sudo -S {cmd}"
+    stdin, stdout, stderr = client.exec_command(full_cmd)
+    out = stdout.read().decode("utf-8", errors="replace")
+    err = stderr.read().decode("utf-8", errors="replace")
+    clean_err = "\n".join([l for l in err.splitlines() if "password" not in l.lower() and l.strip()])
+    if clean_err and ("error" in clean_err.lower() or "failed" in clean_err.lower()):
+        print(f"[ERROR in cmd: {cmd}]\n{clean_err}")
+    return out, clean_err
+
+
 def main():
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     print(f"Connecting to {REMOTE_USER}@{REMOTE_HOST}...")
     client.connect(REMOTE_HOST, username=REMOTE_USER, password=REMOTE_PASS, timeout=10)
     print("Connected successfully!\n")
+
+    # 0. Configure Mosquitto Bridge to Central Server (172.18.7.91)
+    print("=== Configuring Mosquitto Bridge to 172.18.7.91 on cmf-25 ===")
+    bridge_conf = """# =====================================================================
+# WVM Multi-Aggregator Topology: Edge Gateway Mosquitto Bridge (cmf-25)
+# Forwards local sensor packets to Central Server (172.18.7.91) and receives commands.
+# =====================================================================
+
+connection bridge-to-central
+address 172.18.7.91:1883
+remote_username wvm_monitor
+remote_password SMPM
+
+# Directional topic routing (prevents cross-aggregator echoes)
+topic wvm/+/status out 0 "" ""
+topic state-node/+/readings out 0 "" ""
+topic state-node/+/status out 0 "" ""
+topic wvm/+/command in 0 "" ""
+topic wvm/+/config in 0 "" ""
+topic state-node/+/command in 0 "" ""
+topic state-node/+/config in 0 "" ""
+
+# Persistent session & unique bridge identity
+cleansession false
+clientid wvm-cmf-25-bridge
+start_type automatic
+
+# Dynamic bridge health notification
+notifications true
+notification_topic wvm/aggregators/cmf-25/bridge_status
+
+# Keepalive & auto-reconnect on LAN disruption
+keepalive_interval 30
+restart_timeout 5
+"""
+    run_sudo(client, "rm -f /etc/mosquitto/conf.d/bridge_to_primary.conf /etc/mosquitto/conf.d/bridge_to_agg1.conf")
+    run_sudo(client, f"bash -c 'cat > /etc/mosquitto/conf.d/bridge_to_central.conf << \"EOF\"\n{bridge_conf}\nEOF'")
+    run_sudo(client, "systemctl restart mosquitto")
+    time.sleep(1.5)
+    _, out, _ = client.exec_command("systemctl is-active mosquitto")
+    print("Mosquitto status:", out.read().decode().strip())
 
     # 1. SFTP Synchronization
     print(f"=== Syncing files to {REMOTE_DIR} ===")

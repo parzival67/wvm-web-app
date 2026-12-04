@@ -362,11 +362,11 @@ class LiveStreamSession:
             gateway_ip = detect_local_ip(self.node_ip)
             self.send_command("SET_FS 4")
             time.sleep(0.05)
-            axis_to_send = "ALL" if self.axis in ("ALL", "3-AXIS", "XYZ") else self.axis
-            self.send_command(f"SET_AXIS {axis_to_send}")
+            # Always stream all 3 axes simultaneously in live mode; X/Y/Z switching happens in memory
+            self.send_command("SET_AXIS ALL")
             time.sleep(0.05)
             self.send_command(f"START {gateway_ip}:{self.udp_port}")
-            logger.info(f"[LiveStream #{self.device_id}] Dispatched SET_AXIS {axis_to_send} & START {gateway_ip}:{self.udp_port}")
+            logger.info(f"[LiveStream #{self.device_id}] Dispatched SET_AXIS ALL & START {gateway_ip}:{self.udp_port}")
         except Exception as e:
             logger.warning(f"[LiveStream #{self.device_id}] Error in trigger_node_stream: {e}")
 
@@ -861,9 +861,9 @@ class LiveStreamSession:
                 if raw_samples is None:
                     for i in range(B):
                         batch_times.append(batch_time_base + batch_sample_count * DT + i * DT)
-                    last_x = batch_x[-1] if batch_x else (self.buffer_x[-1] if self.buffer_x else 0.0)
-                    last_y = batch_y[-1] if batch_y else (self.buffer_y[-1] if self.buffer_y else 0.0)
-                    last_z = batch_z[-1] if batch_z else (self.buffer_z[-1] if self.buffer_z else 0.0)
+                    last_x = batch_x[-1] if batch_x else (self.x_data[-1] if self.x_data else 0.0)
+                    last_y = batch_y[-1] if batch_y else (self.y_data[-1] if self.y_data else 0.0)
+                    last_z = batch_z[-1] if batch_z else (self.z_data[-1] if self.z_data else 0.0)
                     batch_x.extend([last_x] * B)
                     batch_y.extend([last_y] * B)
                     batch_z.extend([last_z] * B)

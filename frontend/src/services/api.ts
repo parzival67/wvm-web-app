@@ -1,4 +1,5 @@
 import axios from "axios"
+import { getApiBase, getWsBase } from "@/config/runtimeConfig"
 
 export interface Machine {
   id: number
@@ -545,11 +546,15 @@ export interface FactoryOverviewResponse {
   timestamp?: string
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api"
-
 const apiClient = axios.create({
-  baseURL: API_BASE_URL,
-  timeout: 5000,
+  baseURL: getApiBase(),
+  timeout: 10000,
+})
+
+// Ensure dynamic Tauri sidecar port is applied on every request
+apiClient.interceptors.request.use((config) => {
+  config.baseURL = getApiBase()
+  return config
 })
 
 // Fallback state for offline testing
@@ -1202,17 +1207,15 @@ export const api = {
     windowFunc?: string,
     hpCutoff?: number
   ): string => {
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:"
     const params = new URLSearchParams({ axis })
     if (fftLines) params.set("fft_lines", String(fftLines))
     if (windowFunc) params.set("window", windowFunc)
     if (hpCutoff !== undefined) params.set("hp_cutoff", String(hpCutoff))
-    return `${protocol}//${window.location.host}/api/ws/live/${masterId}?${params.toString()}`
+    return `${getWsBase()}/ws/live/${masterId}?${params.toString()}`
   },
 
   getStateNodeWebSocketUrl: (deviceId: string): string => {
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:"
-    return `${protocol}//${window.location.host}/api/ws/state-node/${encodeURIComponent(deviceId)}`
+    return `${getWsBase()}/ws/state-node/${encodeURIComponent(deviceId)}`
   },
 
   getLiveStreamStatus: async (masterId: number): Promise<any> => {
@@ -1478,6 +1481,15 @@ export interface EdgeGatewayRecord {
   updated_at?: string | null
 }
 
+export interface InfrastructureAttachedNode {
+  device_id: string
+  ip?: string | null
+  state?: string
+  rssi?: number | null
+  firmware?: string
+  online?: boolean
+}
+
 export interface InfrastructureAggregatorItem {
   id: string
   name: string
@@ -1493,7 +1505,9 @@ export interface InfrastructureAggregatorItem {
   mqtt_latency_ms: number | null
   latency_ms?: number | null
   bridge_status: "primary_broker" | "active" | "disconnected" | string
-  overall_status: "online" | "degraded" | "offline"
+  overall_status: "online" | "degraded" | "offline" | string
+  attached_nodes?: InfrastructureAttachedNode[]
+  attached_node_count?: number
 }
 
 export interface InfrastructureBrokerStatus {

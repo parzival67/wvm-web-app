@@ -9,6 +9,7 @@ import time
 import json
 import zlib
 import socket
+import selectors
 import struct
 import asyncio
 import threading
@@ -174,8 +175,11 @@ class LiveStreamSession:
         self.subscribers: Set[WebSocket] = set()
         self._lock = threading.Lock()
         
-        # Hardware UDP socket & state
+        # Hardware UDP + TCP sockets & state
         self.udp_sock: Optional[socket.socket] = None
+        self.tcp_sock: Optional[socket.socket] = None
+        self.tcp_clients: Dict[int, Any] = {}
+        self.transport_mode: str = "UDP"
         self.udp_port: int = 0
         self.stop_event = threading.Event()
         self.paused = False
@@ -290,7 +294,7 @@ class LiveStreamSession:
         """Binds UDP port, sends START to node via MQTT, and starts processing."""
         self.loop = loop
         
-        # 1. Bind free UDP port in 13000+ range (avoid conflict with scheduled 12345+ bursts)
+        # 1. Bind free UDP + TCP port in 13000+ range (avoid conflict with scheduled 12345+ bursts)
         port = find_free_udp_port(13000)
         self.udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -299,12 +303,26 @@ class LiveStreamSession:
         except Exception:
             pass
         self.udp_sock.bind(("", port))
-        self.udp_sock.settimeout(0.5)
+        self.udp_sock.setblocking(False)
         self.udp_port = port
+
+        try:
+            self.tcp_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.tcp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                self.tcp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4194304)
+            except Exception:
+                pass
+            self.tcp_sock.bind(("", port))
+            self.tcp_sock.listen(4)
+            self.tcp_sock.setblocking(False)
+        except Exception as e:
+            logger.warning(f"[LiveStream #{self.device_id}] Could not bind TCP listener on port {port}: {e}")
+            self.tcp_sock = None
         
         # 2. Detect gateway IP on WiFi subnet
         gateway_ip = detect_local_ip(self.node_ip)
-        logger.info(f"[LiveStream #{self.device_id}] Listening on UDP {gateway_ip}:{self.udp_port}")
+        logger.info(f"[LiveStream #{self.device_id}] Listening (TCP+UDP) on {gateway_ip}:{self.udp_port}")
         
         # Stop any active periodic scheduled burst on this node to avoid command/port collision
         try:
@@ -362,11 +380,11 @@ class LiveStreamSession:
             gateway_ip = detect_local_ip(self.node_ip)
             self.send_command("SET_FS 4")
             time.sleep(0.05)
-            axis_to_send = "ALL" if self.axis in ("ALL", "3-AXIS", "XYZ") else self.axis
-            self.send_command(f"SET_AXIS {axis_to_send}")
+            # Always stream all 3 axes simultaneously in live mode; X/Y/Z switching happens in memory
+            self.send_command("SET_AXIS ALL")
             time.sleep(0.05)
             self.send_command(f"START {gateway_ip}:{self.udp_port}")
-            logger.info(f"[LiveStream #{self.device_id}] Dispatched SET_AXIS {axis_to_send} & START {gateway_ip}:{self.udp_port}")
+            logger.info(f"[LiveStream #{self.device_id}] Dispatched SET_AXIS ALL & START {gateway_ip}:{self.udp_port}")
         except Exception as e:
             logger.warning(f"[LiveStream #{self.device_id}] Error in trigger_node_stream: {e}")
 
@@ -382,14 +400,16 @@ class LiveStreamSession:
         try:
             self.send_command("STOP")
             logger.info(f"[LiveStream #{self.device_id}] Dispatched STOP command to node.")
+            time.sleep(0.08)
         except Exception:
             pass
             
-        if self.udp_sock:
-            try:
-                self.udp_sock.close()
-            except Exception:
-                pass
+        for s in (self.udp_sock, self.tcp_sock):
+            if s:
+                try:
+                    s.close()
+                except Exception:
+                    pass
                 
         if self.mqtt_client:
             try:
@@ -675,7 +695,7 @@ class LiveStreamSession:
             asyncio.run_coroutine_threadsafe(self._dispatch_all(msg), self.loop)
 
     def _udp_receiver_loop(self):
-        """Receives raw UDP packets, performs sequence tracking & reordering (from wvm_t.py)."""
+        """Receives raw TCP/UDP packets, performs sequence tracking & reordering."""
         expected_seq = None
         reorder_buffer = {}
         last_gap_log_time = 0.0
@@ -683,73 +703,58 @@ class LiveStreamSession:
         last_seqs = deque(maxlen=5)
         seq_check_bypassed = False
 
-        while not self.stop_event.is_set():
-            try:
-                data, addr = self.udp_sock.recvfrom(4096)
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            
+        def _process_raw_packet(data: bytes, src_ip: Optional[str]):
+            nonlocal expected_seq, last_gap_log_time, seq_check_bypassed
             n_bytes = len(data)
-            is_3axis = False
             if n_bytes == PACKET_SIZE_1215:
-                unpacked = PACKET_STRUCT_1215.unpack(data)
-                seq = unpacked[0]
-                raw_samples = list(unpacked[1:601])  # 600 int16 samples (200 triplets)
-                fs_raw = unpacked[601]
-                timestamp_us = unpacked[602]
-                axis_raw = unpacked[603]             # 'A' = 65
-                is_3axis = True
-                self.is_3axis_mode = True
+                seq, fs_raw, timestamp_us, axis_raw = struct.unpack("<I", data[:4])[0], struct.unpack("<HQB", data[1204:1215])[0], struct.unpack("<HQB", data[1204:1215])[1], struct.unpack("<HQB", data[1204:1215])[2]
+                raw_samples = data[4:1204]  # Zero-copy bytes slice (600 int16 samples)
+                is_3axis = (axis_raw == ord('A') or axis_raw == ord('a'))
+                if is_3axis:
+                    self.is_3axis_mode = True
+                sample_count = 200 if is_3axis else 600
             elif n_bytes == PACKET_SIZE_2063:
-                unpacked = PACKET_STRUCT_2063.unpack(data)
-                seq = unpacked[0]
-                raw_samples = list(unpacked[1:1025])
-                fs_raw = unpacked[1025]
-                timestamp_us = unpacked[1026]
-                axis_raw = unpacked[1027]
+                seq = struct.unpack("<I", data[:4])[0]
+                fs_raw, timestamp_us, axis_raw = struct.unpack("<HQB", data[2052:2063])
+                raw_samples = data[4:2052]
                 is_3axis = False
+                sample_count = 1024
             elif n_bytes == PACKET_SIZE_2060:
-                unpacked = PACKET_STRUCT_2060.unpack(data)
-                seq = unpacked[0]
-                raw_samples = list(unpacked[1:1025])
-                fs_raw = unpacked[1025]
-                timestamp_us = unpacked[1026]
-                axis_raw = unpacked[1027]
+                seq = struct.unpack("<I", data[:4])[0]
+                fs_raw, timestamp_us, axis_raw = struct.unpack("<BQB", data[2052:2062])
+                raw_samples = data[4:2052]
                 is_3axis = False
+                sample_count = 1024
             else:
-                continue
-            
+                return
+
             self.last_packet_time = time.time()
             self.packet_count += 1
-            if not self.node_ip:
-                self.node_ip = addr[0]
+            if not self.node_ip and src_ip:
+                self.node_ip = src_ip
 
             if self.packet_count == 1:
-                mode_str = "3-Axis Simultaneous (1215B)" if is_3axis else f"1-Channel Legacy ({n_bytes}B)"
-                logger.info(f"[LiveStream #{self.device_id}] First hardware UDP packet received from {addr[0]}! Mode: {mode_str}")
+                mode_str = f"{self.transport_mode} 3-Axis Simultaneous (1215B)" if is_3axis else f"{self.transport_mode} 1-Channel ({n_bytes}B)"
+                logger.info(f"[LiveStream #{self.device_id}] First hardware packet received from {src_ip}! Mode: {mode_str}")
             elif self.packet_count % 200 == 0:
-                logger.info(f"[LiveStream #{self.device_id}] Received {self.packet_count} packets from {addr[0]}")
-            
-            # Hardware timestamp gap check (debug only to avoid GIL lock & log contention)
+                logger.info(f"[LiveStream #{self.device_id}] Received {self.packet_count} packets ({self.transport_mode}) from {src_ip} (dropped={self.dropped_packet_count})")
+
             self.last_hw_ts_us = timestamp_us
 
-            # Constant sequence check bypass (from wvm_t.py)
             last_seqs.append(seq)
             if not seq_check_bypassed and len(last_seqs) == 5:
                 if len(set(last_seqs)) == 1:
                     seq_check_bypassed = True
                     logger.info(f"[LiveStream #{self.device_id}] Constant sequence number ({seq}) detected. Bypassing sequence validation.")
 
-            packet_item = (raw_samples, fs_raw, seq, axis_raw, timestamp_us, is_3axis)
+            packet_item = (raw_samples, fs_raw, seq, axis_raw, timestamp_us, is_3axis, sample_count)
 
             if seq_check_bypassed:
                 try:
                     self.data_queue.put_nowait(packet_item)
                 except queue.Full:
                     pass
-                continue
+                return
 
             if expected_seq is None:
                 expected_seq = seq
@@ -759,6 +764,10 @@ class LiveStreamSession:
                 reorder_buffer.clear()
                 expected_seq = seq
                 diff = 0
+                try:
+                    self.data_queue.put_nowait((None, "BLOCK_RESET", seq, None, None, is_3axis, 0))
+                except queue.Full:
+                    pass
 
             if diff == 0:
                 try:
@@ -778,14 +787,11 @@ class LiveStreamSession:
             elif diff < 0x80000000:
                 if diff < 1000:
                     reorder_buffer[seq] = (packet_item, time.time())
-                    
+
                     oldest_seq = min(reorder_buffer.keys(), key=lambda k: (k - expected_seq) & 0xFFFFFFFF)
                     elapsed_wait = time.time() - reorder_buffer[oldest_seq][1]
                     max_diff = max((k - expected_seq) & 0xFFFFFFFF for k in reorder_buffer.keys())
 
-                    # Adaptive fast-flush: allow up to 150ms (~20 packets) for Wi-Fi MAC layer retransmission,
-                    # OR buffer depth limit (24 pkts), OR large sequence diff (32 pkts).
-                    # This eliminates the 2-second stutter/lockup and preserves smooth real-time streaming.
                     if elapsed_wait >= 0.150 or len(reorder_buffer) >= 24 or max_diff >= 32:
                         gap = (oldest_seq - expected_seq) & 0xFFFFFFFF
                         if gap > 0:
@@ -794,16 +800,15 @@ class LiveStreamSession:
                             if now_t - last_gap_log_time > 2.0:
                                 logger.warning(f"[LiveStream #{self.device_id}] Packet gap detected: lost {gap} packets between seq {expected_seq} and {oldest_seq}")
                                 last_gap_log_time = now_t
-                            
-                            # Fill gap with None placeholders to keep continuous time base
+
                             curr = expected_seq
                             while curr != oldest_seq:
                                 try:
-                                    self.data_queue.put_nowait((None, None, curr, None, None, is_3axis))
+                                    self.data_queue.put_nowait((None, None, curr, None, None, is_3axis, sample_count))
                                 except queue.Full:
                                     pass
                                 curr = (curr + 1) & 0xFFFFFFFF
-                        
+
                         expected_seq = oldest_seq
                         while expected_seq in reorder_buffer:
                             buffered_item, _ = reorder_buffer.pop(expected_seq)
@@ -813,10 +818,106 @@ class LiveStreamSession:
                                 pass
                             expected_seq = (expected_seq + 1) & 0xFFFFFFFF
 
-                        # Purge stale keys older than expected_seq
                         stale_keys = [k for k in reorder_buffer.keys() if ((expected_seq - k) & 0xFFFFFFFF) < 0x80000000 and k != expected_seq]
                         for k in stale_keys:
                             del reorder_buffer[k]
+
+        sel = selectors.DefaultSelector()
+        try:
+            if self.udp_sock:
+                sel.register(self.udp_sock, selectors.EVENT_READ, data="udp")
+            if self.tcp_sock:
+                sel.register(self.tcp_sock, selectors.EVENT_READ, data="tcp_accept")
+
+            while not self.stop_event.is_set():
+                try:
+                    events = sel.select(timeout=0.25)
+                except OSError:
+                    break
+
+                for key, _ in events:
+                    kind = key.data
+                    if kind == "udp":
+                        while True:
+                            try:
+                                data, addr = self.udp_sock.recvfrom(4096)
+                                _process_raw_packet(data, addr[0])
+                            except BlockingIOError:
+                                break
+                            except OSError:
+                                break
+                    elif kind == "tcp_accept":
+                        try:
+                            conn, addr = self.tcp_sock.accept()
+                            conn.setblocking(False)
+                            try:
+                                conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4194304)
+                                if hasattr(socket, "TCP_QUICKACK"):
+                                    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1)
+                            except OSError:
+                                pass
+                            self.transport_mode = "TCP"
+                            self.tcp_clients[conn.fileno()] = (conn, bytearray(), addr[0])
+                            sel.register(conn, selectors.EVENT_READ, data="tcp_client")
+                            logger.info(f"[LiveStream #{self.device_id}] Accepted reliable TCP connection from {addr[0]}:{addr[1]}")
+                        except OSError:
+                            pass
+                    elif kind == "tcp_client":
+                        fd = key.fd
+                        entry = self.tcp_clients.get(fd)
+                        if not entry:
+                            continue
+                        conn, rx_buf, src_ip = entry
+                        closed = False
+                        while True:
+                            try:
+                                chunk = conn.recv(65536)
+                                if not chunk:
+                                    closed = True
+                                    break
+                                rx_buf.extend(chunk)
+                            except BlockingIOError:
+                                break
+                            except OSError:
+                                closed = True
+                                break
+
+                        offset = 0
+                        buf_len = len(rx_buf)
+                        if buf_len > 0 and hasattr(socket, "TCP_QUICKACK"):
+                            try:
+                                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1)
+                            except OSError:
+                                pass
+                        while buf_len - offset >= PACKET_SIZE_1215:
+                            frame = bytes(rx_buf[offset:offset + PACKET_SIZE_1215])
+                            offset += PACKET_SIZE_1215
+                            _process_raw_packet(frame, src_ip)
+                        if offset > 0:
+                            del rx_buf[:offset]
+
+                        if closed:
+                            try:
+                                sel.unregister(conn)
+                            except Exception:
+                                pass
+                            self.tcp_clients.pop(fd, None)
+                            try:
+                                conn.close()
+                            except Exception:
+                                pass
+        finally:
+            for fd, (conn, _, _) in list(self.tcp_clients.items()):
+                try:
+                    sel.unregister(conn)
+                except Exception:
+                    pass
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            self.tcp_clients.clear()
+            sel.close()
 
     def _processing_loop(self):
         """Processes packets from queue into continuous timestamped deques with 3-axis demuxing."""
@@ -852,16 +953,33 @@ class LiveStreamSession:
                 seq = item[2]
                 axis_raw = item[3]
                 timestamp_us = item[4] if len(item) > 4 else None
-                is_3axis = item[5] if len(item) > 5 else (len(raw_samples) == 600 if raw_samples else False)
+                is_3axis = item[5] if len(item) > 5 else False
+                B = item[6] if len(item) > 6 else (200 if is_3axis else 1024)
 
-                B = 200 if is_3axis else 1024
+                if raw_samples is None and fs_raw == "BLOCK_RESET":
+                    # Clean block boundary after firmware pause-and-drain so FFT never spans a gap
+                    batch_times.clear()
+                    batch_x.clear()
+                    batch_y.clear()
+                    batch_z.clear()
+                    batch_sample_count = 0
+                    with self._lock:
+                        self.t_data.clear()
+                        self.x_data.clear()
+                        self.y_data.clear()
+                        self.z_data.clear()
+                        self.sig_data.clear()
+                        self.global_time = 0.0
+                        self.first_hw_ts_us = None
+                    batch_time_base = 0.0
+                    continue
 
                 if raw_samples is None:
                     for i in range(B):
                         batch_times.append(batch_time_base + batch_sample_count * DT + i * DT)
-                    last_x = batch_x[-1] if batch_x else (self.buffer_x[-1] if self.buffer_x else 0.0)
-                    last_y = batch_y[-1] if batch_y else (self.buffer_y[-1] if self.buffer_y else 0.0)
-                    last_z = batch_z[-1] if batch_z else (self.buffer_z[-1] if self.buffer_z else 0.0)
+                    last_x = batch_x[-1] if batch_x else (self.x_data[-1] if self.x_data else 0.0)
+                    last_y = batch_y[-1] if batch_y else (self.y_data[-1] if self.y_data else 0.0)
+                    last_z = batch_z[-1] if batch_z else (self.z_data[-1] if self.z_data else 0.0)
                     batch_x.extend([last_x] * B)
                     batch_y.extend([last_y] * B)
                     batch_z.extend([last_z] * B)
@@ -886,8 +1004,12 @@ class LiveStreamSession:
                     batch_times.append(batch_time_base + batch_sample_count * DT + i * DT)
 
                 if is_3axis:
-                    # Demux interleaved 200 triplets [X0, Y0, Z0, X1, Y1, Z1, ...]
-                    raw_arr = np.array(raw_samples, dtype=np.int16).reshape(-1, 3)
+                    # Demux interleaved 200 triplets [X0, Y0, Z0, X1, Y1, Z1, ...] at C-speed via frombuffer
+                    raw_arr = (
+                        np.frombuffer(raw_samples, dtype=np.int16).reshape(-1, 3)
+                        if isinstance(raw_samples, (bytes, bytearray, memoryview))
+                        else np.array(raw_samples, dtype=np.int16).reshape(-1, 3)
+                    )
                     rx = raw_arr[:, 0]
                     ry = raw_arr[:, 1]
                     rz = raw_arr[:, 2]
@@ -927,7 +1049,11 @@ class LiveStreamSession:
                                         self.recording_chunk_start = datetime.now()
                 else:
                     # Legacy 1-channel mode
-                    raw_arr = np.array(raw_samples, dtype=np.int16)
+                    raw_arr = (
+                        np.frombuffer(raw_samples, dtype=np.int16)
+                        if isinstance(raw_samples, (bytes, bytearray, memoryview))
+                        else np.array(raw_samples, dtype=np.int16)
+                    )
                     arr_g = raw_arr.astype(np.float64) * self.sensitivity
                     if axis_raw in (ord('X'), ord('x')):
                         batch_x.extend(arr_g.tolist())
@@ -1004,7 +1130,7 @@ class LiveStreamSession:
 
             n = len(samples_g)
 
-        if n < 128:
+        if n < 4096:
             return None
 
         sample_rate = DEFAULT_SAMPLE_RATE

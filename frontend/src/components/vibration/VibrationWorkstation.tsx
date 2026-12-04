@@ -377,7 +377,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
 
   // Left Side Panel UI States
   const [leftPanelCollapsed, setLeftPanelCollapsed] = useState<boolean>(false)
-  const [isFilterOpen, setIsFilterOpen] = useState<boolean>(true)
+  const [isFilterOpen, setIsFilterOpen] = useState<boolean>(false)
   const [sortField, setSortField] = useState<"date" | "time" | "name" | "rms" | "tag" | "peak">("date")
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc")
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({})
@@ -3806,9 +3806,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               st.currentDefectFreqs &&
               (st.mode === "fft" || st.mode === "defects")
             ) {
-              // Unified Common Theme Color for all Bearing Defect Markers (Crisp Electric Violet/Purple)
-              const commonDefectColor = isDark ? "#c084fc" : "#9333ea"
-              const commonDefectMuted = isDark ? "rgba(192, 132, 252, 0.75)" : "rgba(147, 51, 234, 0.75)"
+              // Unified Common Theme Color for all Bearing Defect Markers (Light Pastel Yellow Theme)
+              const commonDefectColor = isDark ? "#fef08a" : "#b45309"
+              const commonDefectMuted = isDark ? "rgba(254, 240, 138, 0.75)" : "rgba(180, 83, 9, 0.75)"
 
               const defectsList = [
                 {
@@ -3858,104 +3858,38 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
                     ctx.save()
 
                     const isFundamental = ord === 1
-                    const crispX = Math.round(xPos) + 0.5
-                    ctx.setLineDash([])
+                    const barW = isFundamental ? 4 : 3
+                    const barLeft = Math.round(xPos - barW / 2)
+                    const barRight = barLeft + barW
 
-                    // 1. High-contrast dark shadow / backing halo so defect line pops over any spectrum trace
-                    ctx.beginPath()
-                    ctx.strokeStyle = isDark ? "rgba(0, 0, 0, 0.85)" : "rgba(255, 255, 255, 0.90)"
-                    ctx.lineWidth = isFundamental ? 2.8 : 2.2
-                    ctx.moveTo(crispX, u.bbox.top)
-                    ctx.lineTo(crispX, u.bbox.top + u.bbox.height)
-                    ctx.stroke()
+                    // 1. Defect Column / Band Fill (pure pastel yellow, light, no outline)
+                    ctx.fillStyle = isDark
+                      ? (isFundamental ? "rgba(253, 224, 71, 0.28)" : "rgba(253, 224, 71, 0.14)")
+                      : (isFundamental ? "rgba(250, 204, 21, 0.32)" : "rgba(250, 204, 21, 0.16)")
+                    ctx.fillRect(barLeft, u.bbox.top, barW, u.bbox.height)
 
-                    // 2. Foreground Solid Common-Color Defect Line
-                    const defectLineColor = isFundamental ? commonDefectColor : commonDefectMuted
-                    ctx.beginPath()
-                    ctx.strokeStyle = defectLineColor
-                    ctx.lineWidth = isFundamental ? 1.4 : 1.0
-                    ctx.moveTo(crispX, u.bbox.top)
-                    ctx.lineTo(crispX, u.bbox.top + u.bbox.height)
-                    ctx.stroke()
-
-                    // 3. Precision Callout Pin Badge
+                    // 2. Vertical Label placed to the right of the band (e.g. "BPFO (66.98)")
                     const labelPrefix = isFundamental ? item.key : `${ord}×${item.key}`
-                    const freqFormatted = targetFreq >= 1000 ? `${(targetFreq / 1000).toFixed(2)}k` : targetFreq.toFixed(1)
-                    const labelFreq = `${freqFormatted} Hz`
-                    const labelSep = " · "
+                    const freqFormatted = targetFreq >= 1000 ? `${(targetFreq / 1000).toFixed(1)}k` : targetFreq.toFixed(2)
+                    const labelText = `${labelPrefix} (${freqFormatted})`
 
-                    ctx.font = "bold 9.5px 'Noto Sans Mono', monospace"
-                    const pfxW = ctx.measureText(labelPrefix).width
-                    ctx.font = "500 9.5px 'Noto Sans Mono', monospace"
-                    const sepW = ctx.measureText(labelSep).width
-                    const freqW = ctx.measureText(labelFreq).width
+                    const isNearRight = barRight + 12 > u.bbox.left + u.bbox.width
+                    const textX = isNearRight ? barLeft - 2.5 : barRight + 2.5
 
-                    const totalTextW = pfxW + sepW + freqW
-                    const padH = 6
-                    const bw = totalTextW + padH * 2
-                    const bh = 16
-                    const radius = 3
-
-                    let bx = xPos - bw / 2
-                    if (bx < u.bbox.left + 2) bx = u.bbox.left + 2
-                    if (bx + bw > u.bbox.left + u.bbox.width - 2) bx = u.bbox.left + u.bbox.width - bw - 2
-
-                    const by = allocateTopY(u, bx, bx + bw, bh)
-
-                    // Badge container with prominent border and subtle drop-shadow
-                    ctx.shadowColor = isDark ? "rgba(0, 0, 0, 0.6)" : "rgba(0, 0, 0, 0.15)"
-                    ctx.shadowBlur = 4
-                    ctx.shadowOffsetY = 1
-
-                    ctx.fillStyle = isDark ? "#18181b" : "#ffffff"
-                    ctx.strokeStyle = isFundamental ? commonDefectColor : commonDefectMuted
-                    ctx.lineWidth = 1.0
-
-                    ctx.beginPath()
-                    if (ctx.roundRect) {
-                      ctx.roundRect(bx, by, bw, bh, radius)
-                    } else {
-                      ctx.rect(bx, by, bw, bh)
-                    }
-                    ctx.fill()
-                    ctx.stroke()
-
-                    // Downward Pointer Caret (▼) pointing directly at xPos
-                    const caretX = Math.max(bx + 6, Math.min(bx + bw - 6, xPos))
-                    ctx.beginPath()
-                    ctx.moveTo(caretX - 3.5, by + bh)
-                    ctx.lineTo(caretX + 3.5, by + bh)
-                    ctx.lineTo(caretX, by + bh + 3.5)
-                    ctx.closePath()
-                    ctx.fillStyle = isDark ? "#18181b" : "#ffffff"
-                    ctx.fill()
-                    ctx.strokeStyle = isFundamental ? commonDefectColor : commonDefectMuted
-                    ctx.stroke()
-
-                    ctx.shadowColor = "transparent"
-
-                    // Render Badge Text
-                    const textY = by + bh / 2 + 0.5
-                    let curX = bx + padH
-                    ctx.textBaseline = "middle"
+                    ctx.translate(textX, u.bbox.top + 6)
+                    ctx.rotate(Math.PI / 2)
                     ctx.textAlign = "left"
+                    ctx.textBaseline = isNearRight ? "top" : "bottom"
+                    ctx.font = "bold 9px 'Noto Sans Mono', monospace"
 
-                    // Defect Key in common defect color
-                    ctx.font = "bold 9.5px 'Noto Sans Mono', monospace"
-                    ctx.fillStyle = commonDefectColor
-                    ctx.fillText(labelPrefix, curX, textY)
-                    curX += pfxW
+                    // Subtle shadow halo for guaranteed legibility across any trace
+                    ctx.shadowColor = isDark ? "rgba(0, 0, 0, 0.85)" : "rgba(255, 255, 255, 0.90)"
+                    ctx.shadowBlur = 2
 
-                    // Separator
-                    ctx.font = "500 9.5px 'Noto Sans Mono', monospace"
-                    ctx.fillStyle = isDark ? "#71717a" : "#a1a1aa"
-                    ctx.fillText(labelSep, curX, textY)
-                    curX += sepW
-
-                    // Frequency in High-Contrast White / Slate
-                    ctx.font = "600 9.5px 'Noto Sans Mono', monospace"
-                    ctx.fillStyle = isDark ? "#f4f4f5" : "#18181b"
-                    ctx.fillText(labelFreq, curX, textY)
+                    ctx.fillStyle = isDark
+                      ? (isFundamental ? "#fef08a" : "rgba(254, 240, 138, 0.85)")
+                      : (isFundamental ? "#b45309" : "#d97706")
+                    ctx.fillText(labelText, 0, 0)
 
                     ctx.restore()
                   }
@@ -4145,9 +4079,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           labelSize: 16,
           labelFont: "500 11px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
           font: "10px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
-          stroke: isDark ? "#a1a1aa" : "#475569",
-          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.10)", width: 1 },
-          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.22)", width: 1, size: 4 },
+          stroke: isDark ? "#a1a1aa" : "#94a3b8",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(0, 0, 0, 0.05)", width: 1 },
+          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(148, 163, 184, 0.45)", width: 1, size: 4 },
           gap: 6,
           size: 40,
           values:
@@ -4189,9 +4123,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           labelSize: 20,
           labelFont: "500 11px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
           font: "10px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
-          stroke: isDark ? "#a1a1aa" : "#475569",
-          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.10)", width: 1 },
-          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.22)", width: 1, size: 4 },
+          stroke: isDark ? "#a1a1aa" : "#94a3b8",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(0, 0, 0, 0.05)", width: 1 },
+          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(148, 163, 184, 0.45)", width: 1, size: 4 },
           gap: 8,
           size: 68,
           values: (_u: uPlot, ticks: number[]) => {
@@ -5182,9 +5116,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           labelSize: 16,
           labelFont: "500 11px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
           font: "10px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
-          stroke: isDark ? "#a1a1aa" : "#475569",
-          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.10)", width: 1 },
-          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.22)", width: 1, size: 4 },
+          stroke: isDark ? "#a1a1aa" : "#94a3b8",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(0, 0, 0, 0.05)", width: 1 },
+          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(148, 163, 184, 0.45)", width: 1, size: 4 },
           gap: 6,
           size: 40,
           values: (_u, ticks) => {
@@ -5198,9 +5132,9 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
           labelSize: 20,
           labelFont: "500 11px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
           font: "10px 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
-          stroke: isDark ? "#a1a1aa" : "#475569",
-          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.10)", width: 1 },
-          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.22)", width: 1, size: 4 },
+          stroke: isDark ? "#a1a1aa" : "#94a3b8",
+          grid: { stroke: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(0, 0, 0, 0.05)", width: 1 },
+          ticks: { stroke: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(148, 163, 184, 0.45)", width: 1, size: 4 },
           gap: 8,
           size: 68,
           values: (_u, ticks) => ticks.map((t) => `${t.toFixed(2)}`),
@@ -6035,6 +5969,7 @@ export const VibrationWorkstation: React.FC<VibrationWorkstationProps> = ({
               {/* Workstation Toolbar */}
               <DiagnosticToolbar
                 mode={mode}
+                onSetMode={handleSetMode}
                 spectrumType={spectrumType}
                 onToggleSpectrumType={handleToggleSpectrumType}
                 selectedAxes={selectedAxes}

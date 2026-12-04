@@ -1,5 +1,6 @@
-import React from "react"
+import React, { useMemo } from "react"
 import { Button } from "@/components/ui/button"
+import { DatePicker } from "@/components/ui/date-picker"
 import {
   Select,
   SelectContent,
@@ -13,7 +14,6 @@ import {
   X,
   ChevronDown,
   ChevronUp,
-  Calendar,
 } from "lucide-react"
 import { Machine, MasterTable, Checkpoint, CheckpointBrief } from "@/services/api"
 
@@ -70,6 +70,14 @@ export const CheckpointFilterBar: React.FC<CheckpointFilterBarProps> = ({
   availableDatesWithCounts,
   formatTimestamp,
 }) => {
+  const dateCountsMap = useMemo(() => {
+    const map: Record<string, number> = {}
+    for (const [d, count] of availableDatesWithCounts) {
+      map[d] = count
+    }
+    return map
+  }, [availableDatesWithCounts])
+
   return (
     <>
       {/* Top Section: Machine & Point Selector */}
@@ -192,8 +200,8 @@ export const CheckpointFilterBar: React.FC<CheckpointFilterBarProps> = ({
                 ? "HIGH RMS"
                 : timestampFilterPreset === "1m"
                 ? "1 MONTH"
-                : startDateFilter && endDateFilter
-                ? `${startDateFilter} → ${endDateFilter}`
+                : startDateFilter || endDateFilter
+                ? `${startDateFilter || "..."} → ${endDateFilter || "..."}`
                 : "CUSTOM"}
             </span>
           </div>
@@ -249,7 +257,7 @@ export const CheckpointFilterBar: React.FC<CheckpointFilterBarProps> = ({
               ))}
             </div>
 
-            {/* Start and End Range with Native Calendar Pickers */}
+            {/* Start and End Range with Custom Themed Calendar Pickers */}
             <div className="px-1.5 pb-2 flex flex-col gap-1.5">
               <div className="grid grid-cols-2 gap-1.5">
                 {/* Start Date */}
@@ -257,15 +265,16 @@ export const CheckpointFilterBar: React.FC<CheckpointFilterBarProps> = ({
                   <span className="text-[8.5px] uppercase font-bold text-muted-foreground tracking-wider font-sans">
                     From
                   </span>
-                  <div className="relative flex items-center">
-                    <input
-                      type="date"
-                      value={startDateFilter}
-                      onChange={(e) => onSelectDateRange(e.target.value, endDateFilter)}
-                      className="h-6 w-full px-1 text-[9.5px] font-mono rounded border border-border/80 bg-background text-foreground focus:ring-1 focus:ring-sky-500 focus:outline-hidden cursor-pointer"
-                      title="Select Start Date"
-                    />
-                  </div>
+                  <DatePicker
+                    value={startDateFilter}
+                    onChange={(val) => onSelectDateRange(val, endDateFilter)}
+                    placeholder="Start date"
+                    title="Select Start Date"
+                    rangeStart={startDateFilter}
+                    rangeEnd={endDateFilter}
+                    highlightedDates={dateCountsMap}
+                    allowClear
+                  />
                 </div>
 
                 {/* End Date */}
@@ -273,15 +282,16 @@ export const CheckpointFilterBar: React.FC<CheckpointFilterBarProps> = ({
                   <span className="text-[8.5px] uppercase font-bold text-muted-foreground tracking-wider font-sans">
                     To
                   </span>
-                  <div className="relative flex items-center">
-                    <input
-                      type="date"
-                      value={endDateFilter}
-                      onChange={(e) => onSelectDateRange(startDateFilter, e.target.value)}
-                      className="h-6 w-full px-1 text-[9.5px] font-mono rounded border border-border/80 bg-background text-foreground focus:ring-1 focus:ring-sky-500 focus:outline-hidden cursor-pointer"
-                      title="Select End Date"
-                    />
-                  </div>
+                  <DatePicker
+                    value={endDateFilter}
+                    onChange={(val) => onSelectDateRange(startDateFilter, val)}
+                    placeholder="End date"
+                    title="Select End Date"
+                    rangeStart={startDateFilter}
+                    rangeEnd={endDateFilter}
+                    highlightedDates={dateCountsMap}
+                    allowClear
+                  />
                 </div>
               </div>
 
@@ -294,7 +304,7 @@ export const CheckpointFilterBar: React.FC<CheckpointFilterBarProps> = ({
                       if (val) onSelectDateRange(val, val)
                     }}
                   >
-                    <SelectTrigger className="h-5 text-[9px] bg-background/60 border-border/60 font-sans tabular-nums flex-1 px-1.5 text-muted-foreground">
+                    <SelectTrigger className="h-6 text-[10px] bg-muted/20 hover:bg-muted/40 border-border/60 font-sans tabular-nums flex-1 px-2 text-muted-foreground shadow-none">
                       <SelectValue placeholder="Jump to single date..." />
                     </SelectTrigger>
                     <SelectContent className="max-h-[200px]">

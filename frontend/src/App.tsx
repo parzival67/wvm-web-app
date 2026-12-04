@@ -69,11 +69,6 @@ function parseUrlRoute(): NavState {
 }
 
 export const AppContent: React.FC = () => {
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
-    const saved = localStorage.getItem("wvm-sidebar-collapsed")
-    return saved !== null ? saved === "true" : true
-  })
-
   // URL-driven persistent route state
   const initialNav = useMemo(() => parseUrlRoute(), [])
   const [activeNav, setActiveNav] = useState<NavSection>(initialNav.section)
@@ -168,19 +163,14 @@ export const AppContent: React.FC = () => {
     return () => window.removeEventListener("popstate", handlePopState)
   }, [])
 
-  const toggleSidebar = () => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev
-      localStorage.setItem("wvm-sidebar-collapsed", String(next))
-      return next
-    })
-  }
-
-  // Fetch initial data & check health
+  // Fetch initial data & check health (auto-retry if sidecar is still warming up)
   const refreshData = useCallback(async () => {
     try {
       const isHealthy = await api.checkHealth()
       setBackendOnline(isHealthy)
+      if (!isHealthy) {
+        return false
+      }
 
       const [machinesData, tablesData] = await Promise.all([
         api.getMachines(),
@@ -188,13 +178,31 @@ export const AppContent: React.FC = () => {
       ])
       setMachines(machinesData)
       setMasterTables(tablesData)
+      return true
     } catch (err) {
       console.warn("Using local state / fallback:", err)
+      return false
     }
   }, [])
 
   useEffect(() => {
-    refreshData()
+    let cancelled = false
+    let retryTimer: number | null = null
+    let attempts = 0
+
+    const run = async () => {
+      const ok = await refreshData()
+      if (!ok && !cancelled && attempts < 12) {
+        attempts += 1
+        retryTimer = window.setTimeout(run, 2000)
+      }
+    }
+
+    run()
+    return () => {
+      cancelled = true
+      if (retryTimer !== null) window.clearTimeout(retryTimer)
+    }
   }, [refreshData])
 
   // Machine Actions
@@ -258,10 +266,8 @@ export const AppContent: React.FC = () => {
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground font-sans">
-      {/* Collapsible Left Sidebar */}
+      {/* Minimal Icon Rail Sidebar */}
       <Sidebar
-        collapsed={sidebarCollapsed}
-        onToggle={toggleSidebar}
         activeNav={activeNav}
         onSelectNav={(id) => navigate(id as NavSection)}
         onOpenHelp={() => setHelpModalOpen(true)}
@@ -273,8 +279,8 @@ export const AppContent: React.FC = () => {
         }`}>
         {/* Main Content */}
         <main className={`flex-1 ${activeNav === "vibration"
-            ? "overflow-hidden p-2"
-            : "overflow-y-auto px-4 py-3 bg-white dark:bg-background"
+          ? "overflow-hidden p-2"
+          : "overflow-y-auto px-4 py-3 bg-white dark:bg-background"
           }`}>
           {activeNav === "config" && (
             <ConfigurationPage

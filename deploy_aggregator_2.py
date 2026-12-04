@@ -77,22 +77,42 @@ password_file /etc/mosquitto/passwd
     run_sudo(client, f"bash -c 'cat > /etc/mosquitto/conf.d/wvm.conf << \"EOF\"\n{wvm_conf}\nEOF'")
     print("Created /etc/mosquitto/conf.d/wvm.conf")
 
-    # 1c. /etc/mosquitto/conf.d/bridge_to_agg1.conf
-    bridge_conf = """# Bridge connection to Primary Gateway (cmf-25) over Plant LAN
-connection bridge-to-agg1
-address 172.18.101.64:1883
+    # 1c. /etc/mosquitto/conf.d/bridge_to_central.conf
+    bridge_conf = """# =====================================================================
+# WVM Multi-Aggregator Topology: Edge Gateway Mosquitto Bridge (cmf-24)
+# Forwards local sensor packets to Central Server (172.18.7.91) and receives commands.
+# =====================================================================
+
+connection bridge-to-central
+address 172.18.7.91:1883
 remote_username wvm_monitor
 remote_password SMPM
-topic wvm/# both 0 "" ""
+
+# Directional topic routing (prevents cross-aggregator echoes)
+topic wvm/+/status out 0 "" ""
+topic state-node/+/readings out 0 "" ""
+topic state-node/+/status out 0 "" ""
+topic wvm/+/command in 0 "" ""
+topic wvm/+/config in 0 "" ""
+topic state-node/+/command in 0 "" ""
+topic state-node/+/config in 0 "" ""
+
+# Persistent session & unique bridge identity
 cleansession false
-clientid wvm-aggregator-2-bridge
+clientid wvm-cmf-24-bridge
 start_type automatic
+
+# Dynamic bridge health notification
 notifications true
 notification_topic wvm/aggregators/cmf-24/bridge_status
+
+# Keepalive & auto-reconnect on LAN disruption
+keepalive_interval 30
 restart_timeout 5
 """
-    run_sudo(client, f"bash -c 'cat > /etc/mosquitto/conf.d/bridge_to_agg1.conf << \"EOF\"\n{bridge_conf}\nEOF'")
-    print("Created /etc/mosquitto/conf.d/bridge_to_agg1.conf")
+    run_sudo(client, "rm -f /etc/mosquitto/conf.d/bridge_to_primary.conf /etc/mosquitto/conf.d/bridge_to_agg1.conf")
+    run_sudo(client, f"bash -c 'cat > /etc/mosquitto/conf.d/bridge_to_central.conf << \"EOF\"\n{bridge_conf}\nEOF'")
+    print("Created /etc/mosquitto/conf.d/bridge_to_central.conf")
 
     # Restart mosquitto
     run_sudo(client, "systemctl restart mosquitto")
@@ -122,7 +142,7 @@ BASE_UDP_PORT=12345
 AUTO_SCHEDULER_ENABLED=true
 MEASUREMENT_INTERVAL_SEC=600
 SAMPLE_DURATION_SEC=5
-MEASUREMENT_AXIS=Z
+MEASUREMENT_AXIS=ALL
 AGGREGATOR_ID=cmf-24
 """
     stdin, stdout, stderr = client.exec_command(f"cat > {REMOTE_DIR}/.env << 'EOF'\n{env_content}\nEOF")

@@ -3,8 +3,6 @@ import {
   Sliders,
   LayoutGrid,
   Activity,
-  ChevronLeft,
-  ChevronRight,
   Sun,
   Moon,
   Cpu,
@@ -13,23 +11,76 @@ import {
   AlertTriangle,
   AlertCircle,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useTheme } from "@/context/ThemeContext"
 import { api } from "@/services/api"
+import { cn } from "@/lib/utils"
 
 interface SidebarProps {
-  collapsed: boolean
-  onToggle: () => void
   activeNav: string
   onSelectNav: (id: string) => void
   onOpenHelp?: () => void
   onOpenInfrastructure?: () => void
 }
 
+interface RailTooltipProps {
+  title: string
+  description: string
+  badge?: string
+  badgeTone?: "default" | "success" | "warning" | "error" | "info"
+  children: React.ReactNode
+}
+
+const RailTooltip: React.FC<RailTooltipProps> = ({
+  title,
+  description,
+  badge,
+  badgeTone = "default",
+  children,
+}) => {
+  const badgeClasses =
+    badgeTone === "success"
+      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+      : badgeTone === "warning"
+      ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
+      : badgeTone === "error"
+      ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30"
+      : badgeTone === "info"
+      ? "bg-primary/15 text-primary border-primary/30"
+      : "bg-muted text-muted-foreground border-border/70"
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent
+        side="right"
+        sideOffset={10}
+        className="max-w-[230px] rounded-lg border border-border/80 bg-popover/95 backdrop-blur-md px-3 py-2 text-popover-foreground shadow-xl"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11.5px] font-semibold leading-tight text-foreground">
+            {title}
+          </span>
+          {badge && (
+            <span
+              className={cn(
+                "text-[9px] font-mono font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded border shrink-0 leading-none",
+                badgeClasses
+              )}
+            >
+              {badge}
+            </span>
+          )}
+        </div>
+        <p className="mt-0.5 text-[10.5px] leading-snug text-muted-foreground">
+          {description}
+        </p>
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
 export const Sidebar: React.FC<SidebarProps> = ({
-  collapsed,
-  onToggle,
   activeNav,
   onSelectNav,
   onOpenHelp,
@@ -49,7 +100,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         const totalAggs = res.aggregators?.length || 0
         const offlineAggs = (res.aggregators || []).filter(
-          (a) => a.overall_status === "offline" || (!a.http_online && a.role === "primary")
+          (a) => a.overall_status === "offline"
         )
         const isBrokerDown = res.broker?.status && res.broker.status !== "connected"
         const isDbDown = res.database?.status && res.database.status !== "healthy"
@@ -63,7 +114,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           setInfraWarningMsg(issues.join(", "))
         } else if (offlineAggs.length > 0) {
           setInfraHealth("warning")
-          setInfraWarningMsg(`${offlineAggs.map((a) => a.id).join(", ")} disconnected`)
+          setInfraWarningMsg(`${offlineAggs.map((a) => a.id).join(", ")} offline`)
         } else {
           setInfraHealth("healthy")
           setInfraWarningMsg("")
@@ -89,19 +140,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: "config",
       label: "Configuration Studio",
       icon: Sliders,
-      description: "Machines & Sensor Mapping",
+      description: "Machines, zones, sensors & thresholds",
     },
     {
       id: "fleet",
       label: "Fleet Overview",
       icon: LayoutGrid,
-      description: "Card View for Machines & Sensors",
+      description: "Live machine health & sensor status cards",
     },
     {
       id: "vibration",
       label: "Vibration Diagnostics",
       icon: Activity,
-      description: "FFT Diagnostics, Trending & 3D Waterfall",
+      description: "FFT spectra, trends & 3D waterfall",
     },
   ]
 
@@ -110,221 +161,148 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }
 
   return (
-    <TooltipProvider delayDuration={150}>
-      <aside
-        className={`flex flex-col border-r border-[#262626] bg-[#0a0a0a] text-neutral-200 transition-[width] duration-200 ease-in-out select-none relative z-30 ${
-          collapsed ? "w-14" : "w-60"
-        } h-screen`}
-      >
-        {/* Brand Header */}
-        <div className="flex h-12 items-center px-3 border-b border-[#262626] justify-between">
-          <div className="flex items-center gap-2 overflow-hidden">
-            <div className="h-7 w-7 min-w-[1.75rem] rounded-[3px] bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shadow-xs">
-              <Cpu className="h-3.5 w-3.5" />
-            </div>
-            {!collapsed && (
-              <div className="flex flex-col truncate">
-                <span className="text-xs font-bold tracking-tight leading-none text-neutral-100">
-                  WVM Platform
-                </span>
-                <span className="text-[9px] text-neutral-400 font-mono mt-0.5">
-                  Condition Monitoring
-                </span>
-              </div>
-            )}
-          </div>
-
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onToggle}
-            className="h-6 w-6 text-neutral-400 hover:text-neutral-100 hover:bg-[#1a1a1a] shrink-0 rounded-[2px] cursor-pointer"
-            title={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+    <TooltipProvider delayDuration={100}>
+      <aside className="flex h-screen w-[54px] shrink-0 flex-col items-center border-r border-border/70 bg-card/90 text-foreground select-none relative z-30">
+        {/* Compact Brand Mark */}
+        <div className="flex h-12 w-full items-center justify-center border-b border-border/60">
+          <RailTooltip
+            title="WVM Platform"
+            badge="v2"
+            badgeTone="info"
+            description="Wireless Vibration Condition Monitoring"
           >
-            {collapsed ? (
-              <ChevronRight className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronLeft className="h-3.5 w-3.5" />
-            )}
-          </Button>
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/12 border border-primary/25 text-primary transition-colors hover:bg-primary/18">
+              <Cpu className="h-4 w-4" />
+            </div>
+          </RailTooltip>
         </div>
 
-        {/* Navigation List */}
-        <nav className="flex-1 space-y-1 p-2 overflow-y-auto">
+        {/* Primary Navigation Rail */}
+        <nav className="flex-1 w-full flex flex-col items-center gap-1.5 py-3 px-1.5 overflow-y-auto">
           {navItems.map((item) => {
             const Icon = item.icon
             const isActive = activeNav === item.id
 
-            const navBtn = (
-              <button
+            return (
+              <RailTooltip
                 key={item.id}
-                onClick={() => onSelectNav(item.id)}
-                className={`w-full flex items-center gap-2.5 rounded-[3px] px-2 py-1.5 text-xs font-medium text-left cursor-pointer ${
-                  isActive
-                    ? "bg-sky-500/15 text-sky-400 font-semibold border border-sky-500/30"
-                    : "text-neutral-400 hover:bg-[#181818] hover:text-neutral-200 border border-transparent"
-                } ${collapsed ? "justify-center px-0" : ""}`}
+                title={item.label}
+                description={item.description}
+                badge={isActive ? "Active" : undefined}
+                badgeTone={isActive ? "info" : "default"}
               >
-                <Icon className={`h-3.5 w-3.5 shrink-0 ${isActive ? "text-sky-400" : "text-neutral-400"}`} />
-                {!collapsed && (
-                  <span className="truncate flex-1">{item.label}</span>
-                )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectNav(item.id)}
+                  aria-label={item.label}
+                  className={cn(
+                    "relative flex h-9 w-9 items-center justify-center rounded-lg transition-all cursor-pointer",
+                    isActive
+                      ? "bg-primary/14 text-primary shadow-xs ring-1 ring-inset ring-primary/25"
+                      : "text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+                  )}
+                >
+                  {isActive && (
+                    <span className="absolute -left-[7px] top-1/2 -translate-y-1/2 h-4 w-[3px] rounded-r-full bg-primary" />
+                  )}
+                  <Icon className="h-[17px] w-[17px] shrink-0" />
+                </button>
+              </RailTooltip>
             )
-
-            if (collapsed) {
-              return (
-                <Tooltip key={item.id}>
-                  <TooltipTrigger asChild>{navBtn}</TooltipTrigger>
-                  <TooltipContent side="right" className="flex flex-col gap-0.5 rounded-[3px] p-2 text-xs bg-[#181818] text-neutral-100 border border-[#333333] shadow-lg">
-                    <p className="font-semibold text-xs text-neutral-100">{item.label}</p>
-                    <p className="text-[10px] text-neutral-400">{item.description}</p>
-                  </TooltipContent>
-                </Tooltip>
-              )
-            }
-
-            return navBtn
           })}
         </nav>
 
-        {/* Footer Area: Infrastructure, Docs/Help & Theme Toggle */}
-        <div className="border-t border-[#262626] p-2 space-y-1">
+        {/* Bottom Utility Rail */}
+        <div className="w-full flex flex-col items-center gap-1.5 border-t border-border/60 py-2.5 px-1.5">
           {onOpenInfrastructure && (
-            collapsed ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={onOpenInfrastructure}
-                    className={`w-full h-7 text-xs font-normal rounded-[3px] hover:bg-[#181818] cursor-pointer relative ${
-                      infraHealth === "error"
-                        ? "text-rose-500 hover:text-rose-400"
-                        : infraHealth === "warning"
-                        ? "text-amber-400 hover:text-amber-300"
-                        : "text-neutral-400 hover:text-emerald-400"
-                    }`}
-                    title="Edge Gateways & Broker"
-                  >
-                    {infraHealth === "error" ? (
-                      <AlertCircle className="h-3.5 w-3.5 text-rose-500 animate-pulse" />
-                    ) : infraHealth === "warning" ? (
-                      <AlertTriangle className="h-3.5 w-3.5 text-amber-400 animate-pulse" />
-                    ) : (
-                      <Network className="h-3.5 w-3.5 text-emerald-400" />
-                    )}
-                    <span
-                      className={`absolute top-1 right-1 h-1.5 w-1.5 rounded-full ${
-                        infraHealth === "error"
-                          ? "bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.9)] animate-ping"
-                          : infraHealth === "warning"
-                          ? "bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)] animate-pulse"
-                          : "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]"
-                      }`}
-                    />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="right" className="rounded-[3px] p-2 text-xs bg-[#181818] text-neutral-100 border border-[#333333] shadow-lg">
-                  <p className="font-semibold text-xs text-neutral-100 flex items-center gap-1.5">
-                    <span>Edge Gateways &amp; Broker</span>
-                    {infraHealth !== "healthy" && (
-                      <span className={`text-[9.5px] px-1 py-0 rounded font-mono font-bold uppercase ${
-                        infraHealth === "error" ? "bg-rose-500/20 text-rose-400" : "bg-amber-500/20 text-amber-300"
-                      }`}>
-                        {infraHealth}
-                      </span>
-                    )}
-                  </p>
-                  <p className="text-[10px] text-neutral-400">
-                    {infraWarningMsg || "Aggregators 1 & 2, MQTT Bridge, TimescaleDB"}
-                  </p>
-                </TooltipContent>
-              </Tooltip>
-            ) : (
-              <Button
-                variant="ghost"
-                size="default"
+            <RailTooltip
+              title="Edge Gateways & Broker"
+              badge={
+                infraHealth === "healthy"
+                  ? "Healthy"
+                  : infraHealth === "warning"
+                  ? "Warning"
+                  : "Offline"
+              }
+              badgeTone={
+                infraHealth === "healthy"
+                  ? "success"
+                  : infraHealth === "warning"
+                  ? "warning"
+                  : "error"
+              }
+              description={
+                infraWarningMsg || "Central hub, edge spokes, MQTT bridges & TimescaleDB"
+              }
+            >
+              <button
+                type="button"
                 onClick={onOpenInfrastructure}
-                className={`w-full h-7 text-xs font-normal rounded-[3px] hover:bg-[#181818] cursor-pointer justify-start gap-2 relative ${
+                aria-label="Edge Gateways & Infrastructure"
+                className={cn(
+                  "relative flex h-9 w-9 items-center justify-center rounded-lg transition-colors cursor-pointer",
                   infraHealth === "error"
-                    ? "text-rose-400 hover:text-rose-300 bg-rose-500/10 border border-rose-500/30"
+                    ? "text-rose-500 hover:bg-rose-500/12"
                     : infraHealth === "warning"
-                    ? "text-amber-400 hover:text-amber-300 bg-amber-500/10 border border-amber-500/30"
-                    : "text-neutral-400 hover:text-emerald-400"
-                }`}
+                    ? "text-amber-500 hover:bg-amber-500/12"
+                    : "text-muted-foreground hover:text-emerald-500 hover:bg-muted/80"
+                )}
               >
                 {infraHealth === "error" ? (
-                  <AlertCircle className="h-3.5 w-3.5 text-rose-500 shrink-0 animate-pulse" />
+                  <AlertCircle className="h-[17px] w-[17px]" />
                 ) : infraHealth === "warning" ? (
-                  <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0 animate-pulse" />
+                  <AlertTriangle className="h-[17px] w-[17px]" />
                 ) : (
-                  <Network className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                  <Network className="h-[17px] w-[17px]" />
                 )}
-                <span className="truncate flex-1 text-left">Gateways &amp; Broker</span>
                 <span
-                  className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                  className={cn(
+                    "absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full ring-2 ring-card",
                     infraHealth === "error"
-                      ? "bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.9)] animate-ping"
+                      ? "bg-rose-500"
                       : infraHealth === "warning"
-                      ? "bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.9)] animate-pulse"
-                      : "bg-emerald-400 animate-pulse"
-                  }`}
+                      ? "bg-amber-500"
+                      : "bg-emerald-500"
+                  )}
                 />
-              </Button>
-            )
+              </button>
+            </RailTooltip>
           )}
 
           {onOpenHelp && (
-            collapsed ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={onOpenHelp}
-                    className="w-full h-7 text-xs font-normal rounded-[3px] text-neutral-400 hover:text-sky-400 hover:bg-[#181818] cursor-pointer"
-                    title="Docs & Formulas"
-                  >
-                    <HelpCircle className="h-3.5 w-3.5 text-sky-400" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="right" className="rounded-[3px] p-2 text-xs bg-[#181818] text-neutral-100 border border-[#333333] shadow-lg">
-                  <p className="font-semibold text-xs text-neutral-100">Docs &amp; Formulas</p>
-                  <p className="text-[10px] text-neutral-400">Engineering guide, FFT vs Peak, ISO 10816</p>
-                </TooltipContent>
-              </Tooltip>
-            ) : (
-              <Button
-                variant="ghost"
-                size="default"
+            <RailTooltip
+              title="Docs & Formulas"
+              description="Vibration diagnostics guide, ISO 10816 & bearing math"
+            >
+              <button
+                type="button"
                 onClick={onOpenHelp}
-                className="w-full h-7 text-xs font-normal rounded-[3px] text-neutral-400 hover:text-sky-400 hover:bg-[#181818] cursor-pointer justify-start gap-2"
+                aria-label="Docs & Formulas"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
               >
-                <HelpCircle className="h-3.5 w-3.5 text-sky-400" />
-                <span>Docs &amp; Formulas</span>
-              </Button>
-            )
+                <HelpCircle className="h-[17px] w-[17px]" />
+              </button>
+            </RailTooltip>
           )}
 
-          {/* Theme Toggle */}
-          <Button
-            variant="ghost"
-            size={collapsed ? "icon" : "default"}
-            onClick={toggleTheme}
-            className={`w-full h-7 text-xs font-normal rounded-[3px] text-neutral-400 hover:text-neutral-100 hover:bg-[#181818] cursor-pointer ${
-              collapsed ? "px-0" : "justify-start gap-2"
-            }`}
+          <RailTooltip
+            title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            badge={theme === "dark" ? "Dark" : "Light"}
+            description="Toggle application color theme"
           >
-            {theme === "dark" ? (
-              <Sun className="h-3.5 w-3.5 text-amber-400" />
-            ) : (
-              <Moon className="h-3.5 w-3.5 text-sky-400" />
-            )}
-            {!collapsed && (
-              <span>{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>
-            )}
-          </Button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
+            >
+              {theme === "dark" ? (
+                <Sun className="h-[17px] w-[17px] text-amber-400" />
+              ) : (
+                <Moon className="h-[17px] w-[17px] text-primary" />
+              )}
+            </button>
+          </RailTooltip>
         </div>
       </aside>
     </TooltipProvider>

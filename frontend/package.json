@@ -40,6 +40,7 @@
     "uplot": "^1.6.32"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
     "@types/katex": "^0.16.8",
     "@types/node": "^24.13.4",
     "@types/react": "^19.2.18",

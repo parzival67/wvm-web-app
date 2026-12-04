@@ -759,7 +759,7 @@ export const Fleet3DView: React.FC<Fleet3DViewProps> = ({
                           (p) => p.internal_parameter_name === "accel_peak"
                         )
                         const timestampStr =
-                          sensor.latest_timestamp || m.latest_timestamp || velRms?.latest_update_time
+                          sensor.latest_timestamp || velRms?.latest_update_time
                         const dt = formatDateTime(timestampStr)
 
                         return (

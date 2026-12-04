@@ -1,26 +1,41 @@
 import os
+from urllib.parse import quote_plus
 from dotenv import load_dotenv
 
-# Load environment variables from .env if present
-load_dotenv()
+# Load environment variables from .env in working directory (supports PyInstaller sidecar)
+_cwd_env = os.path.join(os.getcwd(), ".env")
+if os.path.isfile(_cwd_env):
+    load_dotenv(_cwd_env, override=True)
+else:
+    load_dotenv()
 
 # =====================================================================
 # WVM WEB APPLICATION & PREDICTIVE MAINTENANCE BACKEND CONFIG
 # =====================================================================
 
+def _resolve_database_url() -> str:
+    db_host = os.getenv("DB_HOST")
+    if db_host:
+        db_port = os.getenv("DB_PORT", "5432")
+        db_name = os.getenv("DB_NAME", "wvm_vibration_db")
+        db_user = quote_plus(os.getenv("DB_USER", "postgres"))
+        db_pass = quote_plus(os.getenv("DB_PASSWORD", "postgres"))
+        return f"postgresql+psycopg2://{db_user}:{db_pass}@{db_host}:{db_port}/{db_name}"
+    return os.getenv(
+        "DATABASE_URL",
+        "postgresql+psycopg2://postgres:postgres@172.18.7.91:5432/wvm_vibration_db"
+    )
+
 # PostgreSQL / TimescaleDB connection URL (matching data_aggregator)
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql+psycopg2://postgres:postgres@172.18.7.91:5432/wvm_vibration_db"
-)
+DATABASE_URL = _resolve_database_url()
 
 # API Server Settings
 HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", "8000"))
 DEBUG = os.getenv("DEBUG", "true").lower() in ("true", "1", "yes")
 
-# MQTT Settings for hardware trigger & status
-MQTT_BROKER = os.getenv("MQTT_BROKER", "172.18.101.64")
+# MQTT Settings for hardware trigger & status (Central Broker on 172.18.7.91)
+MQTT_BROKER = os.getenv("MQTT_BROKER", "172.18.7.91")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_USER = os.getenv("MQTT_USER", "wvm_monitor")
 MQTT_PASSKEY = os.getenv("MQTT_PASSKEY", "SMPM")

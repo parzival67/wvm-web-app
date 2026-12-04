@@ -50,12 +50,10 @@ def get_factory_overview(db: Session = Depends(get_db)):
             sensor_state = "DISCONNECTED"
             sensor_ts = None
 
-            if latest_checkpoint:
+            if latest_checkpoint and latest_checkpoint.accel_rms is not None:
                 sensor_ts = latest_checkpoint.end or latest_checkpoint.start
                 if sensor_ts and (latest_machine_ts is None or sensor_ts > latest_machine_ts):
                     latest_machine_ts = sensor_ts
-
-            if latest_checkpoint and latest_checkpoint.accel_rms is not None:
                 
                 # 1. Velocity RMS (ISO 10816)
                 vel_val = latest_checkpoint.velocity_rms or 0.0
